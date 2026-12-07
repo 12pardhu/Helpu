@@ -863,7 +863,7 @@ async def transcribe_audio(file:UploadFile=File(...),u:User=Depends(current)):
  except Exception: raise HTTPException(502,"Speech-to-text request failed")
 
 @app.post("/api/v1/screen/analyze")
-async def analyze_screen(file:UploadFile=File(...),question:str="Explain what is visible.",u:User=Depends(current)):
+async def analyze_screen(file:UploadFile=File(...),question:str=Form("Explain what is visible."),u:User=Depends(current)):
  raw=await file.read()
  if not raw or len(raw)>8*1024*1024: raise HTTPException(413,"Image must be between 1 byte and 8 MB")
  mime=file.content_type or "image/png"
