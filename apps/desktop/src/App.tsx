@@ -90,7 +90,16 @@ export default function App() {
   }
   async function streamAsk(payload: Record<string, unknown>): Promise<string> {
     const headers = new Headers({ "Content-Type": "application/json", Authorization: "Bearer " + token });
-    const response = await fetch(base + "/api/v1/ai/stream", { method: "POST", headers, body: JSON.stringify(payload) });
+    let response = await fetch(base + "/api/v1/ai/stream", { method: "POST", headers, body: JSON.stringify(payload) });
+    if (response.status === 401 && refreshToken) {
+      const renewed = await fetch(base + "/api/v1/auth/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: refreshToken }) });
+      if (renewed.ok) {
+        const pair = await renewed.json(); setToken(pair.access_token); setRefreshToken(pair.refresh_token);
+        await window.helpuDesktop.saveToken(JSON.stringify({ access_token: pair.access_token, refresh_token: pair.refresh_token }));
+        headers.set("Authorization", "Bearer " + pair.access_token);
+        response = await fetch(base + "/api/v1/ai/stream", { method: "POST", headers, body: JSON.stringify(payload) });
+      }
+    }
     if (response.status === 422) {
       const result = await api("/ai/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       return result.answer;
