@@ -16,10 +16,10 @@ The Render deployment is a free beta, not a production data environment. It uses
 - Account-scoped sessions, messages, document uploads and resume records.
 - PDF, DOCX, TXT and Markdown text extraction.
 - Resume extraction with review/edit controls; extraction is conservative and must be verified.
-- Ranked lexical document retrieval (BM25-like); embeddings and pgvector are not yet implemented.
+- Persistent document chunks, lexical fallback retrieval and optional OpenAI/Gemini embeddings with cosine similarity; pgvector-backed indexing is not yet implemented.
 - AI provider adapters for OpenAI-compatible APIs, Anthropic Messages and Google Gemini.
 - AI usage records when provider token usage is returned.
-- Interview, meeting, coding, document and general answer modes.
+- Interview, meeting, coding, document and general answer modes, plus a structured meeting-summary/action-item endpoint.
 - Question/request classification.
 - Server-sent-event AI streaming endpoint for OpenAI-compatible providers.
 - Authenticated WebSocket audio chunk transcription using OpenAI-compatible Whisper or Deepgram.
@@ -52,6 +52,14 @@ Set secrets in Render Environment settings. Never commit secrets or paste them i
 | TRANSCRIPTION_PROVIDER | openai or deepgram |
 | TRANSCRIPTION_API_KEY | Speech-to-text provider key |
 | TRANSCRIPTION_MODEL | Defaults to whisper-1 for OpenAI-compatible transcription |
+| EMBEDDING_PROVIDER | openai or gemini |
+| EMBEDDING_API_KEY | Optional embedding-specific key; otherwise provider key is reused |
+| EMBEDDING_MODEL | Defaults to text-embedding-3-small for OpenAI |
+| EMBEDDING_BASE_URL | Optional custom embeddings endpoint |
+| RESEND_API_KEY | Resend key for verification/password-reset email |
+| EMAIL_FROM | Verified sender address |
+| APP_PUBLIC_URL | Public app URL for email links |
+| REQUIRE_EMAIL_VERIFICATION | Set true to enforce verification before protected routes |
 | DATABASE_URL | PostgreSQL URL when persistent database is configured |
 | RESEND_API_KEY | Resend API key for verification and password-reset emails |
 | EMAIL_FROM | Verified sender address for transactional email |
@@ -109,7 +117,7 @@ Interactive API docs are available at /docs.
 - The live beta uses SQLite on Render's ephemeral filesystem; data can be lost on restart/redeploy. Alembic migration scaffolding is present, but persistent PostgreSQL is still required before real customer use.
 - No live AI/STT/vision credentials have been supplied; provider calls have not been tested against real provider accounts.
 - Resume extraction is pattern/heading based and requires manual review.
-- Document retrieval is lexical, not embedding-based semantic RAG; no pgvector yet.
+- Semantic retrieval is optional and requires embedding credentials; lexical fallback remains available. pgvector indexing is not yet implemented.
 - Audio is transcribed in short chunks; latency/accuracy depend on provider and network. It is not guaranteed sub-second realtime.
 - Screen understanding is user-triggered screenshot analysis, not continuous screen monitoring.
 - Optional email verification, password reset, refresh-token rotation, account deletion and per-process best-effort rate limiting are implemented. Configure Resend to deliver emails. Distributed rate limiting and automated retention enforcement remain open.
