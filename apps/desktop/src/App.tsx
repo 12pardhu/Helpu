@@ -8,6 +8,7 @@ const isFloating = new URLSearchParams(window.location.search).get("floating") =
 export default function App() {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_API);
   const [token, setToken] = useState<string | null>(null);
+  const [refreshToken, setRefreshToken] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [register, setRegister] = useState(false);
@@ -31,14 +32,24 @@ export default function App() {
   async function api(path: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers || {});
     if (token) headers.set("Authorization", "Bearer " + token);
-    const response = await fetch(base + "/api/v1" + path, { ...init, headers });
+    let response = await fetch(base + "/api/v1" + path, { ...init, headers });
+    if (response.status === 401 && refreshToken && path !== "/auth/refresh") {
+      const renewed = await fetch(base + "/api/v1/auth/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: refreshToken }) });
+      if (renewed.ok) {
+        const pair = await renewed.json();
+        setToken(pair.access_token); setRefreshToken(pair.refresh_token);
+        await window.helpuDesktop.saveToken(JSON.stringify({ access_token: pair.access_token, refresh_token: pair.refresh_token }));
+        headers.set("Authorization", "Bearer " + pair.access_token);
+        response = await fetch(base + "/api/v1" + path, { ...init, headers });
+      }
+    }
     const data = response.status === 204 ? null : await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data?.detail || "Request failed (" + response.status + ")");
     return data;
   }
   useEffect(() => {
     let active = true;
-    window.helpuDesktop.getToken().then((saved) => { if (active && saved) setToken(saved); });
+    window.helpuDesktop.getToken().then((saved) => { if (active && saved) { try { const pair = JSON.parse(saved); setToken(pair.access_token); setRefreshToken(pair.refresh_token || null); } catch { setToken(saved); } } });
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -56,13 +67,14 @@ export default function App() {
         body: JSON.stringify(register ? { email, full_name: fullName, password } : { email, password }),
       });
       if (data.verification_required) { setStatus(data.message); return; }
-      await window.helpuDesktop.saveToken(data.access_token);
-      setToken(data.access_token); setLoggedInEmail(data.user.email); setPassword(""); setStatus("Signed in securely.");
+      await window.helpuDesktop.saveToken(JSON.stringify({ access_token: data.access_token, refresh_token: data.refresh_token }));
+      setToken(data.access_token); setRefreshToken(data.refresh_token); setLoggedInEmail(data.user.email); setPassword(""); setStatus("Signed in securely.");
     } catch (error) { setStatus((error as Error).message); }
     finally { setBusy(false); }
   }
   async function logout() {
-    if (liveMode) await stopLiveCapture(); else await stopCapture(false); await window.helpuDesktop.clearToken(); setToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
+    if (refreshToken) { try { await api("/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: refreshToken }) }); } catch {} }
+    if (liveMode) await stopLiveCapture(); else await stopCapture(false); await window.helpuDesktop.clearToken(); setToken(null); setRefreshToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
   }
   async function createSession(): Promise<number> {
     const s = await api("/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "New " + mode + " session", session_type: mode }) });
