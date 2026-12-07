@@ -7,7 +7,7 @@
 - Persistence: SQLAlchemy. SQLite is the local default. PostgreSQL is supported through DATABASE_URL. Alembic initial migration runs before the production FastAPI process. The deployed free beta currently uses ephemeral SQLite.
 - AI adapters: helpu_services/providers.py.
 - Deterministic intelligence: helpu_services/intelligence.py (question classification, lexical chunking and conservative resume extraction).
-- Embeddings/retrieval: helpu_services/embeddings.py and helpu_services/retrieval.py (OpenAI/Gemini vector generation and cosine ranking with lexical fallback).
+- Embeddings/retrieval: helpu_services/embeddings.py and helpu_services/retrieval.py (OpenAI/Gemini vector generation and cosine ranking with lexical fallback; vectors are JSON in SQL rows, not pgvector).
 - Deployment: Docker + Render Blueprint; GitHub Actions runs backend tests and desktop build.
 
 ## Authenticated API flow
