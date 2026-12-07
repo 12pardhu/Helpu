@@ -2,7 +2,7 @@
 
 ## Current runtime topology
 - Web/API process: FastAPI application in root helpu.py.
-- Web client: HTML/CSS/JavaScript served by FastAPI at /.
+- Web client: React + TypeScript + Vite in apps/web; production bundle is copied into web_dist and served by FastAPI at / and /assets. A legacy HTML fallback remains for local API-only use.
 - Desktop client: Electron main process + preload bridge + React/Vite renderer under apps/desktop.
 - Persistence: SQLAlchemy. SQLite is the local default. PostgreSQL is supported through DATABASE_URL. Alembic initial migration runs before the production FastAPI process. The deployed free beta currently uses ephemeral SQLite.
 - AI adapters: helpu_services/providers.py.
