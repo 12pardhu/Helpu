@@ -15,7 +15,7 @@ Updated: 2026-12-07
 
 ## Current source test inventory
 
-The repository currently contains 34 test functions across API, account security, intelligence, embeddings and provider-selection modules. Several tests and features were added after the latest successful CI run. Current GitHub Actions runs for later commits have reported startup_failure before jobs were created; the newest source has therefore not yet been revalidated by a complete CI run.
+The repository currently contains 35 test functions across API, account security, intelligence, embeddings and provider-selection modules. Several tests and features were added after the latest successful CI run. Current GitHub Actions runs for later commits have reported startup_failure before jobs were created; the newest source has therefore not yet been revalidated by a complete CI run.
 
 ## Automated checks
 
@@ -29,6 +29,8 @@ The repository currently contains 34 test functions across API, account security
 | Alembic initial + document-chunk migration | PASS on tested commit | User-plan revision 0003 needs fresh CI |
 | Docker image build | PASS on tested commit | Latest Dockerfile/code changes need fresh build |
 | Desktop TypeScript/Vite build | PASS on tested commit | Latest auto-suggestion, microphone selector and meeting summary changes need fresh build |
+| React web TypeScript/Vite build | PENDING | Added after last successful CI; separate web-build job is configured |
+| Production Docker with React bundle | PENDING | New multi-stage Dockerfile not yet deployed or validated by a fresh run |
 | Electron main/preload syntax | PENDING | Added to later workflow revision |
 | Windows NSIS installer | PASS on tested commit | Latest custom-protocol and desktop changes need a new installer |
 | Live AI provider integration | BLOCKED | No provider credentials configured |
