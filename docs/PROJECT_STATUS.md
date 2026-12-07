@@ -18,6 +18,7 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 
 ### Backend and web
 - FastAPI app and versioned /api/v1 routes.
+- React + TypeScript + Vite web client under apps/web, bundled into the production Docker image and served by FastAPI.
 - SQLAlchemy models for users, sessions, messages, documents, resumes, preferences, usage, email status/tokens and refresh tokens.
 - Alembic initial schema migration and production startup migration command.
 - Registration/login with PBKDF2 password hashing, signed expiring HMAC access tokens and rotating 30-day refresh tokens.
@@ -43,7 +44,7 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 - Session title/type filters, per-model/daily/monthly analytics and AI model allowlisting.
 - Optional semantic retrieval via OpenAI/Gemini embeddings with lexical fallback and document reindex API.
 - Meeting summary/action-item extraction; desktop auto-suggestion for contextual live questions; microphone device selection.
-- Web workspace navigation for documents, resumes, analytics, settings and plans; explicit browser microphone/screen capture controls.
+- React web workspace navigation for copilot, documents, resumes, analytics, settings, plans and admin; browser microphone/system-audio/screen capture controls.
 
 ### Windows desktop
 - Electron + React + TypeScript desktop app under apps/desktop.
