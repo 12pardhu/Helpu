@@ -96,6 +96,16 @@ class EmailStatus(Base):
  verified:Mapped[bool]=mapped_column(Integer,default=0)
  verified_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
 
+
+class RefreshToken(Base):
+ __tablename__="refresh_tokens"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ token_hash:Mapped[str]=mapped_column(String(64),unique=True,index=True)
+ expires:Mapped[datetime]=mapped_column(DateTime)
+ revoked:Mapped[bool]=mapped_column(Integer,default=0)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
 Base.metadata.create_all(engine)
 app=FastAPI(title="HELPU API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
@@ -114,6 +124,12 @@ def checkpw(p,v):
  except Exception: return False
 def token(u):
  h=b64(b'{"alg":"HS256","typ":"JWT"}'); p=b64(json.dumps({"sub":u.id,"exp":int((datetime.now(timezone.utc)+timedelta(hours=12)).timestamp())}).encode()); sig=b64(hmac.new(JWT_SECRET.encode(),f"{h}.{p}".encode(),hashlib.sha256).digest()); return f"{h}.{p}.{sig}"
+def issue_refresh_token(user:User,s:Session)->str:
+ raw=secrets.token_urlsafe(48)
+ s.add(RefreshToken(user_id=user.id,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires=datetime.now(timezone.utc)+timedelta(days=30),revoked=0))
+ s.commit()
+ return raw
+
 def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)):
  if not c: raise HTTPException(401,"Sign in required")
  try:
@@ -156,12 +172,31 @@ async def register(x:Register,s:Session=Depends(db)):
   try: await issue_account_token(u,"verify",s)
   except Exception: pass
   return {"verification_required":True,"message":"Check your email for a verification link. Configure Resend to enable email delivery.","user":userview(u)}
- return {"access_token":token(u),"user":userview(u)}
+ return {"access_token":token(u),"refresh_token":issue_refresh_token(u,s),"user":userview(u)}
 @app.post("/api/v1/auth/login")
 def login(x:Login,s:Session=Depends(db)):
  u=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if not u or not checkpw(x.password,u.password): raise HTTPException(401,"Incorrect email or password")
  return {"access_token":token(u),"user":userview(u)}
+
+@app.post("/api/v1/auth/refresh")
+def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
+ digest=hashlib.sha256(x.refresh_token.encode()).hexdigest()
+ row=s.scalar(select(RefreshToken).where(RefreshToken.token_hash==digest,RefreshToken.revoked==0))
+ if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(401,"Refresh token expired or revoked")
+ user=s.get(User,row.user_id)
+ if not user: raise HTTPException(401,"Account not found")
+ row.revoked=1
+ access=token(user); new_refresh=issue_refresh_token(user,s)
+ s.commit()
+ return {"access_token":access,"refresh_token":new_refresh,"user":userview(user)}
+@app.post("/api/v1/auth/logout")
+def logout_auth(x:RefreshRequest,s:Session=Depends(db)):
+ digest=hashlib.sha256(x.refresh_token.encode()).hexdigest()
+ row=s.scalar(select(RefreshToken).where(RefreshToken.token_hash==digest))
+ if row: row.revoked=1; s.commit()
+ return {"message":"Signed out."}
+
 @app.get("/api/v1/auth/me")
 def me(u:User=Depends(current)): return userview(u)
 @app.get("/api/v1/dashboard/summary")
@@ -346,6 +381,8 @@ class PasswordResetRequestWithToken(BaseModel):
  email:EmailStr
  token:str=Field(min_length=20,max_length=200)
 
+class RefreshRequest(BaseModel):
+ refresh_token:str=Field(min_length=20,max_length=200)
 class PasswordResetRequest(BaseModel):
  email:EmailStr
 class PasswordReset(BaseModel):
@@ -428,6 +465,7 @@ def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depe
  for row in s.scalars(select(UserSetting).where(UserSetting.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(AccountToken).where(AccountToken.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(RefreshToken).where(RefreshToken.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id)).all(): s.delete(row)
  s.delete(u); s.commit()
 
