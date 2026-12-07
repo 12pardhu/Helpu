@@ -15,3 +15,15 @@ jobs:
       - run: pip install -r requirements.txt pytest
       - run: python -m compileall -q helpu.py
       - run: pytest -q
+
+  desktop-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --ignore-scripts
+        working-directory: apps/desktop
+      - run: npm run build
+        working-directory: apps/desktop
