@@ -27,14 +27,17 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 - User-scoped session CRUD, rename, title/type search filters and JSON export.
 - User-scoped PDF/DOCX/TXT/Markdown document upload and deletion.
 - Resume upload, conservative field extraction, review/edit and deletion.
-- Ranked lexical document retrieval (BM25-like chunks), with source labels in answer context.
-- Provider adapters for OpenAI-compatible, Anthropic and Gemini chat APIs.
+- Persistent document chunks, lexical fallback retrieval and optional OpenAI/Gemini embedding vectors with cosine similarity; source labels included in answer context.
+- Provider adapters for OpenAI-compatible, Anthropic and Gemini chat APIs, plus OpenAI/Gemini embeddings.
 - AI request token usage records where returned by provider.
 - Question classification API.
 - OpenAI-compatible SSE response endpoint consumed progressively by web and desktop clients.
 - Authenticated WebSocket chunk transcription using OpenAI-compatible transcription or Deepgram.
 - Explicit screenshot analysis endpoint.
-- Preferences, analytics, plan metadata and allowlisted admin overview API.
+- Preferences, analytics, plan metadata and allowlisted admin overview panel/API.
+- Meeting summary/action-item extraction endpoint.
+- Alembic initial schema and document-chunk migrations, executed before production startup.
+- Optional Resend email verification/password reset, rotating refresh tokens, account deletion and process-local rate limiting.
 - Web workspace navigation for documents, resumes, analytics, settings and plans; explicit browser microphone/screen capture controls.
 
 ### Windows desktop
@@ -50,8 +53,8 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 ## Milestones still in progress
 - Persistent PostgreSQL configuration and automated retention enforcement; Alembic initial migration scaffold now exists.
 - Distributed rate limiting, full plan-based RBAC and further auth hardening.
-- Embedding generation, pgvector and semantic RAG.
-- Full streaming UI consumption and adaptive interview answer orchestration.
+- pgvector-backed indexing and query optimization; semantic retrieval currently stores embedding JSON in relational rows.
+- Adaptive interview answer orchestration and richer streaming context management.
 - Audio latency, reconnection and Windows system-audio compatibility validation.
 - Complete admin console and user management.
 - Payment provider, checkout and verified webhooks.
@@ -66,7 +69,7 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 5. Choose and configure a payment provider before paid checkout.
 
 ## Next actions
-1. Configure persistent PostgreSQL without sharing another project's database and verify restart/redeploy durability.
+1. Configure persistent PostgreSQL without sharing another project's database and verify restart/redeploy durability; test migration from the deployed SQLite schema.
 2. Add distributed rate limiting, refresh-token abuse monitoring and retention enforcement.
 3. Implement pgvector embeddings and semantic retrieval.
 4. Test real provider calls, streaming and audio latency with configured credentials.
