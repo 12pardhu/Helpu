@@ -17,11 +17,11 @@ The Render deployment is a free beta, not a production data environment. It uses
 - PDF, DOCX, TXT and Markdown text extraction.
 - Resume extraction with review/edit controls; extraction is conservative and must be verified.
 - Optional AI-powered resume intelligence with structured roles, projects, skills, evidence notes and gaps; every result is marked for human review.
-- Persistent document chunks, lexical fallback retrieval and optional OpenAI/Gemini embeddings with cosine similarity; pgvector-backed indexing is not yet implemented.
+- Persistent document chunks, lexical fallback retrieval and optional OpenAI/Gemini embeddings with cosine similarity; users can reindex existing documents. pgvector-backed indexing is not yet implemented.
 - AI provider adapters for OpenAI-compatible APIs, Anthropic Messages and Google Gemini.
 - Authenticated provider-readiness diagnostics and a live AI connection-test endpoint; secrets remain in server-side environment variables.
 - AI usage records when provider token usage is returned.
-- Interview, meeting, coding, document and general answer modes, plus a structured meeting-summary/action-item endpoint.
+- Interview, meeting, coding, document and general answer modes, plus meeting-summary/action-item extraction.
 - Question/request classification.
 - Server-sent-event AI streaming endpoint for OpenAI-compatible providers.
 - Authenticated WebSocket audio chunk transcription using OpenAI-compatible Whisper or Deepgram.
@@ -58,6 +58,8 @@ Set secrets in Render Environment settings. Never commit secrets or paste them i
 | EMBEDDING_API_KEY | Optional embedding-specific key; otherwise provider key is reused |
 | EMBEDDING_MODEL | Defaults to text-embedding-3-small for OpenAI |
 | EMBEDDING_BASE_URL | Optional custom embeddings endpoint |
+| AI_ALLOWED_MODELS | Comma-separated allowlist for selectable chat models |
+| SUPER_ADMIN_EMAILS | Comma-separated super-admin allowlist |
 | RESEND_API_KEY | Resend key for verification/password-reset email |
 | EMAIL_FROM | Verified sender address |
 | APP_PUBLIC_URL | Public app URL for email links |
@@ -125,7 +127,7 @@ Interactive API docs are available at /docs.
 - Audio is transcribed in short chunks; latency/accuracy depend on provider and network. It is not guaranteed sub-second realtime.
 - Screen understanding is user-triggered screenshot analysis, not continuous screen monitoring.
 - Optional email verification, password reset, refresh-token rotation, account deletion and per-process best-effort rate limiting are implemented. Configure Resend to deliver emails. Distributed rate limiting and automated retention enforcement remain open.
-- Subscription plans are metadata only; checkout, payments and webhook verification are not enabled.
+- Subscription plans and manual super-admin plan assignment exist; checkout, payments and webhook verification are not enabled.
 - Admin is an environment-allowlist API, not a complete admin console.
 - Windows installer packaging/signing, auto-update and end-to-end desktop tests remain open.
 
