@@ -23,3 +23,10 @@ def test_resume_extraction_is_evidence_based():
     assert data["email"] == "alex@example.com"
     assert "Python" in data["skills"]
     assert data["needs_review"] is True
+
+
+def test_contextual_follow_up_is_detected_without_question_mark():
+    out = classify_question("What about caching", "We are designing a scalable microservices architecture")
+    assert out["is_question"] is True
+    assert out["kind"] == "technical"
+    assert out["reason"] == "contextual follow-up"
