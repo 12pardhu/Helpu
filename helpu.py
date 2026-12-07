@@ -165,6 +165,8 @@ class Register(BaseModel):
  full_name:str=Field(min_length=2,max_length=160)
  password:str=Field(min_length=10,max_length=72)
 class Login(BaseModel): email:EmailStr; password:str=Field(min_length=1,max_length=72)
+class RefreshRequest(BaseModel):
+ refresh_token:str=Field(min_length=20,max_length=200)
 class NewSession(BaseModel):
  title:str=Field(min_length=1,max_length=200)
  session_type:str=Field(pattern="^(interview|meeting|coding|general)$")
@@ -398,8 +400,6 @@ class PasswordResetRequestWithToken(BaseModel):
  email:EmailStr
  token:str=Field(min_length=20,max_length=200)
 
-class RefreshRequest(BaseModel):
- refresh_token:str=Field(min_length=20,max_length=200)
 class PasswordResetRequest(BaseModel):
  email:EmailStr
 class PasswordReset(BaseModel):
