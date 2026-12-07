@@ -166,3 +166,27 @@ def test_ai_resume_analysis_is_evidence_reviewed_and_scoped(monkeypatch):
     assert analyzed.json()["human_review_required"] is True
     assert analyzed.json()["analysis"]["analysis_method"]=="ai_evidence_review"
     assert analyzed.json()["analysis"]["skills"]==["Python"]
+
+
+def test_session_retention_prunes_expired_records():
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from helpu import CopilotSession, SessionDB, User
+    h=auth()
+    created=asyncio.run(req("POST","/api/v1/sessions",headers=h,json={"title":"Old session","session_type":"meeting"}))
+    db=SessionDB()
+    try:
+        user=db.scalar(select(User).where(User.email.like("feature-%@example.com")).order_by(User.id.desc()))
+        # Resolve the exact account from its bearer token.
+        token=h["Authorization"].split(" ",1)[1]
+        import json as _json, helpu as _helpu
+        claims=_json.loads(_helpu.unb64(token.split(".")[1]))
+        user=db.get(User,int(claims["sub"]))
+        row=db.get(CopilotSession,created.json()["id"])
+        row.created=datetime.now(timezone.utc)-timedelta(days=5)
+        db.commit()
+    finally:
+        db.close()
+    asyncio.run(req("PUT","/api/v1/settings",headers=h,json={"preferences":{"retention_days":1,"save_transcripts":False}}))
+    sessions=asyncio.run(req("GET","/api/v1/sessions",headers=h))
+    assert sessions.status_code==200 and sessions.json()==[]
