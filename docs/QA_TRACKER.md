@@ -2,46 +2,60 @@
 
 Updated: 2026-12-07
 
+## Latest successful full CI run
+
+- Run: https://github.com/12pardhu/Helpu/actions/runs/47899855003
+- Tested commit: 31eed606
+- Backend tests: 26 passed
+- Alembic migration check: PASS (at that revision, initial + document-chunk revisions)
+- Docker image build: PASS
+- Desktop TypeScript/Vite build: PASS
+- Windows NSIS installer build: PASS; artifact ID 16094009442, named helpu-windows-installer
+- The Windows artifact is an unsigned beta installer and was built from commit 31eed606, not the latest main commit.
+
+## Current source test inventory
+
+The repository currently contains 34 test functions across API, account security, intelligence, embeddings and provider-selection modules. Several tests and features were added after the latest successful CI run. Current GitHub Actions runs for later commits have reported startup_failure before jobs were created; the newest source has therefore not yet been revalidated by a complete CI run.
+
 ## Automated checks
 
-| Check | Result | Evidence / notes |
+| Check | Latest known result | Notes |
 |---|---|---|
-| Python syntax compilation | PASS | Backend job in GitHub Actions run 47899855003 |
-| Alembic migrations on clean SQLite test DB | PASS | Backend job in run 47899855003 |
-| Backend API test suite | PASS | Backend job in run 47899855003; includes auth, account scoping, resume extraction, AI provider readiness, AI resume analysis, RAG chunk indexing, meeting summary failure handling |
-| Docker image build | PASS | Backend job in run 47899855003 |
-| Desktop TypeScript/Vite production build | PASS | Desktop job in run 47899855003 |
-| Windows NSIS installer packaging | PASS | Windows job in run 47899855003; artifact ID 16094009442 |
-| Inline web JavaScript syntax check | PENDING | Added to CI; awaiting next completed workflow run |
-| Security response-header regression tests | PENDING | Added after run 47899855003; awaiting next completed workflow run |
-| Streamed RAG source metadata | PENDING | Added after run 47899855003; awaiting next completed workflow run |
-| Live AI provider integration | BLOCKED | Requires a private provider API key and a real account test |
-| Live speech transcription | BLOCKED | Requires STT credentials and microphone/system-audio testing |
-| Live vision analysis | BLOCKED | Requires vision credentials and real screenshot testing |
-| Email verification/password-reset delivery | BLOCKED | Requires Resend API key and verified sender |
-| Durable database/restart test | BLOCKED | Live Render beta still uses SQLite on ephemeral filesystem |
+| Backend API/auth/session/document tests | PASS on tested commit | 26-test successful run |
+| Email verification/password reset/refresh rotation/account deletion | PASS on tested commit | Some latest account/profile changes added after tested commit |
+| Semantic retrieval utilities | PASS on tested commit | Latest document embedding/reindex additions need fresh CI |
+| User plan assignment and admin plan management | NOT YET VERIFIED | Added after latest successful CI |
+| Session retention and transcript privacy preferences | NOT YET VERIFIED ON LATEST COMMIT | Code and tests added after earlier checks |
+| Alembic initial + document-chunk migration | PASS on tested commit | User-plan revision 0003 needs fresh CI |
+| Docker image build | PASS on tested commit | Latest Dockerfile/code changes need fresh build |
+| Desktop TypeScript/Vite build | PASS on tested commit | Latest auto-suggestion, microphone selector and meeting summary changes need fresh build |
+| Electron main/preload syntax | PENDING | Added to later workflow revision |
+| Windows NSIS installer | PASS on tested commit | Latest custom-protocol and desktop changes need a new installer |
+| Live AI provider integration | BLOCKED | No provider credentials configured |
+| Live STT/WebSocket integration | BLOCKED | No STT provider credentials configured |
+| Screen vision/OCR integration | BLOCKED | No vision provider credentials configured |
+| Persistent DB restart test | BLOCKED | Free Render service uses ephemeral SQLite |
 
 ## Manual / production checks
 
 | Check | Result | Evidence / notes |
 |---|---|---|
-| Initial Render Docker deployment | PASS | Initial deployment reached live |
-| Initial homepage and health endpoint | PASS | Render logs recorded HTTP 200 |
-| Latest code deployed to Render | NOT VERIFIED | Auto-deploy for the current commit has not yet been confirmed |
-| Registration/login on public beta | NOT VERIFIED | Avoid creating customer accounts until durable DB is attached |
-| Data survives restart/redeploy | FAIL / KNOWN LIMITATION | SQLite on ephemeral Render filesystem |
-| Real AI answer from deployed beta | BLOCKED | No provider key configured |
-| Signed Windows installer | NOT RELEASED | Installer artifact builds; code signing, distribution and end-user device testing remain |
+| Initial Render Docker build/deploy | PASS | Initial beta reached live |
+| Health endpoint | PASS | Render logs showed /health HTTP 200 |
+| Homepage | PASS | Render logs showed / HTTP 200 |
+| Current latest code on Render | NOT DEPLOYED/VERIFIED | Live service has not yet been confirmed on latest main commit |
+| Data survives redeploy | FAIL / KNOWN LIMITATION | SQLite on ephemeral Render filesystem |
+| AI response on deployed URL | BLOCKED | API key absent |
 
 ## Risk register
 
 | ID | Severity | Issue | State |
 |---|---|---|---|
-| HELPU-001 | Critical | Ephemeral database can lose user data | Open; attach a separate persistent database before customer use |
-| HELPU-002 | High | AI, speech, vision and email provider credentials absent | Blocked pending private configuration |
-| HELPU-003 | High | Rate limiting is process-local, not distributed | Open; Redis/managed rate limiter required for multi-instance production |
-| HELPU-004 | High | Full security/privacy/performance review not completed | Open |
-| HELPU-005 | Medium | RAG embeddings stored as JSON in SQL rows; pgvector not enabled | Open; lexical fallback and optional vector cosine ranking are implemented |
-| HELPU-006 | Medium | Desktop installer is unsigned and not device-validated | Open |
-| HELPU-007 | Medium | Transcript retention preference is stored but automated purge is not complete | Open |
-| HELPU-008 | Medium | Subscription plans are descriptive; billing and enforcement are not enabled | Open |
+| HELPU-001 | Critical | Beta data may disappear after restart/redeploy | Open; persistent PostgreSQL required |
+| HELPU-002 | High | AI/STT/vision credentials absent | Blocked pending private configuration |
+| HELPU-003 | High | Distributed rate limiting and access-token revocation absent | Open |
+| HELPU-004 | High | Production PostgreSQL migration path not verified | Open |
+| HELPU-005 | Medium | pgvector is not used; vectors are JSON in SQL rows | Open |
+| HELPU-006 | Medium | Desktop device compatibility and latest installer not verified | Open |
+| HELPU-007 | Medium | Uploaded document retention policy not implemented | Open |
+| HELPU-008 | Medium | Payment checkout/webhooks and plan quotas not implemented | Open |
