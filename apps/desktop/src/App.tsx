@@ -80,13 +80,46 @@ export default function App() {
     const s = await api("/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "New " + mode + " session", session_type: mode }) });
     setSessionId(s.id); setStatus("Session #" + s.id + " is ready."); return s.id as number;
   }
+  async function streamAsk(payload: Record<string, unknown>): Promise<string> {
+    const headers = new Headers({ "Content-Type": "application/json", Authorization: "Bearer " + token });
+    const response = await fetch(base + "/api/v1/ai/stream", { method: "POST", headers, body: JSON.stringify(payload) });
+    if (response.status === 422) {
+      const result = await api("/ai/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      return result.answer;
+    }
+    if (!response.ok || !response.body) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data?.detail || "Streaming request failed (" + response.status + ")");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let full = "";
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      buffer += decoder.decode(part.value, { stream: true });
+      const events = buffer.split("\n\n");
+      buffer = events.pop() || "";
+      for (const event of events) {
+        const line = event.split("\n").find(x => x.startsWith("data:"));
+        if (!line) continue;
+        const value = line.slice(5).trim();
+        if (value === "[DONE]") continue;
+        const item = JSON.parse(value);
+        if (item.error) throw new Error(item.error);
+        if (item.delta) { full += item.delta; setAnswer(full); }
+      }
+    }
+    return full;
+  }
   async function ask() {
     if (!prompt.trim()) return;
-    setBusy(true); setAnswer("Generating a response…");
+    setBusy(true); setAnswer("");
     try {
       const activeId = sessionId || await createSession();
-      const data = await api("/ai/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, mode, style: "interview-ready", session_id: activeId }) });
-      setAnswer(data.answer); setPrompt(""); setStatus("Response generated with " + data.model + ".");
+      const text = await streamAsk({ prompt, mode, style: "interview-ready", session_id: activeId });
+      setAnswer(text || "No response was returned."); setPrompt(""); setStatus("Response generated.");
     } catch (error) { setAnswer((error as Error).message); }
     finally { setBusy(false); }
   }
