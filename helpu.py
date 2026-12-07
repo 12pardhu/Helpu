@@ -189,6 +189,19 @@ def enforce_session_retention(user:User,s:Session):
   for row in expired: s.delete(row)
   s.commit()
 
+
+def allowed_ai_models()->list[str]:
+ configured=[x.strip() for x in os.getenv("AI_ALLOWED_MODELS","").split(",") if x.strip()]
+ if configured: return configured
+ provider=os.getenv("AI_PROVIDER","openai").lower()
+ default={"anthropic":"claude-3-5-haiku-latest","gemini":"gemini-1.5-flash"}.get(provider,os.getenv("OPENAI_MODEL","gpt-4o-mini"))
+ return [os.getenv("AI_MODEL",default)]
+def selected_ai_model(user:User,s:Session,requested:str|None=None)->str:
+ prefs=user_preferences(user,s)
+ model=requested or prefs.get("preferred_ai_model") or allowed_ai_models()[0]
+ if model not in allowed_ai_models(): raise HTTPException(422,"Selected AI model is not enabled for this workspace.")
+ return model
+
 def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)):
  if not c: raise HTTPException(401,"Sign in required")
  try:
@@ -223,6 +236,7 @@ class Ask(BaseModel):
  session_id:int|None=None
  document_ids:list[int]=Field(default_factory=list,max_length=10)
  resume_id:int|None=None
+ model:str|None=Field(default=None,max_length=120)
 def userview(u): return {"id":u.id,"email":u.email,"full_name":u.name,"role":"admin" if u.email.lower() in {x.strip().lower() for x in os.getenv("ADMIN_EMAILS","").split(",") if x.strip()} else "user"}
 def sessionview(x): return {"id":x.id,"title":x.title,"session_type":x.kind,"created_at":x.created.isoformat(),"messages":[{"role":m.role,"content":m.content} for m in sorted(x.messages,key=lambda m:m.id)]}
 @app.get("/health")
@@ -353,7 +367,7 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  key=os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if provider=="anthropic" else os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY"))
  if not key: raise HTTPException(503,"AI provider is not configured. Set the provider-specific API key in the server environment.")
  default_model={"anthropic":"claude-3-5-haiku-latest","gemini":"gemini-1.5-flash","openai":"gpt-4o-mini","openai-compatible":"gpt-4o-mini"}.get(provider,"gpt-4o-mini")
- model=os.getenv("AI_MODEL",os.getenv("OPENAI_MODEL",default_model))
+ model=selected_ai_model(u,s,x.model)
  base=os.getenv("AI_BASE_URL") or (os.getenv("ANTHROPIC_BASE_URL") if provider=="anthropic" else os.getenv("GEMINI_BASE_URL") if provider=="gemini" else os.getenv("OPENAI_BASE_URL"))
  ctx=""; docs=[]; sources=[]
  if x.document_ids:
@@ -400,7 +414,7 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  key=os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")
  if not key: raise HTTPException(503,"AI provider is not configured.")
  base=(os.getenv("AI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
- model=os.getenv("AI_MODEL",os.getenv("OPENAI_MODEL","gpt-4o-mini"))
+ model=selected_ai_model(u,s,x.model)
  ctx=""; history=[]; sess=None; sources=[]
  if x.document_ids:
   docs=s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(x.document_ids))).all()
@@ -617,7 +631,7 @@ async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session
  provider=os.getenv("AI_PROVIDER","openai").lower()
  key=os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if provider=="anthropic" else os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY"))
  if not key: raise HTTPException(503,"AI provider is not configured.")
- model=os.getenv("AI_MODEL",os.getenv("OPENAI_MODEL",{"anthropic":"claude-3-5-haiku-latest","gemini":"gemini-1.5-flash"}.get(provider,"gpt-4o-mini")))
+ model=selected_ai_model(u,s)
  base=os.getenv("AI_BASE_URL") or (os.getenv("ANTHROPIC_BASE_URL") if provider=="anthropic" else os.getenv("GEMINI_BASE_URL") if provider=="gemini" else os.getenv("OPENAI_BASE_URL"))
  sess=None
  if x.session_id:
@@ -719,6 +733,7 @@ def get_settings(u:User=Depends(current),s:Session=Depends(db)):
 @app.put("/api/v1/settings")
 def put_settings(x:SettingsUpdate,u:User=Depends(current),s:Session=Depends(db)):
  allowed={"theme","language","response_style","save_transcripts","retention_days","preferred_ai_model"}
+ if x.preferences.get("preferred_ai_model") and x.preferences["preferred_ai_model"] not in allowed_ai_models(): raise HTTPException(422,"Preferred model is not enabled for this workspace.")
  prefs={k:v for k,v in x.preferences.items() if k in allowed}
  if "theme" in prefs and prefs["theme"] not in ("dark","light","system"): raise HTTPException(422,"Invalid theme")
  if "retention_days" in prefs and (not isinstance(prefs["retention_days"],int) or not 1<=prefs["retention_days"]<=3650): raise HTTPException(422,"retention_days must be between 1 and 3650")
@@ -744,7 +759,7 @@ def ai_providers(u:User=Depends(current)):
  key=bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if provider=="anthropic" else os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY")))
  model=os.getenv("AI_MODEL",os.getenv("OPENAI_MODEL",{"anthropic":"claude-3-5-haiku-latest","gemini":"gemini-1.5-flash"}.get(provider,"gpt-4o-mini")))
  stt=bool(os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY"))
- return {"chat":{"provider":provider,"configured":key,"model":model},"transcription":{"provider":os.getenv("TRANSCRIPTION_PROVIDER","openai"),"configured":stt},"vision":{"configured":bool(os.getenv("VISION_API_KEY") or os.getenv("OPENAI_API_KEY")),"model":os.getenv("VISION_MODEL","gpt-4o-mini")}}
+ return {"chat":{"provider":provider,"configured":key,"model":model,"allowed_models":allowed_ai_models()},"transcription":{"provider":os.getenv("TRANSCRIPTION_PROVIDER","openai"),"configured":stt},"vision":{"configured":bool(os.getenv("VISION_API_KEY") or os.getenv("OPENAI_API_KEY")),"model":os.getenv("VISION_MODEL","gpt-4o-mini")}}
 @app.post("/api/v1/ai/test")
 async def test_ai_provider(u:User=Depends(current)):
  provider=os.getenv("AI_PROVIDER","openai").lower()
