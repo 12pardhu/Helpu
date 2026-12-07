@@ -18,16 +18,20 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 
 ### Backend and web
 - FastAPI app and versioned /api/v1 routes.
-- SQLAlchemy models for users, sessions, messages, documents, resumes, preferences and usage records.
-- Registration/login with PBKDF2 password hashing and signed expiring HMAC bearer tokens.
-- User-scoped session CRUD, rename and JSON export.
+- SQLAlchemy models for users, sessions, messages, documents, resumes, preferences, usage, email status/tokens and refresh tokens.
+- Alembic initial schema migration and production startup migration command.
+- Registration/login with PBKDF2 password hashing, signed expiring HMAC access tokens and rotating 30-day refresh tokens.
+- Optional email verification and password-reset flows using hashed one-time tokens and Resend integration; verification can be enforced with REQUIRE_EMAIL_VERIFICATION.
+- Account deletion with password confirmation and account-owned data cleanup.
+- Per-process best-effort API rate limiting.
+- User-scoped session CRUD, rename, title/type search filters and JSON export.
 - User-scoped PDF/DOCX/TXT/Markdown document upload and deletion.
 - Resume upload, conservative field extraction, review/edit and deletion.
 - Ranked lexical document retrieval (BM25-like chunks), with source labels in answer context.
 - Provider adapters for OpenAI-compatible, Anthropic and Gemini chat APIs.
 - AI request token usage records where returned by provider.
 - Question classification API.
-- OpenAI-compatible SSE response endpoint.
+- OpenAI-compatible SSE response endpoint consumed progressively by web and desktop clients.
 - Authenticated WebSocket chunk transcription using OpenAI-compatible transcription or Deepgram.
 - Explicit screenshot analysis endpoint.
 - Preferences, analytics, plan metadata and allowlisted admin overview API.
@@ -44,8 +48,8 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 - Desktop TypeScript/Vite build included in CI.
 
 ## Milestones still in progress
-- PostgreSQL production persistence, schema migrations and retention/deletion workflows.
-- Email verification, password reset, refresh tokens, robust rate limiting and complete RBAC.
+- Persistent PostgreSQL configuration and automated retention enforcement; Alembic initial migration scaffold now exists.
+- Distributed rate limiting, full plan-based RBAC and further auth hardening.
 - Embedding generation, pgvector and semantic RAG.
 - Full streaming UI consumption and adaptive interview answer orchestration.
 - Audio latency, reconnection and Windows system-audio compatibility validation.
@@ -62,8 +66,8 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 5. Choose and configure a payment provider before paid checkout.
 
 ## Next actions
-1. Add persistent database and migration process without sharing another project's database.
-2. Add email verification, password reset, refresh-token rotation, deletion and rate limiting.
+1. Configure persistent PostgreSQL without sharing another project's database and verify restart/redeploy durability.
+2. Add distributed rate limiting, refresh-token abuse monitoring and retention enforcement.
 3. Implement pgvector embeddings and semantic retrieval.
 4. Test real provider calls, streaming and audio latency with configured credentials.
 5. Finish desktop installer and end-to-end test matrix.
