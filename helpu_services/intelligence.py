@@ -52,16 +52,18 @@ def retrieve(query: str, documents: Iterable[dict], limit: int = 5) -> list[dict
 def classify_question(text: str, previous_context: str = "") -> dict:
     s = (text or "").strip()
     low = s.lower()
+    context = (previous_context or "").lower()
     if not s:
         return {"is_question": False, "kind": "none", "confidence": 0.0, "reason": "empty transcript"}
     direct = "?" in s or bool(re.match(r"^(can|could|would|will|do|does|did|is|are|was|were|what|why|how|when|where|who|which|tell me|explain|describe|walk me through)\b", low))
+    follow_up = bool(context) and bool(re.match(r"^(and |also |what about|how about|why is that|what if|could you elaborate|can you elaborate|say more|go deeper|then how|in that case)\b", low))
     coding = any(x in low for x in ("write code","implement","debug","time complexity","space complexity","sql query","algorithm","compile error","stack trace"))
     behavioral = any(x in low for x in ("tell me about a time","give me an example","conflict","leadership","strength","weakness","challenging situation"))
     technical = coding or any(x in low for x in ("architecture","microservices","database","api","python","java","cloud","kubernetes","machine learning","system design"))
-    if not direct:
-        return {"is_question": False, "kind": "discussion", "confidence": 0.65, "reason": "no direct question or request detected"}
-    kind = "coding" if coding else "behavioral" if behavioral else "technical" if technical else "general"
-    return {"is_question": True, "kind": kind, "confidence": 0.88 if "?" in s else 0.76, "reason": "direct question/request pattern detected"}
+    if not direct and not follow_up:
+        return {"is_question": False, "kind": "discussion", "confidence": 0.65, "reason": "no direct question or contextual follow-up detected"}
+    kind = "coding" if coding else "behavioral" if behavioral else "technical" if technical or (follow_up and any(x in context for x in ("code","api","database","architecture","python","java"))) else "general"
+    return {"is_question": True, "kind": kind, "confidence": 0.88 if "?" in s else 0.82 if follow_up else 0.76, "reason": "direct question" if direct else "contextual follow-up"}
 
 def extract_resume_fields(text: str) -> dict:
     """Conservative heading-based extraction; only returns evidence present in text."""
