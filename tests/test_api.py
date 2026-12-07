@@ -60,3 +60,15 @@ def test_user_data_isolation():
     assert forbidden.status_code == 404
     still_there = asyncio.run(request("GET", "/api/v1/sessions", headers=owner_headers))
     assert any(item["id"] == sid for item in still_there.json())
+
+def test_document_upload_and_private_listing():
+    email = f"docs-{uuid.uuid4().hex}@example.com"
+    payload = {"email": email, "full_name": "HELPU Docs QA", "password": "correct-horse-battery"}
+    registered = asyncio.run(request("POST", "/api/v1/auth/register", json=payload))
+    headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
+    uploaded = asyncio.run(request("POST", "/api/v1/documents", headers=headers,
+                                   files={"file": ("resume.txt", b"Python, FastAPI, PostgreSQL", "text/plain")}))
+    assert uploaded.status_code == 201
+    assert uploaded.json()["filename"] == "resume.txt"
+    listed = asyncio.run(request("GET", "/api/v1/documents", headers=headers))
+    assert any(item["id"] == uploaded.json()["id"] for item in listed.json())
