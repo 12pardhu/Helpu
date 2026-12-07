@@ -20,10 +20,12 @@ export default function App() {
   const [loggedInEmail, setLoggedInEmail] = useState("");
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [recording, setRecording] = useState(false);
+  const [liveMode, setLiveMode] = useState(false);
   const [copied, setCopied] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const chunks = useRef<Blob[]>([]);
+  const liveSocket = useRef<WebSocket | null>(null);
   const base = useMemo(() => baseUrl.replace(/\/+$/, ""), [baseUrl]);
 
   async function api(path: string, init: RequestInit = {}) {
@@ -84,6 +86,7 @@ export default function App() {
       const audioTracks = source.getAudioTracks();
       if (!audioTracks.length) { source.getTracks().forEach(t => t.stop()); setStatus("No audio track was shared. Select a screen/window and enable system audio in the sharing prompt."); return; }
       const audioOnly = new MediaStream(audioTracks);
+      setLiveMode(false);
       stream.current = source; chunks.current = [];
       recorder.current = new MediaRecorder(audioOnly);
       recorder.current.ondataavailable = (event) => { if (event.data.size) chunks.current.push(event.data); };
@@ -114,6 +117,52 @@ export default function App() {
       active.stop();
     });
   }
+
+  async function startLiveCapture(kind: "microphone" | "system") {
+    if (!token) return;
+    try {
+      const source = kind === "microphone"
+        ? await navigator.mediaDevices.getUserMedia({ audio: true })
+        : await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      if (!source.getAudioTracks().length) { source.getTracks().forEach(t => t.stop()); setStatus("No shared audio track was available."); return; }
+      const scheme = base.startsWith("https:") ? "wss:" : "ws:";
+      const socket = new WebSocket(scheme + base.replace(/^https?:/, "") + "/api/v1/ws/transcription");
+      liveSocket.current = socket; stream.current = source; chunks.current = [];
+      socket.onopen = () => socket.send(JSON.stringify({ token }));
+      socket.onmessage = (event) => {
+        try {
+          const item = JSON.parse(event.data);
+          if (item.type === "ready") setStatus("Live transcription connected. Capture is active; stop when finished.");
+          if (item.type === "transcript" && item.text) {
+            setPrompt(current => [current, item.text].filter(Boolean).join("\n"));
+            setStatus("Live transcript received · " + item.question_detection.kind + (item.question_detection.is_question ? " question detected" : ""));
+          }
+          if (item.type === "error") setStatus(item.message);
+        } catch { setStatus("Received an unreadable transcription event."); }
+      };
+      socket.onerror = () => setStatus("Live transcription connection failed. Check the speech provider configuration.");
+      const audioOnly = new MediaStream(source.getAudioTracks());
+      const media = new MediaRecorder(audioOnly); recorder.current = media;
+      media.ondataavailable = async (event) => {
+        if (event.data.size && socket.readyState === WebSocket.OPEN) socket.send(await event.data.arrayBuffer());
+      };
+      media.onstart = () => { setRecording(true); setLiveMode(true); setStatus("Live audio capture is active. Stop to finish."); };
+      media.start(3500);
+    } catch (error) { setStatus("Live capture was cancelled or unavailable: " + (error as Error).message); }
+  }
+  async function stopLiveCapture() {
+    const active = recorder.current;
+    if (active && active.state === "recording") await new Promise<void>(resolve => {
+      active.onstop = () => {
+        try { if (liveSocket.current?.readyState === WebSocket.OPEN) liveSocket.current.send(JSON.stringify({ type: "stop" })); } catch {}
+        liveSocket.current?.close(); liveSocket.current = null;
+        stream.current?.getTracks().forEach(t => t.stop()); stream.current = null;
+        recorder.current = null; setRecording(false); setLiveMode(false); setStatus("Live transcription stopped."); resolve();
+      };
+      active.stop();
+    });
+  }
+
   async function captureScreen() {
     let display: MediaStream | null = null;
     try {
@@ -157,8 +206,8 @@ export default function App() {
     <section className="control-card">
       <div className="mode-row"><label>Copilot mode<select value={mode} onChange={e => setMode(e.target.value as Mode)}><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select></label><button className="secondary" onClick={createSession}>New session</button></div>
       <div className="capture-row">
-        <button className={recording ? "danger" : "secondary"} disabled={busy} onClick={() => recording ? stopCapture(true) : startCapture("microphone")}>{recording ? <Square size={15}/> : <Mic size={15}/>} {recording ? "Stop & transcribe" : "Microphone"}</button>
-        <button className="secondary" disabled={busy || recording} onClick={() => startCapture("system")}><AudioLines size={15}/> Shared system audio</button>
+        <button className={recording ? "danger" : "secondary"} disabled={busy} onClick={() => recording ? (liveMode ? stopLiveCapture() : stopCapture(true)) : startCapture("microphone")}>{recording ? <Square size={15}/> : <Mic size={15}/>} {recording ? (liveMode ? "Stop live capture" : "Stop & transcribe") : "Microphone"}</button>
+        <button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("microphone")}><AudioLines size={15}/> Live microphone</button><button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("system")}><AudioLines size={15}/> Live system audio</button>
         <button className="secondary" disabled={busy || recording} onClick={captureScreen}><MonitorUp size={15}/> Analyze screen</button>
       </div>
       <div className="status"><span className={recording ? "recording-dot" : "status-dot"}/>{status}</div>
