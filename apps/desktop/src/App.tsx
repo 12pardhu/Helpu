@@ -24,6 +24,8 @@ export default function App() {
   const [liveMode, setLiveMode] = useState(false);
   const [autoSuggest, setAutoSuggest] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [audioDeviceId, setAudioDeviceId] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -128,6 +130,18 @@ export default function App() {
     } catch (error) { setAnswer((error as Error).message); }
     finally { setBusy(false); }
   }
+  async function refreshAudioDevices() {
+    try {
+      const permission = await navigator.mediaDevices.getUserMedia({ audio: audioDeviceId ? { deviceId: { exact: audioDeviceId } } : true });
+      permission.getTracks().forEach(track => track.stop());
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const inputs = all.filter(device => device.kind === "audioinput");
+      setAudioDevices(inputs);
+      if (!audioDeviceId && inputs.length) setAudioDeviceId(inputs[0].deviceId);
+      setStatus(inputs.length + " microphone input(s) available.");
+    } catch (error) { setStatus("Microphone permission/device error: " + (error as Error).message); }
+  }
+
   async function startCapture(kind: "microphone" | "system") {
     if (!token) return;
     try {
@@ -270,7 +284,7 @@ export default function App() {
     <section className="welcome"><div className="eyebrow">PRIVATE AI WORKSPACE</div><h1>{isFloating ? "Stay in your flow." : "Think clearly. Communicate confidently."}</h1><p>{loggedInEmail}</p></section>
     <section className="control-card">
       <div className="mode-row"><label>Copilot mode<select value={mode} onChange={e => setMode(e.target.value as Mode)}><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select></label><label className="auto-toggle"><input type="checkbox" checked={autoSuggest} onChange={e => { setAutoSuggest(e.target.checked); autoSuggestRef.current = e.target.checked; }}/> Auto-suggest detected questions</label><button className="secondary" onClick={createSession}>New session</button></div>
-      <div className="capture-row">
+      <div className="audio-device-row"><label>Microphone input<select value={audioDeviceId} onChange={e => setAudioDeviceId(e.target.value)}><option value="">System default</option>{audioDevices.map((device,index)=><option key={device.deviceId || index} value={device.deviceId}>{device.label || "Microphone " + (index+1)}</option>)}</select></label><button className="secondary" onClick={refreshAudioDevices}>Find devices</button></div><div className="capture-row">
         <button className={recording ? "danger" : "secondary"} disabled={busy} onClick={() => recording ? (liveMode ? stopLiveCapture() : stopCapture(true)) : startCapture("microphone")}>{recording ? <Square size={15}/> : <Mic size={15}/>} {recording ? (liveMode ? "Stop live capture" : "Stop & transcribe") : "Microphone"}</button>
         <button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("microphone")}><AudioLines size={15}/> Live microphone</button><button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("system")}><AudioLines size={15}/> Live system audio</button>
         <button className="secondary" disabled={busy || recording} onClick={captureScreen}><MonitorUp size={15}/> Analyze screen</button>
