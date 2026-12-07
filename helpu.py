@@ -11,6 +11,7 @@ from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,sel
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,sessionmaker,Session
 from helpu_services.intelligence import retrieve, classify_question, extract_resume_fields
 from helpu_services.providers import complete_chat
+from helpu_services.email import send_email
 
 DB=os.getenv("DATABASE_URL","sqlite:///./helpu.db")
 if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+psycopg://",1)
@@ -73,6 +74,17 @@ class UsageRecord(Base):
  model:Mapped[str]=mapped_column(String(120),default="unknown")
  input_tokens:Mapped[int]=mapped_column(Integer,default=0)
  output_tokens:Mapped[int]=mapped_column(Integer,default=0)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+
+class AccountToken(Base):
+ __tablename__="account_tokens"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ purpose:Mapped[str]=mapped_column(String(30),index=True)
+ token_hash:Mapped[str]=mapped_column(String(64),unique=True,index=True)
+ expires:Mapped[datetime]=mapped_column(DateTime)
+ used:Mapped[bool]=mapped_column(Integer,default=0)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
 Base.metadata.create_all(engine)
@@ -312,6 +324,78 @@ async def websocket_transcription(ws:WebSocket):
   dbs.close()
   try: await ws.close()
   except Exception: pass
+
+class PasswordResetRequestWithToken(BaseModel):
+ email:EmailStr
+ token:str=Field(min_length=20,max_length=200)
+
+class PasswordResetRequest(BaseModel):
+ email:EmailStr
+class PasswordReset(BaseModel):
+ email:EmailStr
+ token:str=Field(min_length=20,max_length=200)
+ new_password:str=Field(min_length=10,max_length=72)
+class VerificationRequest(BaseModel):
+ email:EmailStr
+class AccountDeleteConfirm(BaseModel):
+ password:str=Field(min_length=1,max_length=72)
+
+def account_token_hash(value:str)->str:
+ return hashlib.sha256(value.encode()).hexdigest()
+async def issue_account_token(user:User,purpose:str,s:Session):
+ raw=secrets.token_urlsafe(36)
+ row=AccountToken(user_id=user.id,purpose=purpose,token_hash=account_token_hash(raw),expires=datetime.now(timezone.utc)+timedelta(minutes=30))
+ s.add(row); s.commit()
+ base=os.getenv("APP_PUBLIC_URL","https://helpu-ksa1.onrender.com").rstrip("/")
+ route="verify-email" if purpose=="verify" else "reset-password"
+ subject="Verify your HELPU email" if purpose=="verify" else "Reset your HELPU password"
+ html='<p>Use the following one-time link. It expires in 30 minutes.</p><p><a href="'+base+'/'+route+'?email='+user.email+'&token='+raw+'">Continue</a></p><p>If you did not request this, ignore this email.</p>'
+ sent=await send_email(user.email,subject,html)
+ return sent
+
+@app.post("/api/v1/auth/request-password-reset")
+async def request_password_reset(x:PasswordResetRequest,s:Session=Depends(db)):
+ user=s.scalar(select(User).where(User.email==str(x.email).lower()))
+ if user:
+  try: await issue_account_token(user,"reset",s)
+  except Exception: pass
+ return {"message":"If this account exists and email delivery is configured, reset instructions will be sent."}
+@app.post("/api/v1/auth/reset-password")
+def reset_password(x:PasswordReset,s:Session=Depends(db)):
+ user=s.scalar(select(User).where(User.email==str(x.email).lower()))
+ if not user: raise HTTPException(400,"Invalid or expired reset token")
+ row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="reset",AccountToken.token_hash==account_token_hash(x.token),AccountToken.used==0))
+ if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired reset token")
+ user.password=hashpw(x.new_password); row.used=1
+ for old in s.scalars(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="reset",AccountToken.id!=row.id)).all(): old.used=1
+ s.commit()
+ return {"message":"Password updated. Sign in with your new password."}
+@app.post("/api/v1/auth/request-verification")
+async def request_verification(x:VerificationRequest,s:Session=Depends(db)):
+ user=s.scalar(select(User).where(User.email==str(x.email).lower()))
+ if user:
+  try: await issue_account_token(user,"verify",s)
+  except Exception: pass
+ return {"message":"If this account exists and email delivery is configured, verification instructions will be sent."}
+@app.post("/api/v1/auth/verify-email")
+def verify_email(x:PasswordResetRequestWithToken,s:Session=Depends(db)):
+ user=s.scalar(select(User).where(User.email==str(x.email).lower()))
+ if not user: raise HTTPException(400,"Invalid or expired verification token")
+ row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(x.token),AccountToken.used==0))
+ if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired verification token")
+ row.used=1; s.commit()
+ return {"message":"Email verification link accepted."}
+@app.delete("/api/v1/auth/me",status_code=204)
+def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depends(db)):
+ if not checkpw(x.password,u.password): raise HTTPException(401,"Password confirmation failed")
+ for row in s.scalars(select(Document).where(Document.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(Resume).where(Resume.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(UserSetting).where(UserSetting.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(AccountToken).where(AccountToken.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id)).all(): s.delete(row)
+ s.delete(u); s.commit()
+
 
 class ResumeEdit(BaseModel):
  extracted:dict
