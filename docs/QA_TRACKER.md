@@ -21,3 +21,10 @@ No production deployment or full V4.0 acceptance is claimed.
 
 
 Latest CI result: **PASS** — https://github.com/12pardhu/Helpu/actions/runs/47895060545
+
+| Render Docker build | PASS | Free service image built successfully |
+| Render deploy | PASS | Deploy `dep-dcbg0rflot8c73bteel0` reached `live` |
+| Live health check | PASS | Render application logs show repeated `GET /health` HTTP 200 |
+| Live homepage | PASS | Render application logs show `GET /` HTTP 200 |
+| AI generation in production | BLOCKED | `OPENAI_API_KEY` not configured |
+| Durable production data | BLOCKED | Free service filesystem is ephemeral; managed database required |
