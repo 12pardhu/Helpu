@@ -37,7 +37,12 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 - Preferences, analytics, plan metadata and allowlisted admin overview panel/API.
 - Meeting summary/action-item extraction endpoint.
 - Alembic initial schema and document-chunk migrations, executed before production startup.
-- Optional Resend email verification/password reset, rotating refresh tokens, account deletion and process-local rate limiting.
+- Optional Resend email verification/password reset, rotating refresh tokens, profile/password updates, account deletion and process-local rate limiting.
+- Free/Pro/Premium plan assignment; super-admin-only plan changes and admin user list.
+- Session retention enforcement and save_transcripts=false handling.
+- Session title/type filters, per-model/daily/monthly analytics and AI model allowlisting.
+- Optional semantic retrieval via OpenAI/Gemini embeddings with lexical fallback and document reindex API.
+- Meeting summary/action-item extraction; desktop auto-suggestion for contextual live questions; microphone device selection.
 - Web workspace navigation for documents, resumes, analytics, settings and plans; explicit browser microphone/screen capture controls.
 
 ### Windows desktop
@@ -56,10 +61,10 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 - pgvector-backed indexing and query optimization; semantic retrieval currently stores embedding JSON in relational rows.
 - Adaptive interview answer orchestration and richer streaming context management.
 - Audio latency, reconnection and Windows system-audio compatibility validation.
-- Complete admin console and user management.
+- Complete admin console, suspension controls, audit log and detailed billing/user management.
 - Payment provider, checkout and verified webhooks.
 - Windows installer signing, auto-update and end-to-end desktop tests.
-- Full security, privacy and performance review.
+- Full security, privacy and performance review; distributed rate limiting and access-token revocation remain open.
 
 ## Current blockers
 1. Add a provider key privately in Render: AI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY or GEMINI_API_KEY.
@@ -73,5 +78,5 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 2. Add distributed rate limiting, refresh-token abuse monitoring and retention enforcement.
 3. Implement pgvector embeddings and semantic retrieval.
 4. Test real provider calls, streaming and audio latency with configured credentials.
-5. Finish desktop installer and end-to-end test matrix.
+5. Rebuild the Windows installer from the latest commit and complete desktop end-to-end/device testing.
 6. Implement admin UI and real billing after provider credentials are supplied.
