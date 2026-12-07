@@ -12,7 +12,7 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 - Initial deployment and health check were verified by Render logs.
 - Current deployment uses SQLite on Render's ephemeral filesystem. No durable database is attached. User data can be lost on restart or redeploy.
 - Do not use the beta for important customer data until persistent PostgreSQL and migrations are configured.
-- AI, speech and vision credentials are not configured in the service.
+- AI, speech, vision and email credentials are not configured. Authenticated provider diagnostics and an AI connection-test endpoint are implemented; real provider validation still requires private credentials.
 
 ## Implemented in repository
 
@@ -23,15 +23,15 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 - Registration/login with PBKDF2 password hashing, signed expiring HMAC access tokens and rotating 30-day refresh tokens.
 - Optional email verification and password-reset flows using hashed one-time tokens and Resend integration; verification can be enforced with REQUIRE_EMAIL_VERIFICATION.
 - Account deletion with password confirmation and account-owned data cleanup.
-- Per-process best-effort API rate limiting.
+- Per-process best-effort rate limiting with stricter buckets for AI, transcription, vision, meeting-summary and resume-analysis endpoints; security response headers are added.
 - User-scoped session CRUD, rename, title/type search filters and JSON export.
 - User-scoped PDF/DOCX/TXT/Markdown document upload and deletion.
-- Resume upload, conservative field extraction, review/edit and deletion.
-- Persistent document chunks, lexical fallback retrieval and optional OpenAI/Gemini embedding vectors with cosine similarity; source labels included in answer context.
-- Provider adapters for OpenAI-compatible, Anthropic and Gemini chat APIs, plus OpenAI/Gemini embeddings.
+- Resume upload, conservative field extraction, review/edit and deletion; provider-backed structured resume analysis now extracts evidence, skills, projects, roles and gaps, and flags the result for human review.
+- Persistent document chunks, lexical fallback retrieval and optional OpenAI/Gemini embedding vectors with cosine similarity; retrieved source filenames/chunk metadata are now included with streamed Copilot responses.
+- Provider adapters for OpenAI-compatible, Anthropic and Gemini chat APIs, plus OpenAI/Gemini embeddings; provider readiness and authenticated AI connection-test endpoints added.
 - AI request token usage records where returned by provider.
 - Question classification API.
-- OpenAI-compatible SSE response endpoint consumed progressively by web and desktop clients.
+- OpenAI-compatible SSE response endpoint consumed progressively by web and desktop clients; Anthropic/Gemini use the non-streaming provider adapter.
 - Authenticated WebSocket chunk transcription using OpenAI-compatible transcription or Deepgram.
 - Explicit screenshot analysis endpoint.
 - Preferences, analytics, plan metadata and allowlisted admin overview panel/API.
@@ -48,7 +48,7 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 - Ctrl+Shift+H floating-window shortcut.
 - User-triggered microphone/system-audio capture and WebSocket transcription.
 - User-triggered screen/window selection and screenshot analysis.
-- Desktop TypeScript/Vite build included in CI.
+- Desktop TypeScript/Vite build included in CI; Windows NSIS installer packaging succeeded in GitHub Actions run 47899855003 (artifact 16094009442; unsigned and time-limited).
 
 ## Milestones still in progress
 - Persistent PostgreSQL configuration and automated retention enforcement; Alembic initial migration scaffold now exists.
@@ -58,7 +58,7 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 - Audio latency, reconnection and Windows system-audio compatibility validation.
 - Complete admin console and user management.
 - Payment provider, checkout and verified webhooks.
-- Windows installer packaging/signing, auto-update and end-to-end desktop tests.
+- Windows installer signing, auto-update and end-to-end desktop tests.
 - Full security, privacy and performance review.
 
 ## Current blockers
