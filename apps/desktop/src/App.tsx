@@ -83,8 +83,9 @@ export default function App() {
     if (refreshToken) { try { await api("/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: refreshToken }) }); } catch {} }
     if (liveMode) await stopLiveCapture(); else await stopCapture(false); await window.helpuDesktop.clearToken(); setToken(null); setRefreshToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
   }
-  async function createSession(): Promise<number> {
-    const s = await api("/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "New " + mode + " session", session_type: mode }) });
+  async function createSession(kind: Mode = mode): Promise<number> {
+    const s = await api("/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "New " + kind + " session", session_type: kind }) });
+    setMode(kind);
     setSessionId(s.id); setStatus("Session #" + s.id + " is ready."); return s.id as number;
   }
   async function streamAsk(payload: Record<string, unknown>): Promise<string> {
@@ -258,6 +259,18 @@ export default function App() {
     } catch (error) { display?.getTracks().forEach(t => t.stop()); setStatus((error as Error).message); }
     finally { setBusy(false); }
   }
+  async function summarizeMeeting() {
+    const transcript = prompt.trim();
+    if (transcript.length < 20) { setStatus("Add at least 20 characters of meeting transcript first."); return; }
+    setBusy(true); setAnswer("Summarizing meeting…");
+    try {
+      const activeId = await createSession("meeting");
+      const result = await api("/meetings/summarize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transcript, session_id: activeId }) });
+      setAnswer(result.summary); setPrompt(""); setStatus("Meeting summary and action items generated.");
+    } catch (error) { setAnswer((error as Error).message); }
+    finally { setBusy(false); }
+  }
+
   async function copyAnswer() {
     try { await navigator.clipboard.writeText(answer); setCopied(true); window.setTimeout(() => setCopied(false), 1200); }
     catch { setStatus("Clipboard permission was unavailable."); }
@@ -291,7 +304,7 @@ export default function App() {
       </div>
       <div className="status"><span className={recording ? "recording-dot" : "status-dot"}/>{status}</div>
       <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Ask HELPU, paste an interview question, or describe a technical problem…"/>
-      <div className="submit-row"><span className="hint">Your audio and screenshots are processed only after you initiate capture.</span><button className="primary" disabled={busy || !prompt.trim()} onClick={ask}><Send size={15}/>{busy ? "Working…" : "Generate answer"}</button></div>
+      <div className="submit-row"><span className="hint">Your audio and screenshots are processed only after you initiate capture.</span><div className="row-actions"><button className="secondary" disabled={busy || !prompt.trim()} onClick={summarizeMeeting}>Summarize meeting</button><button className="primary" disabled={busy || !prompt.trim()} onClick={ask}><Send size={15}/>{busy ? "Working…" : "Generate answer"}</button></div></div>
     </section>
     {answer && <section className="answer-card"><div className="answer-heading"><h2><Bot size={17}/> HELPU response</h2><button className="icon-button" onClick={copyAnswer} title="Copy response">{copied ? <Check size={16}/> : <Copy size={16}/>}</button></div><div className="answer-text">{answer}</div></section>}
     <footer><ShieldCheck size={14}/> Capture indicators remain visible. Stop capture at any time. <span>Windows · {window.helpuDesktop.platform}</span></footer>
