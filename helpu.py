@@ -413,8 +413,12 @@ def verify_email_link(email:EmailStr,token:str,s:Session=Depends(db)):
  if not user: raise HTTPException(400,"Invalid or expired verification token")
  row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(token),AccountToken.used==0))
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired verification token")
- row.used=1; s.commit()
- return {"message":"Email verification link accepted. You can return to HELPU."}
+ row.used=1
+ status=s.scalar(select(EmailStatus).where(EmailStatus.user_id==user.id))
+ if not status: status=EmailStatus(user_id=user.id,verified=1,verified_at=datetime.now(timezone.utc)); s.add(status)
+ else: status.verified=1; status.verified_at=datetime.now(timezone.utc)
+ s.commit()
+ return {"message":"Email verified successfully. You can return to HELPU."}
 
 @app.delete("/api/v1/auth/me",status_code=204)
 def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depends(db)):
