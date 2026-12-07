@@ -184,6 +184,9 @@ class RefreshRequest(BaseModel):
 class NewSession(BaseModel):
  title:str=Field(min_length=1,max_length=200)
  session_type:str=Field(pattern="^(interview|meeting|coding|general)$")
+class MeetingSummaryIn(BaseModel):
+ transcript:str=Field(min_length=20,max_length=50000)
+ session_id:int|None=None
 class Ask(BaseModel):
  prompt:str=Field(min_length=2,max_length=12000)
  mode:str=Field(default="interview",pattern="^(interview|meeting|coding|document|general)$")
@@ -565,6 +568,31 @@ def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depe
  for row in s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id)).all(): s.delete(row)
  s.delete(u); s.commit()
 
+
+
+@app.post("/api/v1/meetings/summarize")
+async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session=Depends(db)):
+ provider=os.getenv("AI_PROVIDER","openai").lower()
+ key=os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if provider=="anthropic" else os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY"))
+ if not key: raise HTTPException(503,"AI provider is not configured.")
+ model=os.getenv("AI_MODEL",os.getenv("OPENAI_MODEL",{"anthropic":"claude-3-5-haiku-latest","gemini":"gemini-1.5-flash"}.get(provider,"gpt-4o-mini")))
+ base=os.getenv("AI_BASE_URL") or (os.getenv("ANTHROPIC_BASE_URL") if provider=="anthropic" else os.getenv("GEMINI_BASE_URL") if provider=="gemini" else os.getenv("OPENAI_BASE_URL"))
+ sess=None
+ if x.session_id:
+  sess=s.scalar(select(CopilotSession).where(CopilotSession.id==x.session_id,CopilotSession.user_id==u.id))
+  if not sess or sess.kind!="meeting": raise HTTPException(404,"Meeting session not found")
+ prompt="Summarize the meeting transcript. Return clear sections: Executive Summary, Key Discussion Points, Decisions, Action Items (include owner and due date only when stated), Risks/Open Questions, and Follow-ups. Do not invent decisions, owners or deadlines. Transcript:\n\n"+x.transcript
+ try:
+  result=await complete_chat(provider,key,model,[{"role":"system","content":"You are HELPU Meeting Copilot. Extract factual information from the transcript. Mark unknown owners and dates as Unassigned or Not specified. Do not infer unstated facts."},{"role":"user","content":prompt}],base)
+ except httpx.HTTPStatusError as e: raise HTTPException(502,"AI provider error: "+str(e.response.status_code))
+ except Exception: raise HTTPException(502,"Meeting summary provider request failed")
+ usage=result.get("usage") or {}
+ s.add(UsageRecord(user_id=u.id,category="meeting_summary",model=model,input_tokens=int(usage.get("prompt_tokens",0) or 0),output_tokens=int(usage.get("completion_tokens",0) or 0)))
+ if sess:
+  s.add(Message(session_id=sess.id,role="user",content="[Meeting transcript]\n"+x.transcript[:50000]))
+  s.add(Message(session_id=sess.id,role="assistant",content=result["answer"]))
+ s.commit()
+ return {"summary":result["answer"],"provider":provider,"model":model,"saved_to_session":bool(sess)}
 
 class ResumeEdit(BaseModel):
  extracted:dict
