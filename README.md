@@ -7,7 +7,7 @@ HELPU is an AI-assisted interview, meeting and technical-work copilot. Developme
 - API health: https://helpu-ksa1.onrender.com/health
 - GitHub: https://github.com/12pardhu/Helpu
 
-The Render deployment is a free beta, not a production data environment. It uses local SQLite on Render's ephemeral filesystem because the workspace's existing free PostgreSQL allocation belongs to another project. Do not use it for durable customer data. Render free services can sleep after inactivity. Configure persistent PostgreSQL before onboarding real customers.
+The Render deployment is a free beta, not a production data environment. The live URL was verified on the initial backend release; the newer React, semantic retrieval, account-security and desktop changes are in the GitHub main branch and still need a fresh successful CI run and Render deployment before they are considered live. It uses local SQLite on Render's ephemeral filesystem because the workspace's existing free PostgreSQL allocation belongs to another project. Do not use it for durable customer data. Render free services can sleep after inactivity. Configure persistent PostgreSQL before onboarding real customers.
 
 ## Implemented capabilities
 
