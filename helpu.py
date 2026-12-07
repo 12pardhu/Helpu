@@ -108,7 +108,7 @@ class RefreshToken(Base):
  revoked:Mapped[bool]=mapped_column(Integer,default=0)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
-Base.metadata.create_all(engine)
+if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": Base.metadata.create_all(engine)
 app=FastAPI(title="HELPU API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
 
