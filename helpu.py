@@ -9,6 +9,7 @@ from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
 from pydantic import BaseModel,EmailStr,Field
 from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,select,func
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,sessionmaker,Session
+from helpu_services.intelligence import retrieve, classify_question, extract_resume_fields
 
 DB=os.getenv("DATABASE_URL","sqlite:///./helpu.db")
 if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+psycopg://",1)
@@ -48,6 +49,31 @@ class Document(Base):
  filename:Mapped[str]=mapped_column(String(255))
  content:Mapped[str]=mapped_column(Text)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class Resume(Base):
+ __tablename__="resumes"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ filename:Mapped[str]=mapped_column(String(255))
+ content:Mapped[str]=mapped_column(Text)
+ extracted:Mapped[str]=mapped_column(Text,default="{}")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+class UserSetting(Base):
+ __tablename__="user_settings"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),unique=True,index=True)
+ preferences:Mapped[str]=mapped_column(Text,default="{}")
+ updated:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+class UsageRecord(Base):
+ __tablename__="usage_records"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ category:Mapped[str]=mapped_column(String(40))
+ model:Mapped[str]=mapped_column(String(120),default="unknown")
+ input_tokens:Mapped[int]=mapped_column(Integer,default=0)
+ output_tokens:Mapped[int]=mapped_column(Integer,default=0)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
 Base.metadata.create_all(engine)
 app=FastAPI(title="HELPU API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
@@ -90,6 +116,7 @@ class Ask(BaseModel):
  style:str="interview-ready"
  session_id:int|None=None
  document_ids:list[int]=Field(default_factory=list,max_length=10)
+ resume_id:int|None=None
 def userview(u): return {"id":u.id,"email":u.email,"full_name":u.name,"role":"user"}
 def sessionview(x): return {"id":x.id,"title":x.title,"session_type":x.kind,"created_at":x.created.isoformat(),"messages":[{"role":m.role,"content":m.content} for m in sorted(x.messages,key=lambda m:m.id)]}
 @app.get("/health")
@@ -177,6 +204,150 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  if sess:
   s.add(Message(session_id=sess.id,role="user",content=x.prompt)); s.add(Message(session_id=sess.id,role="assistant",content=answer)); s.commit()
  return {"answer":answer,"model":os.getenv("OPENAI_MODEL","gpt-4o-mini"),"sources":[d.filename for d in docs]}
+
+class ResumeEdit(BaseModel):
+ extracted:dict
+class SettingsUpdate(BaseModel):
+ preferences:dict
+class SessionRename(BaseModel):
+ title:str=Field(min_length=1,max_length=200)
+
+def is_admin(u:User) -> bool:
+ return str(u.email).lower() in {x.strip().lower() for x in os.getenv("ADMIN_EMAILS","").split(",") if x.strip()}
+
+@app.post("/api/v1/resumes",status_code=201)
+async def create_resume(file:UploadFile=File(...),u:User=Depends(current),s:Session=Depends(db)):
+ raw=await file.read()
+ if not raw or len(raw)>15*1024*1024: raise HTTPException(413,"Resume is empty or exceeds 15 MB")
+ name=Path(file.filename or "resume").name
+ if name.lower().endswith((".txt",".md")): content=raw.decode("utf-8",errors="replace")
+ elif name.lower().endswith(".pdf"):
+  from pypdf import PdfReader
+  import io
+  content="\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(raw)).pages)
+ elif name.lower().endswith(".docx"):
+  from docx import Document as Doc
+  import io
+  content="\n".join(p.text for p in Doc(io.BytesIO(raw)).paragraphs)
+ else: raise HTTPException(415,"Upload PDF, DOCX or TXT")
+ if not content.strip(): raise HTTPException(422,"No readable text found in resume")
+ extracted=extract_resume_fields(content)
+ obj=Resume(user_id=u.id,filename=name[:255],content=content[:500000],extracted=json.dumps(extracted))
+ s.add(obj); s.commit(); s.refresh(obj)
+ return {"id":obj.id,"filename":obj.filename,"extracted":extracted,"created_at":obj.created.isoformat()}
+@app.get("/api/v1/resumes")
+def list_resumes(u:User=Depends(current),s:Session=Depends(db)):
+ return [{"id":x.id,"filename":x.filename,"extracted":json.loads(x.extracted or "{}"),"created_at":x.created.isoformat()} for x in s.scalars(select(Resume).where(Resume.user_id==u.id).order_by(Resume.created.desc())).all()]
+@app.get("/api/v1/resumes/{rid}")
+def get_resume(rid:int,u:User=Depends(current),s:Session=Depends(db)):
+ x=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
+ if not x: raise HTTPException(404,"Resume not found")
+ return {"id":x.id,"filename":x.filename,"content":x.content,"extracted":json.loads(x.extracted or "{}"),"created_at":x.created.isoformat()}
+@app.patch("/api/v1/resumes/{rid}")
+def edit_resume(rid:int,x:ResumeEdit,u:User=Depends(current),s:Session=Depends(db)):
+ obj=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
+ if not obj: raise HTTPException(404,"Resume not found")
+ obj.extracted=json.dumps(x.extracted); s.commit()
+ return {"id":obj.id,"extracted":json.loads(obj.extracted)}
+@app.delete("/api/v1/resumes/{rid}",status_code=204)
+def remove_resume(rid:int,u:User=Depends(current),s:Session=Depends(db)):
+ obj=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
+ if not obj: raise HTTPException(404,"Resume not found")
+ s.delete(obj); s.commit()
+
+@app.get("/api/v1/settings")
+def get_settings(u:User=Depends(current),s:Session=Depends(db)):
+ x=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
+ return {"preferences":json.loads(x.preferences) if x else {"theme":"dark","language":"en","response_style":"interview-ready","save_transcripts":True,"retention_days":90}}
+@app.put("/api/v1/settings")
+def put_settings(x:SettingsUpdate,u:User=Depends(current),s:Session=Depends(db)):
+ allowed={"theme","language","response_style","save_transcripts","retention_days","preferred_ai_model"}
+ prefs={k:v for k,v in x.preferences.items() if k in allowed}
+ if "theme" in prefs and prefs["theme"] not in ("dark","light","system"): raise HTTPException(422,"Invalid theme")
+ if "retention_days" in prefs and (not isinstance(prefs["retention_days"],int) or not 1<=prefs["retention_days"]<=3650): raise HTTPException(422,"retention_days must be between 1 and 3650")
+ row=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
+ if not row: row=UserSetting(user_id=u.id,preferences="{}"); s.add(row)
+ row.preferences=json.dumps(prefs); row.updated=datetime.now(timezone.utc); s.commit()
+ return {"preferences":prefs}
+
+@app.get("/api/v1/analytics/overview")
+def analytics(u:User=Depends(current),s:Session=Depends(db)):
+ total=s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id)) or 0
+ usage=s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id).order_by(UsageRecord.created.desc()).limit(500)).all()
+ by_category={}
+ for item in usage: by_category[item.category]=by_category.get(item.category,0)+1
+ return {"total_sessions":total,"ai_requests":len(usage),"input_tokens":sum(x.input_tokens for x in usage),"output_tokens":sum(x.output_tokens for x in usage),"requests_by_category":by_category,"recent_activity":[{"category":x.category,"model":x.model,"created_at":x.created.isoformat()} for x in usage[:20]]}
+@app.get("/api/v1/admin/overview")
+def admin_overview(u:User=Depends(current),s:Session=Depends(db)):
+ if not is_admin(u): raise HTTPException(403,"Administrator access required")
+ return {"users":s.scalar(select(func.count(User.id))) or 0,"sessions":s.scalar(select(func.count(CopilotSession.id))) or 0,"ai_requests":s.scalar(select(func.count(UsageRecord.id))) or 0,"ai_provider_configured":bool(os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")),"transcription_configured":bool(os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY"))}
+@app.get("/api/v1/ai/providers")
+def ai_providers(u:User=Depends(current)):
+ key=bool(os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY"))
+ stt=bool(os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY"))
+ return {"chat":{"provider":os.getenv("AI_PROVIDER","openai-compatible"),"configured":key,"model":os.getenv("AI_MODEL",os.getenv("OPENAI_MODEL","gpt-4o-mini"))},"transcription":{"provider":os.getenv("TRANSCRIPTION_PROVIDER","openai"),"configured":stt},"vision":{"configured":key,"model":os.getenv("VISION_MODEL","gpt-4o-mini")}}
+@app.post("/api/v1/intelligence/detect-question")
+def detect_question(payload:dict,u:User=Depends(current)):
+ text=payload.get("text","")
+ if not isinstance(text,str) or len(text)>12000: raise HTTPException(422,"text must be a string up to 12000 characters")
+ return classify_question(text,payload.get("context",""))
+
+@app.post("/api/v1/transcription/transcribe")
+async def transcribe_audio(file:UploadFile=File(...),u:User=Depends(current)):
+ raw=await file.read()
+ if not raw or len(raw)>20*1024*1024: raise HTTPException(413,"Audio must be between 1 byte and 20 MB")
+ provider=os.getenv("TRANSCRIPTION_PROVIDER","openai").lower()
+ key=os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY")
+ if not key: raise HTTPException(503,"Speech-to-text provider is not configured. Set TRANSCRIPTION_API_KEY.")
+ try:
+  async with httpx.AsyncClient(timeout=120) as client:
+   if provider=="deepgram":
+    url=os.getenv("DEEPGRAM_BASE_URL","https://api.deepgram.com/v1/listen")+"?model="+os.getenv("DEEPGRAM_MODEL","nova-2")+"&smart_format=true"
+    response=await client.post(url,headers={"Authorization":"Token "+key,"Content-Type":file.content_type or "audio/webm"},content=raw)
+    response.raise_for_status(); data=response.json()
+    transcript=data["results"]["channels"][0]["alternatives"][0]["transcript"]
+    return {"text":transcript,"provider":"deepgram","stored":False}
+   if provider not in ("openai","openai-compatible"): raise HTTPException(422,"Unsupported TRANSCRIPTION_PROVIDER")
+   base=os.getenv("TRANSCRIPTION_BASE_URL",os.getenv("OPENAI_BASE_URL","https://api.openai.com/v1")).rstrip("/")
+   response=await client.post(base+"/audio/transcriptions",headers={"Authorization":"Bearer "+key},data={"model":os.getenv("TRANSCRIPTION_MODEL","whisper-1")},files={"file":(Path(file.filename or "audio.webm").name,raw,file.content_type or "audio/webm")})
+   response.raise_for_status()
+   return {"text":response.json().get("text",""),"provider":provider,"stored":False}
+ except HTTPException: raise
+ except httpx.HTTPStatusError as e: raise HTTPException(502,"Speech provider error: "+str(e.response.status_code))
+ except Exception: raise HTTPException(502,"Speech-to-text request failed")
+
+@app.post("/api/v1/screen/analyze")
+async def analyze_screen(file:UploadFile=File(...),question:str="Explain what is visible.",u:User=Depends(current)):
+ raw=await file.read()
+ if not raw or len(raw)>8*1024*1024: raise HTTPException(413,"Image must be between 1 byte and 8 MB")
+ mime=file.content_type or "image/png"
+ if mime not in ("image/png","image/jpeg","image/webp"): raise HTTPException(415,"Use PNG, JPEG or WebP screenshots")
+ key=os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")
+ if not key: raise HTTPException(503,"Vision provider is not configured. Set AI_API_KEY or OPENAI_API_KEY.")
+ encoded=base64.b64encode(raw).decode()
+ base=os.getenv("AI_BASE_URL",os.getenv("OPENAI_BASE_URL","https://api.openai.com/v1")).rstrip("/")
+ model=os.getenv("VISION_MODEL","gpt-4o-mini")
+ try:
+  async with httpx.AsyncClient(timeout=90) as client:
+   response=await client.post(base+"/chat/completions",headers={"Authorization":"Bearer "+key},json={"model":model,"messages":[{"role":"system","content":"Analyze only the supplied user-authorized screenshot. Do not infer hidden information. Protect sensitive information and distinguish visible facts from uncertainty."},{"role":"user","content":[{"type":"text","text":question[:2000]},{"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+encoded}}]}],"temperature":0.2})
+   response.raise_for_status()
+   return {"analysis":response.json()["choices"][0]["message"]["content"],"model":model,"stored":False}
+ except httpx.HTTPStatusError as e: raise HTTPException(502,"Vision provider error: "+str(e.response.status_code))
+ except Exception: raise HTTPException(502,"Vision analysis request failed")
+
+@app.get("/api/v1/subscription/plans")
+def plans():
+ return {"payment_configured":False,"plans":[{"id":"free","name":"Free","status":"available","limits":{"sessions_per_month":30,"ai_requests_per_month":100}},{"id":"pro","name":"Pro","status":"coming_soon","limits":None},{"id":"premium","name":"Premium","status":"coming_soon","limits":None}],"message":"Paid checkout is disabled until a payment provider and verified webhook secrets are configured."}
+@app.get("/api/v1/sessions/export")
+def export_sessions(u:User=Depends(current),s:Session=Depends(db)):
+ rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id).order_by(CopilotSession.created)).all()
+ return {"exported_at":datetime.now(timezone.utc).isoformat(),"sessions":[sessionview(x) for x in rows]}
+@app.patch("/api/v1/sessions/{sid}")
+def rename_session(sid:int,x:SessionRename,u:User=Depends(current),s:Session=Depends(db)):
+ row=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ if not row: raise HTTPException(404,"Session not found")
+ row.title=x.title.strip(); s.commit(); return sessionview(row)
+
 @app.get("/",response_class=HTMLResponse)
 def home():
  return """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HELPU — AI Work Companion</title><style>
