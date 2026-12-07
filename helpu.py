@@ -121,7 +121,6 @@ class DocumentChunk(Base):
  embedding:Mapped[str|None]=mapped_column(Text,nullable=True)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
-if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": 
 class UserPlan(Base):
  __tablename__="user_plans"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
