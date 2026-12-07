@@ -571,6 +571,13 @@ class PasswordReset(BaseModel):
  new_password:str=Field(min_length=10,max_length=72)
 class VerificationRequest(BaseModel):
  email:EmailStr
+
+class ProfileUpdate(BaseModel):
+ full_name:str=Field(min_length=2,max_length=120)
+class PasswordChange(BaseModel):
+ current_password:str=Field(min_length=1,max_length=72)
+ new_password:str=Field(min_length=10,max_length=72)
+
 class AccountDeleteConfirm(BaseModel):
  password:str=Field(min_length=1,max_length=72)
 
@@ -636,6 +643,20 @@ def verify_email_link(email:EmailStr,token:str,s:Session=Depends(db)):
  else: status.verified=1; status.verified_at=datetime.now(timezone.utc)
  s.commit()
  return {"message":"Email verified successfully. You can return to HELPU."}
+
+
+@app.patch("/api/v1/auth/me")
+def update_profile(x:ProfileUpdate,u:User=Depends(current),s:Session=Depends(db)):
+ u.name=x.full_name.strip()
+ s.commit()
+ return {"user":userview(u)}
+@app.post("/api/v1/auth/change-password")
+def change_password(x:PasswordChange,u:User=Depends(current),s:Session=Depends(db)):
+ if not checkpw(x.current_password,u.password): raise HTTPException(401,"Current password is incorrect")
+ u.password=hashpw(x.new_password)
+ for row in s.scalars(select(RefreshToken).where(RefreshToken.user_id==u.id)).all(): row.revoked=1
+ s.commit()
+ return {"message":"Password changed. Sign in again on your other devices."}
 
 @app.delete("/api/v1/auth/me",status_code=204)
 def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depends(db)):
