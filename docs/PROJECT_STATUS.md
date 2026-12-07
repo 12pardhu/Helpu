@@ -38,3 +38,13 @@ Release-candidate foundation and first usable web/API workflow.
 3. Review and approve the Render deployment plan.
 4. Run production smoke/security checks.
 5. Continue V4.0 milestones for audio, transcription, desktop, RAG, billing, and admin.
+
+
+## Free beta deployment (2026-12-07)
+- Render service: `helpu-ksa1` (free plan), URL https://helpu-ksa1.onrender.com
+- Deploy status: LIVE; `/health` returned HTTP 200 in Render application logs.
+- Render Blueprint: `exs-dcbg0pfavr4c73d1tvqg`
+- Uses generated `JWT_SECRET` and `ENVIRONMENT=production`.
+- Uses isolated SQLite, not a shared project database. Render free filesystem is ephemeral; data durability is not guaranteed.
+- AI provider key is not configured yet; add `OPENAI_API_KEY` privately in Render Dashboard to enable AI generation.
+- Deployment region currently Oregon (Render default); a Singapore-region deployment can be considered later if latency warrants it.
