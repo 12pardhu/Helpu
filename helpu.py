@@ -15,6 +15,8 @@ from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,ses
 from helpu_services.intelligence import retrieve, classify_question, extract_resume_fields
 from helpu_services.providers import complete_chat
 from helpu_services.email import send_email
+from helpu_services.embeddings import embed_texts
+from helpu_services.retrieval import rank_embedded
 
 DB=os.getenv("DATABASE_URL","sqlite:///./helpu.db")
 if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+psycopg://",1)
@@ -108,7 +110,19 @@ class RefreshToken(Base):
  revoked:Mapped[bool]=mapped_column(Integer,default=0)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
-if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": Base.metadata.create_all(engine)
+if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": 
+class DocumentChunk(Base):
+ __tablename__="document_chunks"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ document_id:Mapped[int]=mapped_column(ForeignKey("documents.id",ondelete="CASCADE"),index=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ filename:Mapped[str]=mapped_column(String(255))
+ chunk_index:Mapped[int]=mapped_column(Integer)
+ content:Mapped[str]=mapped_column(Text)
+ embedding:Mapped[str|None]=mapped_column(Text,nullable=True)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+Base.metadata.create_all(engine)
 app=FastAPI(title="HELPU API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
 
@@ -258,7 +272,20 @@ async def upload(file:UploadFile=File(...),u:User=Depends(current),s:Session=Dep
  else: raise HTTPException(415,"Upload PDF, DOCX, TXT or MD")
  if not content.strip(): raise HTTPException(422,"No readable text found")
  d=Document(user_id=u.id,filename=name[:255],content=content[:500000]); s.add(d); s.commit(); s.refresh(d)
- return {"id":d.id,"filename":d.filename,"characters":len(d.content)}
+ from helpu_services.intelligence import split_text
+ pieces=split_text(d.content,size=1100,overlap=140)[:500]
+ rows=[DocumentChunk(document_id=d.id,user_id=u.id,filename=d.filename,chunk_index=i,content=piece) for i,piece in enumerate(pieces)]
+ s.add_all(rows); s.commit()
+ embedding_status="lexical_only"
+ try:
+  vectors=await embed_texts([row.content for row in rows])
+  if vectors:
+   for row,vector in zip(rows,vectors): row.embedding=json.dumps(vector)
+   s.commit(); embedding_status="semantic"
+ except Exception:
+  s.rollback()
+  embedding_status="lexical_only"
+ return {"id":d.id,"filename":d.filename,"characters":len(d.content),"chunks":len(rows),"retrieval":embedding_status}
 @app.get("/api/v1/documents")
 def documents(u:User=Depends(current),s:Session=Depends(db)):
  return [{"id":d.id,"filename":d.filename,"characters":len(d.content)} for d in s.scalars(select(Document).where(Document.user_id==u.id)).all()]
@@ -266,7 +293,24 @@ def documents(u:User=Depends(current),s:Session=Depends(db)):
 def delete_doc(did:int,u:User=Depends(current),s:Session=Depends(db)):
  d=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
  if not d: raise HTTPException(404,"Document not found")
+ for row in s.scalars(select(DocumentChunk).where(DocumentChunk.document_id==did,DocumentChunk.user_id==u.id)).all(): s.delete(row)
  s.delete(d); s.commit()
+
+@app.post("/api/v1/documents/{did}/reindex")
+async def reindex_document(did:int,u:User=Depends(current),s:Session=Depends(db)):
+ d=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
+ if not d: raise HTTPException(404,"Document not found")
+ rows=s.scalars(select(DocumentChunk).where(DocumentChunk.document_id==did,DocumentChunk.user_id==u.id).order_by(DocumentChunk.chunk_index)).all()
+ if not rows:
+  from helpu_services.intelligence import split_text
+  rows=[DocumentChunk(document_id=d.id,user_id=u.id,filename=d.filename,chunk_index=i,content=p) for i,p in enumerate(split_text(d.content,size=1100,overlap=140)[:500])]
+  s.add_all(rows); s.commit()
+ try: vectors=await embed_texts([row.content for row in rows])
+ except Exception as e: raise HTTPException(502,"Embedding provider error: "+str(e))
+ if not vectors: raise HTTPException(503,"Embedding provider is not configured.")
+ for row,vector in zip(rows,vectors): row.embedding=json.dumps(vector)
+ s.commit()
+ return {"document_id":did,"chunks_indexed":len(vectors),"retrieval":"semantic"}
 PROMPTS={"interview":"Give accurate, natural interview suggestions. Never invent the user's work history. Explain technical concepts with examples.","meeting":"Extract key points, decisions, risks and action items. Separate facts from assumptions.","coding":"Explain or debug code with readable examples and edge cases.","document":"Answer from supplied documents, cite filenames, and say when the documents do not support an answer.","general":"Be accurate, practical and honest about uncertainty."}
 @app.post("/api/v1/ai/ask")
 async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
@@ -496,6 +540,7 @@ def verify_email_link(email:EmailStr,token:str,s:Session=Depends(db)):
 @app.delete("/api/v1/auth/me",status_code=204)
 def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depends(db)):
  if not checkpw(x.password,u.password): raise HTTPException(401,"Password confirmation failed")
+ for row in s.scalars(select(DocumentChunk).where(DocumentChunk.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(Document).where(Document.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(Resume).where(Resume.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(UserSetting).where(UserSetting.user_id==u.id)).all(): s.delete(row)
