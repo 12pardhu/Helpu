@@ -223,8 +223,11 @@ def summary(u:User=Depends(current),s:Session=Depends(db)):
  rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id).order_by(CopilotSession.created.desc()).limit(5)).all()
  return {"total_sessions":s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id)) or 0,"recent_sessions":[sessionview(x) for x in rows],"ai_provider_configured":bool(os.getenv("OPENAI_API_KEY"))}
 @app.get("/api/v1/sessions")
-def sessions(u:User=Depends(current),s:Session=Depends(db)):
- return [sessionview(x) for x in s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id).order_by(CopilotSession.created.desc())).all()]
+def sessions(u:User=Depends(current),s:Session=Depends(db),q:str="",session_type:str|None=None):
+ query=select(CopilotSession).where(CopilotSession.user_id==u.id)
+ if q.strip(): query=query.where(CopilotSession.title.ilike("%"+q.strip()+"%"))
+ if session_type in ("interview","meeting","coding","general"): query=query.where(CopilotSession.kind==session_type)
+ return [sessionview(x) for x in s.scalars(query.order_by(CopilotSession.created.desc())).all()]
 @app.post("/api/v1/sessions",status_code=201)
 def new_session(x:NewSession,u:User=Depends(current),s:Session=Depends(db)):
  z=CopilotSession(user_id=u.id,title=x.title,kind=x.session_type); s.add(z); s.commit(); s.refresh(z); return sessionview(z)
