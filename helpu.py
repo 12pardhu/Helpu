@@ -10,7 +10,9 @@ from pydantic import BaseModel,EmailStr,Field
 from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,select,func
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,sessionmaker,Session
 
-DB=os.getenv("DATABASE_URL","sqlite:///./helpu.db").replace("postgres://","postgresql://",1)
+DB=os.getenv("DATABASE_URL","sqlite:///./helpu.db")
+if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+psycopg://",1)
+elif DB.startswith("postgresql://"): DB=DB.replace("postgresql://","postgresql+psycopg://",1)
 engine=create_engine(DB,connect_args={"check_same_thread":False} if DB.startswith("sqlite") else {},pool_pre_ping=True)
 SessionDB=sessionmaker(engine,autoflush=False,autocommit=False)
 JWT_SECRET=os.getenv("JWT_SECRET","local-only-change-this-before-deploying")
