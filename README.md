@@ -37,6 +37,12 @@ Open http://localhost:8000. API docs: http://localhost:8000/docs.
 - `OPENAI_BASE_URL`: defaults to OpenAI's API base URL.
 - `CORS_ORIGINS`: comma-separated allowed origins.
 
+## Free beta deployment
+
+Live beta: https://helpu-ksa1.onrender.com
+
+The Render free web service is deployed and its `/health` endpoint has returned HTTP 200 in Render logs. This beta uses isolated SQLite because the workspace already has its single active free PostgreSQL database assigned to another project; HELPU does not share that database. Render free-service filesystems are ephemeral, so user accounts, sessions, and uploaded documents may be lost after a restart or redeploy. Do not use this deployment for important user data. AI generation is not active until `OPENAI_API_KEY` is added privately in the Render service Environment settings.
+
 ## Deploy on Render
 
 The root `render.yaml` and `Dockerfile` prepare a Docker web service. Before production use, configure a managed PostgreSQL `DATABASE_URL`, a generated `JWT_SECRET`, and `OPENAI_API_KEY`. Review the Render Blueprint plan before applying it. The free web-service filesystem is ephemeral; do not rely on SQLite there for durable user data.
