@@ -16,8 +16,10 @@ The Render deployment is a free beta, not a production data environment. It uses
 - Account-scoped sessions, messages, document uploads and resume records.
 - PDF, DOCX, TXT and Markdown text extraction.
 - Resume extraction with review/edit controls; extraction is conservative and must be verified.
+- Optional AI-powered resume intelligence with structured roles, projects, skills, evidence notes and gaps; every result is marked for human review.
 - Persistent document chunks, lexical fallback retrieval and optional OpenAI/Gemini embeddings with cosine similarity; pgvector-backed indexing is not yet implemented.
 - AI provider adapters for OpenAI-compatible APIs, Anthropic Messages and Google Gemini.
+- Authenticated provider-readiness diagnostics and a live AI connection-test endpoint; secrets remain in server-side environment variables.
 - AI usage records when provider token usage is returned.
 - Interview, meeting, coding, document and general answer modes, plus a structured meeting-summary/action-item endpoint.
 - Question/request classification.
@@ -101,7 +103,9 @@ Base path: /api/v1
 - Sessions: /sessions and /sessions/{id}
 - Documents: /documents
 - Resumes: /resumes
-- AI: /ai/ask, /ai/stream, /ai/providers
+- AI: /ai/ask, /ai/stream, /ai/providers, /ai/test
+- System readiness: /system/status
+- Resume intelligence: /resumes/{id}/analyze
 - Question detection: /intelligence/detect-question
 - Audio: /transcription/transcribe and /ws/transcription
 - Screen: /screen/analyze
