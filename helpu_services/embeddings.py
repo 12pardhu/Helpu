@@ -7,7 +7,7 @@ async def embed_texts(texts: list[str]) -> list[list[float]] | None:
     if not texts:
         return []
     provider = os.getenv("EMBEDDING_PROVIDER", "openai").lower()
-    key = os.getenv("EMBEDDING_API_KEY") or (os.getenv("GEMINI_API_KEY") if provider == "gemini" else os.getenv("OPENAI_API_KEY"))
+    key = os.getenv("EMBEDDING_API_KEY") or (os.getenv("GEMINI_API_KEY") if provider == "gemini" else os.getenv("OPENAI_API_KEY") or os.getenv("AI_API_KEY"))
     if not key:
         return None
     vectors: list[list[float]] = []
@@ -15,7 +15,7 @@ async def embed_texts(texts: list[str]) -> list[list[float]] | None:
         for offset in range(0, len(texts), 64):
             batch = texts[offset:offset + 64]
             if provider in ("openai", "openai-compatible"):
-                base = (os.getenv("EMBEDDING_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+                base = (os.getenv("EMBEDDING_BASE_URL") or os.getenv("OPENAI_BASE_URL") or os.getenv("AI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
                 response = await client.post(base + "/embeddings", headers={"Authorization": "Bearer " + key}, json={"model": os.getenv("EMBEDDING_MODEL", "text-embedding-3-small"), "input": batch})
                 response.raise_for_status()
                 data = response.json().get("data", [])
