@@ -852,7 +852,7 @@ async def analyze_screen(file:UploadFile=File(...),question:str="Explain what is
  model=os.getenv("VISION_MODEL","gpt-4o-mini")
  try:
   async with httpx.AsyncClient(timeout=90) as client:
-   response=await client.post(base+"/chat/completions",headers={"Authorization":"Bearer "+key},json={"model":model,"messages":[{"role":"system","content":"Analyze only the supplied user-authorized screenshot. Do not infer hidden information. Protect sensitive information and distinguish visible facts from uncertainty."},{"role":"user","content":[{"type":"text","text":question[:2000]},{"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+encoded}}]}],"temperature":0.2})
+   response=await client.post(base+"/chat/completions",headers={"Authorization":"Bearer "+key},json={"model":model,"messages":[{"role":"system","content":"Analyze only the supplied user-authorized screenshot. First transcribe readable visible text as accurately as possible (OCR), then summarize the screen, explain visible errors/code/UI, and suggest next steps. Mark uncertain text as uncertain. Do not infer hidden information. Protect sensitive information and distinguish visible facts from uncertainty."},{"role":"user","content":[{"type":"text","text":question[:2000]},{"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+encoded}}]}],"temperature":0.2})
    response.raise_for_status()
    return {"analysis":response.json()["choices"][0]["message"]["content"],"model":model,"stored":False}
  except httpx.HTTPStatusError as e: raise HTTPException(502,"Vision provider error: "+str(e.response.status_code))
