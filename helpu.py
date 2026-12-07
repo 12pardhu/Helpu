@@ -817,7 +817,7 @@ def ai_providers(u:User=Depends(current)):
  key=bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if provider=="anthropic" else os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY")))
  model=os.getenv("AI_MODEL",os.getenv("OPENAI_MODEL",{"anthropic":"claude-3-5-haiku-latest","gemini":"gemini-1.5-flash"}.get(provider,"gpt-4o-mini")))
  stt=bool(os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY"))
- return {"chat":{"provider":provider,"configured":key,"model":model,"allowed_models":allowed_ai_models()},"transcription":{"provider":os.getenv("TRANSCRIPTION_PROVIDER","openai"),"configured":stt},"vision":{"configured":bool(os.getenv("VISION_API_KEY") or os.getenv("OPENAI_API_KEY")),"model":os.getenv("VISION_MODEL","gpt-4o-mini")}}
+ return {"chat":{"provider":provider,"configured":key,"model":model,"allowed_models":allowed_ai_models()},"transcription":{"provider":os.getenv("TRANSCRIPTION_PROVIDER","openai"),"configured":stt},"vision":{"configured":bool(os.getenv("VISION_API_KEY") or os.getenv("OPENAI_API_KEY")),"model":os.getenv("VISION_MODEL","gpt-4o-mini")},"embeddings":{"provider":os.getenv("EMBEDDING_PROVIDER","openai"),"configured":bool(os.getenv("EMBEDDING_API_KEY") or os.getenv("OPENAI_API_KEY") or os.getenv("AI_API_KEY") or os.getenv("GEMINI_API_KEY")),"model":os.getenv("EMBEDDING_MODEL","text-embedding-3-small")}}
 @app.post("/api/v1/ai/test")
 async def test_ai_provider(u:User=Depends(current)):
  provider=os.getenv("AI_PROVIDER","openai").lower()
