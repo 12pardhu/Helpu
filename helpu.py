@@ -172,6 +172,23 @@ def issue_refresh_token(user:User,s:Session)->str:
  s.commit()
  return raw
 
+
+def user_preferences(user:User,s:Session)->dict:
+ row=s.scalar(select(UserSetting).where(UserSetting.user_id==user.id))
+ try: return json.loads(row.preferences) if row else {}
+ except Exception: return {}
+def save_transcripts_enabled(user:User,s:Session)->bool:
+ return user_preferences(user,s).get("save_transcripts",True) is not False
+def enforce_session_retention(user:User,s:Session):
+ prefs=user_preferences(user,s)
+ days=prefs.get("retention_days",90)
+ if not isinstance(days,int) or days<1 or days>3650: days=90
+ cutoff=datetime.now(timezone.utc)-timedelta(days=days)
+ expired=s.scalars(select(CopilotSession).where(CopilotSession.user_id==user.id,CopilotSession.created<cutoff)).all()
+ if expired:
+  for row in expired: s.delete(row)
+  s.commit()
+
 def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)):
  if not c: raise HTTPException(401,"Sign in required")
  try:
@@ -184,6 +201,7 @@ def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)
  if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
   status=s.scalar(select(EmailStatus).where(EmailStatus.user_id==u.id))
   if not status or not status.verified: raise HTTPException(403,"Verify your email before using HELPU. Request a new verification link.")
+ enforce_session_retention(u,s)
  return u
 class Register(BaseModel):
  email:EmailStr
@@ -369,7 +387,7 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  except ValueError as e: raise HTTPException(422,str(e))
  except Exception: raise HTTPException(502,"Could not reach the configured AI provider")
  s.add(UsageRecord(user_id=u.id,category=x.mode,model=model,input_tokens=int(usage.get("prompt_tokens",0) or 0),output_tokens=int(usage.get("completion_tokens",0) or 0)))
- if sess:
+ if sess and save_transcripts_enabled(u,s):
   s.add(Message(session_id=sess.id,role="user",content=x.prompt)); s.add(Message(session_id=sess.id,role="assistant",content=answer))
  s.commit()
  return {"answer":answer,"provider":provider,"model":model,"sources":sources}
@@ -428,7 +446,7 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
         full.append(delta); yield "data: "+json.dumps({"delta":delta})+"\n\n"
       except Exception: continue
    answer="".join(full)
-   if sess:
+   if sess and save_transcripts_enabled(u,s):
     s.add(Message(session_id=sess.id,role="user",content=x.prompt))
     s.add(Message(session_id=sess.id,role="assistant",content=answer))
    s.add(UsageRecord(user_id=u.id,category=x.mode,model=model,input_tokens=int(usage.get("prompt_tokens",0) or 0),output_tokens=int(usage.get("completion_tokens",0) or 0)))
@@ -612,7 +630,7 @@ async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session
  except Exception: raise HTTPException(502,"Meeting summary provider request failed")
  usage=result.get("usage") or {}
  s.add(UsageRecord(user_id=u.id,category="meeting_summary",model=model,input_tokens=int(usage.get("prompt_tokens",0) or 0),output_tokens=int(usage.get("completion_tokens",0) or 0)))
- if sess:
+ if sess and save_transcripts_enabled(u,s):
   s.add(Message(session_id=sess.id,role="user",content="[Meeting transcript]\n"+x.transcript[:50000]))
   s.add(Message(session_id=sess.id,role="assistant",content=result["answer"]))
  s.commit()
