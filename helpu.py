@@ -116,6 +116,11 @@ def sessions(u:User=Depends(current),s:Session=Depends(db)):
 @app.post("/api/v1/sessions",status_code=201)
 def new_session(x:NewSession,u:User=Depends(current),s:Session=Depends(db)):
  z=CopilotSession(user_id=u.id,title=x.title,kind=x.session_type); s.add(z); s.commit(); s.refresh(z); return sessionview(z)
+@app.get("/api/v1/sessions/{sid}")
+def get_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
+ z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ if not z: raise HTTPException(404,"Session not found")
+ return sessionview(z)
 @app.delete("/api/v1/sessions/{sid}",status_code=204)
 def delete_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
  z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
