@@ -1,6 +1,7 @@
 import os,json,hashlib,hmac,secrets,base64
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
+from urllib.parse import quote
 import httpx
 from fastapi import FastAPI,Depends,HTTPException,UploadFile,File,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -347,9 +348,9 @@ async def issue_account_token(user:User,purpose:str,s:Session):
  row=AccountToken(user_id=user.id,purpose=purpose,token_hash=account_token_hash(raw),expires=datetime.now(timezone.utc)+timedelta(minutes=30))
  s.add(row); s.commit()
  base=os.getenv("APP_PUBLIC_URL","https://helpu-ksa1.onrender.com").rstrip("/")
- route="verify-email" if purpose=="verify" else "reset-password"
+ route="api/v1/auth/verify-email" if purpose=="verify" else "reset-password"
  subject="Verify your HELPU email" if purpose=="verify" else "Reset your HELPU password"
- html='<p>Use the following one-time link. It expires in 30 minutes.</p><p><a href="'+base+'/'+route+'?email='+user.email+'&token='+raw+'">Continue</a></p><p>If you did not request this, ignore this email.</p>'
+ html='<p>Use the following one-time link. It expires in 30 minutes.</p><p><a href="'+base+'/'+route+'?email='+quote(user.email,safe='')+'&token='+raw+'">Continue</a></p><p>If you did not request this, ignore this email.</p>'
  sent=await send_email(user.email,subject,html)
  return sent
 
@@ -385,6 +386,16 @@ def verify_email(x:PasswordResetRequestWithToken,s:Session=Depends(db)):
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired verification token")
  row.used=1; s.commit()
  return {"message":"Email verification link accepted."}
+
+@app.get("/api/v1/auth/verify-email")
+def verify_email_link(email:EmailStr,token:str,s:Session=Depends(db)):
+ user=s.scalar(select(User).where(User.email==str(email).lower()))
+ if not user: raise HTTPException(400,"Invalid or expired verification token")
+ row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(token),AccountToken.used==0))
+ if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired verification token")
+ row.used=1; s.commit()
+ return {"message":"Email verification link accepted. You can return to HELPU."}
+
 @app.delete("/api/v1/auth/me",status_code=204)
 def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depends(db)):
  if not checkpw(x.password,u.password): raise HTTPException(401,"Password confirmation failed")
@@ -541,6 +552,11 @@ def rename_session(sid:int,x:SessionRename,u:User=Depends(current),s:Session=Dep
  row=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
  if not row: raise HTTPException(404,"Session not found")
  row.title=x.title.strip(); s.commit(); return sessionview(row)
+
+
+@app.get("/reset-password",response_class=HTMLResponse)
+def reset_password_page():
+ return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HELPU Password Reset</title><style>body{font:16px system-ui;background:#080d18;color:#eef3ff;display:grid;place-items:center;min-height:100vh}main{background:#121d31;padding:28px;border:1px solid #293958;border-radius:18px;width:min(420px,90vw)}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border-radius:9px;border:1px solid #334565;background:#0b1322;color:#fff}button{background:#6686ff;border:0;font-weight:700}small{color:#d7b879}</style></head><body><main><h1>Reset HELPU password</h1><p>Choose a new password (at least 10 characters).</p><input id="password" type="password" minlength="10" placeholder="New password"><button onclick="reset()">Update password</button><small id="status"></small></main><script>async function reset(){const q=new URLSearchParams(location.search);const r=await fetch('/api/v1/auth/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:q.get('email'),token:q.get('token'),new_password:document.getElementById('password').value})});const d=await r.json();document.getElementById('status').textContent=d.message||d.detail||'Request failed';}</script></body></html>"""
 
 @app.get("/",response_class=HTMLResponse)
 def home():
