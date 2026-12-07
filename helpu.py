@@ -35,6 +35,7 @@ class User(Base):
  email:Mapped[str]=mapped_column(String(320),unique=True,index=True)
  name:Mapped[str]=mapped_column(String(160))
  password:Mapped[str]=mapped_column(String(255))
+ token_version:Mapped[int]=mapped_column(Integer,default=0)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 class CopilotSession(Base):
  __tablename__="copilot_sessions"
@@ -176,7 +177,7 @@ def checkpw(p,v):
   salt,d=v.split("$"); return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256",p.encode(),unb64(salt),310000),unb64(d))
  except Exception: return False
 def token(u):
- h=b64(b'{"alg":"HS256","typ":"JWT"}'); p=b64(json.dumps({"sub":u.id,"exp":int((datetime.now(timezone.utc)+timedelta(hours=12)).timestamp())}).encode()); sig=b64(hmac.new(JWT_SECRET.encode(),f"{h}.{p}".encode(),hashlib.sha256).digest()); return f"{h}.{p}.{sig}"
+ h=b64(b'{"alg":"HS256","typ":"JWT"}'); p=b64(json.dumps({"sub":u.id,"ver":getattr(u,"token_version",0),"exp":int((datetime.now(timezone.utc)+timedelta(hours=12)).timestamp())}).encode()); sig=b64(hmac.new(JWT_SECRET.encode(),f"{h}.{p}".encode(),hashlib.sha256).digest()); return f"{h}.{p}.{sig}"
 def issue_refresh_token(user:User,s:Session)->str:
  raw=secrets.token_urlsafe(48)
  s.add(RefreshToken(user_id=user.id,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires=datetime.now(timezone.utc)+timedelta(days=30),revoked=0))
@@ -230,6 +231,7 @@ def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)
   claims=json.loads(unb64(p))
   if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
   u=s.get(User,int(claims["sub"]))
+  if u and int(claims.get("ver",0))!=int(u.token_version or 0): raise ValueError()
  except Exception: raise HTTPException(401,"Invalid or expired session")
  if not u: raise HTTPException(401,"Account not found")
  ensure_user_plan(u,s)
@@ -656,6 +658,7 @@ def update_profile(x:ProfileUpdate,u:User=Depends(current),s:Session=Depends(db)
 def change_password(x:PasswordChange,u:User=Depends(current),s:Session=Depends(db)):
  if not checkpw(x.current_password,u.password): raise HTTPException(401,"Current password is incorrect")
  u.password=hashpw(x.new_password)
+ u.token_version=(u.token_version or 0)+1
  for row in s.scalars(select(RefreshToken).where(RefreshToken.user_id==u.id)).all(): row.revoked=1
  s.commit()
  return {"message":"Password changed. Sign in again on your other devices."}
