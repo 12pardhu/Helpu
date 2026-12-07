@@ -2,10 +2,12 @@ import os,json,hashlib,hmac,secrets,base64
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from urllib.parse import quote
+from collections import defaultdict, deque
+from time import monotonic
 import httpx
 from fastapi import FastAPI,Depends,HTTPException,UploadFile,File,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
 from pydantic import BaseModel,EmailStr,Field
 from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,select,func
@@ -109,6 +111,21 @@ class RefreshToken(Base):
 Base.metadata.create_all(engine)
 app=FastAPI(title="HELPU API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
+
+_rate_buckets=defaultdict(deque)
+@app.middleware("http")
+async def best_effort_rate_limit(request,call_next):
+ path=request.url.path
+ if path.startswith("/api/v1/"):
+  ip=request.client.host if request.client else "unknown"
+  group="auth" if "/auth/" in path else "ai" if "/ai/" in path or "/screen/" in path else "general"
+  limit={"auth":60,"ai":45,"general":240}[group]
+  bucket=_rate_buckets[ip+":"+group]; now=monotonic()
+  while bucket and now-bucket[0]>60: bucket.popleft()
+  if len(bucket)>=limit: return JSONResponse(status_code=429,content={"detail":"Too many requests. Please wait and retry."})
+  bucket.append(now)
+ return await call_next(request)
+
 def db():
  s=SessionDB()
  try: yield s
