@@ -118,7 +118,7 @@ class Ask(BaseModel):
  session_id:int|None=None
  document_ids:list[int]=Field(default_factory=list,max_length=10)
  resume_id:int|None=None
-def userview(u): return {"id":u.id,"email":u.email,"full_name":u.name,"role":"user"}
+def userview(u): return {"id":u.id,"email":u.email,"full_name":u.name,"role":"admin" if u.email.lower() in {x.strip().lower() for x in os.getenv("ADMIN_EMAILS","").split(",") if x.strip()} else "user"}
 def sessionview(x): return {"id":x.id,"title":x.title,"session_type":x.kind,"created_at":x.created.isoformat(),"messages":[{"role":m.role,"content":m.content} for m in sorted(x.messages,key=lambda m:m.id)]}
 @app.get("/health")
 def health(): return {"status":"ok","service":"helpu","version":"0.2.0","ai_configured":bool(os.getenv("OPENAI_API_KEY"))}
