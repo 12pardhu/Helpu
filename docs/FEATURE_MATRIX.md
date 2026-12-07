@@ -4,7 +4,7 @@ Status meanings: Implemented = code exists and relevant automated/local tests pa
 
 | Feature | Status | Evidence / remaining work |
 |---|---|---|
-| HELPU branding and web shell | Partial | Working responsive shell; full design system and light theme need work |
+| HELPU branding and web client | Partial | React/TypeScript/Vite responsive workspace; complete design system, localization and accessibility audit remain |
 | Registration and login | Partial | PBKDF2 + signed access tokens and rotating refresh tokens; production hardening remains |
 | Roles and authorization | Partial | User isolation; admin allowlist via ADMIN_EMAILS; full role/plan RBAC absent |
 | Dashboard | Partial | Summary API and recent session view |
