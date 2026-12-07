@@ -1,4 +1,6 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, safeStorage, session } = require("electron");
+const { app, BrowserWindow, ipcMain, globalShortcut, safeStorage, session, protocol, net } = require("electron");
+const { pathToFileURL } = require("node:url");
+protocol.registerSchemesAsPrivileged([{ scheme: "helpu", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 const fs = require("node:fs");
 const path = require("node:path");
 let mainWindow = null;
@@ -24,7 +26,7 @@ function loadAppWindow(win, floating) {
   else win.loadFile(path.join(__dirname, "../dist/index.html"), { query: floating ? { floating: "1" } : {} });
   win.once("ready-to-show", () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  win.webContents.on("will-navigate", (event, url) => { const allowed = process.env.VITE_DEV_SERVER_URL || "file://" + path.join(__dirname, "../dist/index.html"); if (!url.startsWith(allowed)) event.preventDefault(); });
+  win.webContents.on("will-navigate", (event, url) => { const allowed = process.env.VITE_DEV_SERVER_URL || "helpu://app/"; if (!url.startsWith(allowed)) event.preventDefault(); });
 }
 function toggleFloating() {
   if (floatingWindow && !floatingWindow.isDestroyed()) { if (floatingWindow.isVisible()) floatingWindow.hide(); else floatingWindow.show(); return; }
