@@ -72,3 +72,32 @@ def test_session_history_search_and_type_filter():
     found=asyncio.run(req("GET","/api/v1/sessions",headers=h,params={"q":"Python","session_type":"interview"}))
     assert found.status_code==200
     assert len(found.json())==1 and found.json()[0]["title"]=="Interview with Python"
+
+
+def test_document_upload_persists_chunks_and_reindex(monkeypatch):
+    import json
+    import helpu
+    from sqlalchemy import select
+    from helpu import DocumentChunk, SessionDB
+    h=auth()
+    text=("FastAPI PostgreSQL retrieval augmented generation embeddings. " * 100).encode()
+    uploaded=asyncio.run(req("POST","/api/v1/documents",headers=h,files={"file":("knowledge.txt",text,"text/plain")}))
+    assert uploaded.status_code==201
+    assert uploaded.json()["chunks"]>0
+    db=SessionDB()
+    try:
+        rows=db.scalars(select(DocumentChunk).where(DocumentChunk.document_id==uploaded.json()["id"])).all()
+        assert rows and all(row.embedding is None for row in rows)
+    finally:
+        db.close()
+    async def fake_embeddings(texts):
+        return [[1.0,0.0,0.0] for _ in texts]
+    monkeypatch.setattr(helpu,"embed_texts",fake_embeddings)
+    indexed=asyncio.run(req("POST",f"/api/v1/documents/{uploaded.json()['id']}/reindex",headers=h))
+    assert indexed.status_code==200 and indexed.json()["retrieval"]=="semantic"
+    db=SessionDB()
+    try:
+        rows=db.scalars(select(DocumentChunk).where(DocumentChunk.document_id==uploaded.json()["id"])).all()
+        assert json.loads(rows[0].embedding)==[1.0,0.0,0.0]
+    finally:
+        db.close()
