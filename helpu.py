@@ -88,6 +88,14 @@ class AccountToken(Base):
  used:Mapped[bool]=mapped_column(Integer,default=0)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
+
+class EmailStatus(Base):
+ __tablename__="email_status"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),unique=True,index=True)
+ verified:Mapped[bool]=mapped_column(Integer,default=0)
+ verified_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
+
 Base.metadata.create_all(engine)
 app=FastAPI(title="HELPU API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
@@ -115,6 +123,9 @@ def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)
   u=s.get(User,int(claims["sub"]))
  except Exception: raise HTTPException(401,"Invalid or expired session")
  if not u: raise HTTPException(401,"Account not found")
+ if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
+  status=s.scalar(select(EmailStatus).where(EmailStatus.user_id==u.id))
+  if not status or not status.verified: raise HTTPException(403,"Verify your email before using HELPU. Request a new verification link.")
  return u
 class Register(BaseModel):
  email:EmailStr
@@ -136,10 +147,15 @@ def sessionview(x): return {"id":x.id,"title":x.title,"session_type":x.kind,"cre
 @app.get("/health")
 def health(): return {"status":"ok","service":"helpu","version":"0.2.0","ai_configured":bool(os.getenv("OPENAI_API_KEY"))}
 @app.post("/api/v1/auth/register",status_code=201)
-def register(x:Register,s:Session=Depends(db)):
+async def register(x:Register,s:Session=Depends(db)):
  email=str(x.email).lower()
  if s.scalar(select(User).where(User.email==email)): raise HTTPException(409,"Email already registered")
- u=User(email=email,name=x.full_name.strip(),password=hashpw(x.password)); s.add(u); s.commit(); s.refresh(u)
+ u=User(email=email,name=x.full_name.strip(),password=hashpw(x.password)); s.add(u); s.flush()
+ s.add(EmailStatus(user_id=u.id,verified=0)); s.commit(); s.refresh(u)
+ if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
+  try: await issue_account_token(u,"verify",s)
+  except Exception: pass
+  return {"verification_required":True,"message":"Check your email for a verification link. Configure Resend to enable email delivery.","user":userview(u)}
  return {"access_token":token(u),"user":userview(u)}
 @app.post("/api/v1/auth/login")
 def login(x:Login,s:Session=Depends(db)):
@@ -384,8 +400,12 @@ def verify_email(x:PasswordResetRequestWithToken,s:Session=Depends(db)):
  if not user: raise HTTPException(400,"Invalid or expired verification token")
  row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(x.token),AccountToken.used==0))
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired verification token")
- row.used=1; s.commit()
- return {"message":"Email verification link accepted."}
+ row.used=1
+ status=s.scalar(select(EmailStatus).where(EmailStatus.user_id==user.id))
+ if not status: status=EmailStatus(user_id=user.id,verified=1,verified_at=datetime.now(timezone.utc)); s.add(status)
+ else: status.verified=1; status.verified_at=datetime.now(timezone.utc)
+ s.commit()
+ return {"message":"Email verified successfully."}
 
 @app.get("/api/v1/auth/verify-email")
 def verify_email_link(email:EmailStr,token:str,s:Session=Depends(db)):
