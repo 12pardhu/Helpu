@@ -61,3 +61,10 @@ The repository currently contains 35 test functions across API, account security
 | HELPU-006 | Medium | Desktop device compatibility and latest installer not verified | Open |
 | HELPU-007 | Medium | Uploaded document retention policy not implemented | Open |
 | HELPU-008 | Medium | Payment checkout/webhooks and plan quotas not implemented | Open |
+
+
+## Deployment alignment
+- Confirmed live Render commit: `0e38238cf3e853582c15bc6b57b047df83e87e36` at https://helpu-ksa1.onrender.com.
+- Latest source commit recorded at this update: `af7902c2ac9a717d61c0f9ecd185d6a97d0b8580`.
+- The live image does not yet include the new React build stage. A free Blueprint sync is prepared and awaiting explicit user approval.
+- No AI, STT, vision, embedding or Resend secrets have been supplied to the Render service; these integrations cannot be live-verified yet.
