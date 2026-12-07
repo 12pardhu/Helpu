@@ -81,3 +81,11 @@ Milestones 1–2 and significant foundations for milestones 3–17 have been imp
 4. Test real provider calls, streaming and audio latency with configured credentials.
 5. Rebuild the Windows installer from the latest commit and complete desktop end-to-end/device testing.
 6. Implement admin UI and real billing after provider credentials are supplied.
+
+
+## Deployment alignment (2026-12-07)
+- Render free beta URL: https://helpu-ksa1.onrender.com
+- Latest confirmed live Render deploy commit: `0e38238cf3e853582c15bc6b57b047df83e87e36`.
+- Latest GitHub main commit at this update: `af7902c2ac9a717d61c0f9ecd185d6a97d0b8580`.
+- The current live Render image predates the multi-stage Dockerfile that builds and serves the new React web client. The React client is in GitHub main but not confirmed live.
+- A Render Blueprint sync plan (`exe-dcbglcvlot8c73bv9850`) would add only `AUTO_CREATE_TABLES` and `CORS_ORIGINS` to the existing free service and deploy the latest branch. It creates no new service/database and no paid resource. Awaiting user approval before applying.
