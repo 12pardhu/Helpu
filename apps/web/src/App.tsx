@@ -128,7 +128,7 @@ export default function App() {
   }
   async function createSession(kind=sessionType) {
     const s=await api<Session>("/sessions",{method:"POST",body:JSON.stringify({title:"New "+kind+" session",session_type:kind})});
-    setSessionId(s.id);setSessionType(kind);setMessages([]);setSessions(old=>[s,...old]);return s.id;
+    setSessionId(s.id);setSessionType(kind);setMode(kind);setMessages([]);setSessions(old=>[s,...old]);return s.id;
   }
   async function openSession(id:number) {
     const s=await api<any>("/sessions/"+id);setSessionId(id);setSessionType(s.session_type||"interview");setMessages(s.messages||[]);setAnswer("");
@@ -177,7 +177,7 @@ export default function App() {
     if(!prompt.trim())return;
     setBusy(true);setAnswer("");setError("");
     try {
-      const active=sessionId||await createSession(mode);
+      const active=sessionId&&sessionType===mode?sessionId:await createSession(mode);
       const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:selectedDocs,resume_id:resumeId});
       setAnswer(result||"No response returned.");setPrompt("");
       if(prefs.save_transcripts!==false) await openSession(active);
