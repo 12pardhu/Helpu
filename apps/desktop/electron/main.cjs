@@ -1,5 +1,4 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, safeStorage, session, protocol, net } = require("electron");
-const { pathToFileURL } = require("node:url");
+const { app, BrowserWindow, ipcMain, globalShortcut, safeStorage, session, protocol } = require("electron");
 protocol.registerSchemesAsPrivileged([{ scheme: "helpu", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 const fs = require("node:fs");
 const path = require("node:path");
@@ -40,7 +39,9 @@ app.whenReady().then(async () => {
     const relative = decodeURIComponent(url.pathname).split("/").filter(Boolean).join("/") || "index.html";
     const target = path.resolve(appRoot, relative);
     if (target !== appRoot && !target.startsWith(appRoot + path.sep)) return new Response("Not found", { status: 404 });
-    return net.fetch(pathToFileURL(target).toString());
+    const ext = path.extname(target).toLowerCase();
+    const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".ico": "image/x-icon" };
+    return new Response(fs.readFileSync(target), { headers: { "content-type": types[ext] || "application/octet-stream" } });
   });
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(permission === "media" || permission === "display-capture"));
   ipcMain.handle("helpu:get-token", () => loadToken());
