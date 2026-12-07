@@ -177,7 +177,7 @@ async def register(x:Register,s:Session=Depends(db)):
 def login(x:Login,s:Session=Depends(db)):
  u=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if not u or not checkpw(x.password,u.password): raise HTTPException(401,"Incorrect email or password")
- return {"access_token":token(u),"user":userview(u)}
+ return {"access_token":token(u),"refresh_token":issue_refresh_token(u,s),"user":userview(u)}
 
 @app.post("/api/v1/auth/refresh")
 def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
