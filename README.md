@@ -51,6 +51,9 @@ Set secrets in Render Environment settings. Never commit secrets or paste them i
 | GEMINI_API_KEY | Gemini chat key |
 | AI_MODEL | Selected chat model |
 | AI_BASE_URL | Optional custom OpenAI-compatible base URL |
+| AI_ALLOWED_MODELS | Comma-separated allowlist of chat models |
+| VISION_API_KEY | Vision model key; defaults to OPENAI_API_KEY if unset |
+| VISION_BASE_URL | Optional OpenAI-compatible vision endpoint |
 | TRANSCRIPTION_PROVIDER | openai or deepgram |
 | TRANSCRIPTION_API_KEY | Speech-to-text provider key |
 | TRANSCRIPTION_MODEL | Defaults to whisper-1 for OpenAI-compatible transcription |
@@ -59,12 +62,15 @@ Set secrets in Render Environment settings. Never commit secrets or paste them i
 | EMBEDDING_MODEL | Defaults to text-embedding-3-small for OpenAI |
 | EMBEDDING_BASE_URL | Optional custom embeddings endpoint |
 | AI_ALLOWED_MODELS | Comma-separated allowlist for selectable chat models |
+| ADMIN_EMAILS | Comma-separated admin allowlist |
 | SUPER_ADMIN_EMAILS | Comma-separated super-admin allowlist |
 | RESEND_API_KEY | Resend key for verification/password-reset email |
 | EMAIL_FROM | Verified sender address |
 | APP_PUBLIC_URL | Public app URL for email links |
 | REQUIRE_EMAIL_VERIFICATION | Set true to enforce verification before protected routes |
 | DATABASE_URL | PostgreSQL URL when persistent database is configured |
+| AUTO_CREATE_TABLES | Local convenience; false in production where Alembic runs on startup |
+| CORS_ORIGINS | Comma-separated allowed browser and desktop origins |
 | RESEND_API_KEY | Resend API key for verification and password-reset emails |
 | EMAIL_FROM | Verified sender address for transactional email |
 | APP_PUBLIC_URL | Public app URL used in email links |
