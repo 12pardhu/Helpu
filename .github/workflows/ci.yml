@@ -19,6 +19,7 @@ jobs:
           DATABASE_URL: sqlite:///./migration-test.db
           AUTO_CREATE_TABLES: "false"
       - run: pytest -q
+      - run: docker build -t helpu-ci .
 
   desktop-build:
     runs-on: ubuntu-latest
