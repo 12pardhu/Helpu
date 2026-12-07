@@ -37,7 +37,7 @@ app.whenReady().then(async () => {
   const appRoot = path.resolve(__dirname, "../dist");
   await protocol.handle("helpu", (request) => {
     const url = new URL(request.url);
-    const relative = decodeURIComponent(url.pathname).replace(/^\\/+/, "") || "index.html";
+    const relative = decodeURIComponent(url.pathname).split("/").filter(Boolean).join("/") || "index.html";
     const target = path.resolve(appRoot, relative);
     if (target !== appRoot && !target.startsWith(appRoot + path.sep)) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(target).toString());
