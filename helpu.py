@@ -323,9 +323,16 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  ctx=""; docs=[]; sources=[]
  if x.document_ids:
   docs=s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(x.document_ids))).all()
-  ranked=retrieve(x.prompt,[{"id":d.id,"filename":d.filename,"content":d.content} for d in docs],limit=6)
-  ctx="\n\n".join(f"[Source: {item['filename']} | chunk {item['chunk_index']+1}]\n{item['text']}" for item in ranked)
-  sources=[{"filename":item["filename"],"document_id":item["document_id"],"chunk":item["chunk_index"]+1} for item in ranked]
+  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.user_id==u.id,DocumentChunk.document_id.in_(x.document_ids))).all()
+  ranked=[]
+  if chunks and any(row.embedding for row in chunks):
+   try:
+    query_vectors=await embed_texts([x.prompt])
+    if query_vectors: ranked=rank_embedded(chunks,query_vectors[0],limit=6)
+   except Exception: ranked=[]
+  if not ranked: ranked=retrieve(x.prompt,[{"id":d.id,"filename":d.filename,"content":d.content} for d in docs],limit=6)
+  ctx="\n\n".join("[Source: "+item["filename"]+" | chunk "+str(item["chunk_index"]+1)+"]\n"+item["text"] for item in ranked)
+  sources=[{"filename":item["filename"],"document_id":item["document_id"],"chunk":item["chunk_index"]+1,"retrieval_score":item.get("score")} for item in ranked]
  resume=None
  if x.resume_id:
   resume=s.scalar(select(Resume).where(Resume.id==x.resume_id,Resume.user_id==u.id))
@@ -362,8 +369,15 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  ctx=""; history=[]; sess=None
  if x.document_ids:
   docs=s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(x.document_ids))).all()
-  ranked=retrieve(x.prompt,[{"id":d.id,"filename":d.filename,"content":d.content} for d in docs],limit=5)
-  ctx="\n\n".join("[Source: "+z["filename"]+"]\n"+z["text"] for z in ranked)
+  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.user_id==u.id,DocumentChunk.document_id.in_(x.document_ids))).all()
+  ranked=[]
+  if chunks and any(row.embedding for row in chunks):
+   try:
+    query_vectors=await embed_texts([x.prompt])
+    if query_vectors: ranked=rank_embedded(chunks,query_vectors[0],limit=5)
+   except Exception: ranked=[]
+  if not ranked: ranked=retrieve(x.prompt,[{"id":d.id,"filename":d.filename,"content":d.content} for d in docs],limit=5)
+  ctx="\n\n".join("[Source: "+z["filename"]+" | chunk "+str(z["chunk_index"]+1)+"]\n"+z["text"] for z in ranked)
  if x.resume_id:
   resume=s.scalar(select(Resume).where(Resume.id==x.resume_id,Resume.user_id==u.id))
   if not resume: raise HTTPException(404,"Resume not found")
