@@ -16,6 +16,7 @@ elif DB.startswith("postgresql://"): DB=DB.replace("postgresql://","postgresql+p
 engine=create_engine(DB,connect_args={"check_same_thread":False} if DB.startswith("sqlite") else {},pool_pre_ping=True)
 SessionDB=sessionmaker(engine,autoflush=False,autocommit=False)
 JWT_SECRET=os.getenv("JWT_SECRET","local-only-change-this-before-deploying")
+if os.getenv("ENVIRONMENT","development")=="production" and JWT_SECRET=="local-only-change-this-before-deploying": raise RuntimeError("Set a strong JWT_SECRET before production startup")
 bearer=HTTPBearer(auto_error=False)
 class Base(DeclarativeBase): pass
 class User(Base):
