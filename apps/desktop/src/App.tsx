@@ -55,6 +55,7 @@ export default function App() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(register ? { email, full_name: fullName, password } : { email, password }),
       });
+      if (data.verification_required) { setStatus(data.message); return; }
       await window.helpuDesktop.saveToken(data.access_token);
       setToken(data.access_token); setLoggedInEmail(data.user.email); setPassword(""); setStatus("Signed in securely.");
     } catch (error) { setStatus((error as Error).message); }
