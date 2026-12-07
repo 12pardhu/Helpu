@@ -1,0 +1,342 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Activity, AudioLines, BookOpen, BrainCircuit, Check, ChevronDown, CircleHelp,
+  ClipboardList, FileText, Headphones, LayoutDashboard, LogOut, Menu, Mic,
+  Monitor, Plus, RefreshCw, Search, Send, Settings, Shield, Sparkles, Trash2,
+  Upload, UserRound, WandSparkles, X
+} from "lucide-react";
+
+type User = { id:number; email:string; full_name:string; role:string; plan:string };
+type Session = { id:number; title:string; session_type:string; created_at:string; message_count?:number };
+type DocumentItem = { id:number; filename:string; characters:number };
+type Resume = { id:number; filename:string; extracted:Record<string,unknown> };
+type Message = { role:string; content:string };
+type Tab = "copilot"|"knowledge"|"resumes"|"history"|"analytics"|"settings"|"plans"|"admin";
+const API = (import.meta as any).env?.VITE_API_BASE || "/api/v1";
+let accessToken = localStorage.getItem("helpu_token") || "";
+let refreshToken = localStorage.getItem("helpu_refresh") || "";
+
+async function api<T=any>(path:string, init:RequestInit = {}):Promise<T> {
+  const headers = new Headers(init.headers || {});
+  if (!(init.body instanceof FormData) && init.body && !headers.has("Content-Type")) headers.set("Content-Type","application/json");
+  if (accessToken) headers.set("Authorization","Bearer "+accessToken);
+  let response = await fetch(API+path,{...init,headers});
+  if (response.status===401 && refreshToken && path!=="/auth/refresh") {
+    const renewed = await fetch(API+"/auth/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({refresh_token:refreshToken})});
+    if (renewed.ok) {
+      const pair = await renewed.json();
+      accessToken=pair.access_token; refreshToken=pair.refresh_token;
+      localStorage.setItem("helpu_token",accessToken); localStorage.setItem("helpu_refresh",refreshToken);
+      headers.set("Authorization","Bearer "+accessToken);
+      response=await fetch(API+path,{...init,headers});
+    }
+  }
+  const data = response.status===204 ? null : await response.json().catch(()=>({}));
+  if (!response.ok) throw new Error(data?.detail || data?.message || "Request failed ("+response.status+")");
+  return data as T;
+}
+
+export default function App() {
+  const [user,setUser]=useState<User|null>(null);
+  const [tab,setTab]=useState<Tab>("copilot");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [status,setStatus]=useState("");
+  const [email,setEmail]=useState("");
+  const [password,setPassword]=useState("");
+  const [fullName,setFullName]=useState("");
+  const [register,setRegister]=useState(false);
+  const [sessions,setSessions]=useState<Session[]>([]);
+  const [sessionId,setSessionId]=useState<number|null>(null);
+  const [sessionType,setSessionType]=useState("interview");
+  const [sessionSearch,setSessionSearch]=useState("");
+  const [sessionFilter,setSessionFilter]=useState("");
+  const [messages,setMessages]=useState<Message[]>([]);
+  const [prompt,setPrompt]=useState("");
+  const [answer,setAnswer]=useState("");
+  const [mode,setMode]=useState("interview");
+  const [style,setStyle]=useState("interview-ready");
+  const [documents,setDocuments]=useState<DocumentItem[]>([]);
+  const [selectedDocs,setSelectedDocs]=useState<number[]>([]);
+  const [resumes,setResumes]=useState<Resume[]>([]);
+  const [resumeId,setResumeId]=useState<number|null>(null);
+  const [analytics,setAnalytics]=useState<any>(null);
+  const [prefs,setPrefs]=useState<any>({theme:"dark",language:"en",retention_days:90,save_transcripts:true});
+  const [providers,setProviders]=useState<any>(null);
+  const [plans,setPlans]=useState<any[]>([]);
+  const [subscription,setSubscription]=useState<any>(null);
+  const [adminUsers,setAdminUsers]=useState<any[]>([]);
+  const [recording,setRecording]=useState(false);
+  const [screenBusy,setScreenBusy]=useState(false);
+  const recorder=useRef<MediaRecorder|null>(null);
+  const mediaStream=useRef<MediaStream|null>(null);
+  const audioParts=useRef<Blob[]>([]);
+  const answerEnd=useRef<HTMLDivElement|null>(null);
+
+  async function loadCore() {
+    const me=await api<User>("/auth/me"); setUser(me);
+    const [sess,docs,res]=await Promise.all([
+      api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes")
+    ]);
+    setSessions(sess); setDocuments(docs); setResumes(res);
+  }
+  async function loadTab(target:Tab) {
+    try {
+      if(target==="analytics") setAnalytics(await api("/analytics/overview"));
+      if(target==="settings") {
+        const [s,p,m]=await Promise.all([api("/settings"),api("/ai/providers"),api("/auth/me")]);
+        setPrefs(s.preferences||{}); setProviders(p); setFullName(m.full_name||"");
+      }
+      if(target==="plans") {
+        const [p,s]=await Promise.all([api("/subscription/plans"),api("/subscription/status")]);
+        setPlans(p.plans||[]); setSubscription(s);
+      }
+      if(target==="admin") {
+        const [a,u]=await Promise.all([api("/admin/overview"),api("/admin/users")]);
+        setAnalytics(a); setAdminUsers(u.users||[]);
+      }
+    } catch(e:any) { setError(e.message); }
+  }
+  useEffect(()=>{ if(accessToken) loadCore().catch(()=>{accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh")}); },[]);
+  useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
+  useEffect(()=>{ answerEnd.current?.scrollIntoView({behavior:"smooth",block:"end"}); },[answer,messages]);
+
+  async function authenticate() {
+    setBusy(true);setError("");
+    try {
+      const data=await api("/auth/"+(register?"register":"login"),{method:"POST",body:JSON.stringify(register?{email,full_name:fullName,password}:{email,password})});
+      if(data.verification_required){setStatus(data.message);return}
+      accessToken=data.access_token;refreshToken=data.refresh_token||"";
+      localStorage.setItem("helpu_token",accessToken);localStorage.setItem("helpu_refresh",refreshToken);
+      await loadCore();setStatus("Welcome to HELPU.");
+    } catch(e:any){setError(e.message)} finally{setBusy(false)}
+  }
+  async function forgotPassword() {
+    try {const x=await api("/auth/request-password-reset",{method:"POST",body:JSON.stringify({email})});setStatus(x.message)}catch(e:any){setError(e.message)}
+  }
+  async function resendVerification() {
+    try {const x=await api("/auth/request-verification",{method:"POST",body:JSON.stringify({email})});setStatus(x.message)}catch(e:any){setError(e.message)}
+  }
+  async function logout() {
+    try {if(refreshToken) await fetch(API+"/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({refresh_token:refreshToken})})}catch{}
+    accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh");
+    setUser(null);setSessions([]);setMessages([]);setSessionId(null);setTab("copilot");
+  }
+  async function refreshSessions() {
+    const q=new URLSearchParams();if(sessionSearch)q.set("q",sessionSearch);if(sessionFilter)q.set("session_type",sessionFilter);
+    setSessions(await api("/sessions?"+q.toString()));
+  }
+  async function createSession(kind=sessionType) {
+    const s=await api<Session>("/sessions",{method:"POST",body:JSON.stringify({title:"New "+kind+" session",session_type:kind})});
+    setSessionId(s.id);setSessionType(kind);setMessages([]);setSessions(old=>[s,...old]);return s.id;
+  }
+  async function openSession(id:number) {
+    const s=await api<any>("/sessions/"+id);setSessionId(id);setSessionType(s.session_type||"interview");setMessages(s.messages||[]);setAnswer("");
+    setTab("copilot");
+  }
+  async function deleteSession(id:number) {
+    if(!confirm("Delete this session and its saved transcript?"))return;
+    await api("/sessions/"+id,{method:"DELETE"});if(sessionId===id){setSessionId(null);setMessages([])}await refreshSessions();
+  }
+  async function renameSession(id:number) {
+    const title=prompt("New session title:");if(!title?.trim())return;
+    await api("/sessions/"+id,{method:"PATCH",body:JSON.stringify({title:title.trim()})});await refreshSessions();
+  }
+  async function exportSessions() {
+    const data=await api("/export/sessions");
+    const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+    const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="helpu-sessions.json";a.click();URL.revokeObjectURL(url);
+  }
+  async function streamAnswer(payload:any) {
+    const headers=new Headers({"Content-Type":"application/json","Authorization":"Bearer "+accessToken});
+    let r=await fetch(API+"/ai/stream",{method:"POST",headers,body:JSON.stringify(payload)});
+    if(r.status===422) return (await api("/ai/ask",{method:"POST",body:JSON.stringify(payload)})).answer as string;
+    if(!r.ok||!r.body){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"AI stream failed ("+r.status+")")}
+    const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="",full="";
+    while(true){
+      const part=await reader.read();if(part.done)break;
+      buffer+=decoder.decode(part.value,{stream:true});
+      const events=buffer.split("\n\n");buffer=events.pop()||"";
+      for(const event of events){
+        const line=event.split("\n").find(x=>x.startsWith("data:"));if(!line)continue;
+        const value=line.slice(5).trim();if(value==="[DONE]")continue;
+        const item=JSON.parse(value);if(item.error)throw new Error(item.error);
+        if(item.delta){full+=item.delta;setAnswer(full)}
+      }
+    }
+    return full;
+  }
+  async function ask() {
+    if(!prompt.trim())return;
+    setBusy(true);setAnswer("");setError("");
+    try {
+      const active=sessionId||await createSession(mode);
+      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:selectedDocs,resume_id:resumeId});
+      setAnswer(result||"No response returned.");setPrompt("");
+      if(prefs.save_transcripts!==false) await openSession(active);
+      await refreshSessions();
+    } catch(e:any){setError(e.message);setAnswer(e.message)} finally{setBusy(false)}
+  }
+  async function summarizeMeeting() {
+    if(prompt.trim().length<20){setError("Add at least 20 characters of meeting transcript.");return}
+    setBusy(true);setAnswer("");
+    try {
+      const id=await createSession("meeting");
+      const result=await api("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript:prompt,session_id:id})});
+      setAnswer(result.summary);setPrompt("");await refreshSessions();
+    } catch(e:any){setError(e.message)} finally{setBusy(false)}
+  }
+  async function uploadDocument(file?:File) {
+    if(!file)return;setBusy(true);setError("");
+    try{const form=new FormData();form.append("file",file);const result=await api("/documents",{method:"POST",body:form});setStatus(file.name+" uploaded · "+result.chunks+" chunks · "+result.retrieval+" retrieval");setDocuments(await api("/documents"))}
+    catch(e:any){setError(e.message)}finally{setBusy(false)}
+  }
+  async function uploadResume(file?:File) {
+    if(!file)return;setBusy(true);
+    try{const form=new FormData();form.append("file",file);await api("/resumes",{method:"POST",body:form});setResumes(await api("/resumes"));setStatus(file.name+" uploaded and analyzed")}
+    catch(e:any){setError(e.message)}finally{setBusy(false)}
+  }
+  async function deleteDocument(id:number) {await api("/documents/"+id,{method:"DELETE"});setDocuments(await api("/documents"))}
+  async function reindexDocument(id:number) {try{const x=await api("/documents/"+id+"/reindex",{method:"POST"});setStatus("Indexed "+x.chunks_indexed+" chunks")}catch(e:any){setError(e.message)}}
+  async function deleteResume(id:number) {await api("/resumes/"+id,{method:"DELETE"});setResumes(await api("/resumes"))}
+  function toggleDoc(id:number) {setSelectedDocs(v=>v.includes(id)?v.filter(x=>x!==id):[...v,id])}
+  async function startAudio(system=false) {
+    try{
+      const stream=system?await navigator.mediaDevices.getDisplayMedia({video:true,audio:true}):await navigator.mediaDevices.getUserMedia({audio:true});
+      if(!stream.getAudioTracks().length){stream.getTracks().forEach(t=>t.stop());throw new Error("No audio track was shared.")}
+      mediaStream.current=stream;audioParts.current=[];
+      const audioOnly=new MediaStream(stream.getAudioTracks());const mr=new MediaRecorder(audioOnly);recorder.current=mr;
+      mr.ondataavailable=e=>{if(e.data.size)audioParts.current.push(e.data)};
+      mr.start(2500);setRecording(true);setStatus("Audio capture active. Stop when finished.");
+    }catch(e:any){setError(e.message)}
+  }
+  async function stopAudio() {
+    const mr=recorder.current;if(!mr||mr.state!=="recording")return;
+    await new Promise<void>(resolve=>{mr.onstop=async()=>{
+      mediaStream.current?.getTracks().forEach(t=>t.stop());mediaStream.current=null;setRecording(false);
+      try{const blob=new Blob(audioParts.current,{type:mr.mimeType||"audio/webm"});const form=new FormData();form.append("file",blob,"meeting.webm");const x=await api("/transcription/transcribe",{method:"POST",body:form});setPrompt(p=>[p,x.text].filter(Boolean).join("\n"));setStatus("Audio transcribed.");}catch(e:any){setError(e.message)}resolve();
+    };mr.stop()});
+  }
+  async function analyzeScreen() {
+    setScreenBusy(true);setError("");
+    try{
+      const stream=await navigator.mediaDevices.getDisplayMedia({video:true});
+      const video=document.createElement("video");video.srcObject=stream;await video.play();
+      const canvas=document.createElement("canvas");canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+      canvas.getContext("2d")?.drawImage(video,0,0);stream.getTracks().forEach(t=>t.stop());
+      const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Could not capture screenshot")),"image/png"));
+      const form=new FormData();form.append("file",blob,"screen.png");form.append("question",prompt||"Extract visible text and explain the screen.");
+      const result=await api("/screen/analyze",{method:"POST",body:form});setAnswer(result.analysis);setStatus("Screenshot analyzed.");
+    }catch(e:any){setError(e.message)}finally{setScreenBusy(false)}
+  }
+  async function saveSettings() {
+    try{await api("/settings",{method:"PUT",body:JSON.stringify({preferences:prefs})});setStatus("Preferences saved.")}catch(e:any){setError(e.message)}
+  }
+  async function saveProfile() {
+    try{const x=await api("/auth/me",{method:"PATCH",body:JSON.stringify({full_name:fullName})});setUser(x.user);setStatus("Profile updated.")}catch(e:any){setError(e.message)}
+  }
+  async function changePassword() {
+    const current=(document.getElementById("currentPassword") as HTMLInputElement)?.value;
+    const next=(document.getElementById("newPassword") as HTMLInputElement)?.value;
+    try{await api("/auth/change-password",{method:"POST",body:JSON.stringify({current_password:current,new_password:next})});setStatus("Password changed. Please sign in again.");await logout()}catch(e:any){setError(e.message)}
+  }
+  async function deleteAccount() {
+    const p=prompt("Enter your password to permanently delete your HELPU account.");if(!p||!confirm("Permanently delete your account and stored content?"))return;
+    try{await api("/auth/me",{method:"DELETE",body:JSON.stringify({password:p})});await logout()}catch(e:any){setError(e.message)}
+  }
+  async function updatePlan(id:number) {
+    const el=document.getElementById("plan-"+id) as HTMLSelectElement;
+    try{await api("/admin/users/"+id+"/plan",{method:"PATCH",body:JSON.stringify({plan:el.value})});setAdminUsers((await api("/admin/users")).users)}catch(e:any){setError(e.message)}
+  }
+
+  if(!user) return <div className="auth-screen">
+    <div className="auth-card">
+      <div className="brand-mark"><BrainCircuit size={25}/></div>
+      <div className="eyebrow">YOUR AI WORK COPILOT</div><h1>HELPU</h1>
+      <p className="muted">One intelligent workspace for interviews, meetings and technical work.</p>
+      <div className="auth-fields">
+        {register&&<input value={fullName} onChange={e=>setFullName(e.target.value)} placeholder="Full name"/>}
+        <input value={email} onChange={e=>setEmail(e.target.value)} type="email" placeholder="Email address"/>
+        <input value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="Password (10+ characters)" onKeyDown={e=>e.key==="Enter"&&authenticate()}/>
+        <button className="primary full" disabled={busy||!email||!password||(register&&!fullName)} onClick={authenticate}>{busy?"Please wait…":register?"Create account":"Sign in"}</button>
+      </div>
+      <div className="auth-actions"><button onClick={()=>setRegister(!register)}>{register?"Already have an account? Sign in":"Create an account"}</button><button onClick={forgotPassword}>Forgot password?</button><button onClick={resendVerification}>Resend verification</button></div>
+      {error&&<div className="alert error">{error}</div>}{status&&<div className="alert success">{status}</div>}
+      <div className="auth-foot">Free beta · No payment details required</div>
+    </div>
+  </div>;
+
+  const nav:{id:Tab;label:string;icon:any}[]=[
+    {id:"copilot",label:"Copilot",icon:Sparkles},{id:"knowledge",label:"Knowledge base",icon:BookOpen},
+    {id:"resumes",label:"Resumes",icon:FileText},{id:"history",label:"Session history",icon:ClipboardList},
+    {id:"analytics",label:"Analytics",icon:Activity},{id:"settings",label:"Settings",icon:Settings},
+    {id:"plans",label:"Plans",icon:Shield}
+  ];
+  if(user.role==="admin"||user.role==="super_admin")nav.push({id:"admin",label:"Admin",icon:Shield});
+
+  return <div className="shell">
+    <aside className="sidebar">
+      <div className="brand"><div className="brand-mark"><BrainCircuit size={22}/></div><div><b>HELPU</b><small>AI WORK COPILOT</small></div></div>
+      <div className="workspace-label">WORKSPACE</div>
+      <nav>{nav.map(n=><button key={n.id} className={tab===n.id?"active":""} onClick={()=>setTab(n.id)}><n.icon size={17}/>{n.label}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="user-mini"><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div><div><b>{user.full_name||user.email}</b><small>{user.plan?.toUpperCase()} PLAN</small></div></div><button className="logout" onClick={logout}><LogOut size={16}/> Sign out</button></div>
+    </aside>
+    <main className="main">
+      <header className="topbar"><div><div className="eyebrow">HELPU WORKSPACE</div><h2>{nav.find(n=>n.id===tab)?.label||"Copilot"}</h2></div><div className="top-actions"><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
+      {error&&<div className="alert error">{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
+      {status&&<div className="alert success">{status}<button onClick={()=>setStatus("")}><X size={14}/></button></div>}
+
+      {tab==="copilot"&&<div className="copilot-grid">
+        <section className="panel chat-panel">
+          <div className="panel-head"><div><span className="eyebrow">AI ASSISTANT</span><h3>Let's work through it.</h3></div><button className="icon-btn" onClick={()=>createSession(mode)} title="New session"><Plus size={17}/></button></div>
+          <div className="controls-row">
+            <label>Mode<select value={mode} onChange={e=>setMode(e.target.value)}><option value="interview">Interview copilot</option><option value="meeting">Meeting copilot</option><option value="coding">Coding assistant</option><option value="document">Document assistant</option><option value="general">General assistant</option></select></label>
+            <label>Answer style<select value={style} onChange={e=>setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="detailed">Detailed</option><option value="step-by-step">Step by step</option><option value="technical">Technical deep dive</option></select></label>
+          </div>
+          {messages.length>0&&<div className="message-history">{messages.slice(-8).map((m,i)=><div key={i} className={"message "+m.role}><b>{m.role==="user"?"You":"HELPU"}</b><p>{m.content}</p></div>)}</div>}
+          <div className="prompt-area">
+            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Ask a question, paste a meeting transcript, describe a bug, or share a technical challenge…"/>
+            <div className="prompt-tools">
+              <span><Check size={13}/> User-controlled capture · Private sessions</span>
+              <div><button className="secondary" onClick={()=>startAudio(false)} disabled={recording}><Mic size={15}/> Mic</button><button className="secondary" onClick={()=>startAudio(true)} disabled={recording}><Headphones size={15}/> System audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{recording&&<button className="danger" onClick={stopAudio}>Stop capture</button>}</div>
+            </div>
+            <div className="prompt-tools">
+              <div className="doc-select"><span>Ground answers in:</span>{documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
+              <label className="resume-select">Resume<select value={resumeId||""} onChange={e=>setResumeId(e.target.value?Number(e.target.value):null)}><option value="">None selected</option>{resumes.map(r=><option key={r.id} value={r.id}>{r.filename}</option>)}</select></label>
+            </div>
+            <div className="submit-row"><button className="secondary" onClick={summarizeMeeting} disabled={busy||prompt.trim().length<20}>Summarize meeting</button><button className="primary" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Generating…":"Generate answer"}</button></div>
+          </div>
+          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> HELPU RESPONSE</div><div className="answer-content">{answer}</div><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy response</button></div>}
+          <div ref={answerEnd}/>
+        </section>
+        <aside className="side-stack">
+          <section className="panel quick-panel"><span className="eyebrow">QUICK START</span><h3>What do you need help with?</h3>{[
+            ["Interview preparation","Prepare for a technical interview with structured answers.","interview"],
+            ["Meeting notes","Summarize discussions and extract action items.","meeting"],
+            ["Code review","Explain errors, debug and improve code.","coding"],
+            ["Document Q&A","Ask questions grounded in your files.","document"]
+          ].map(([title,desc,m])=><button key={m} className="quick-item" onClick={()=>{setMode(m);setTab("copilot");setPrompt(m==="meeting"?"Summarize this meeting transcript and list decisions and action items: ":"")}}><div><b>{title}</b><small>{desc}</small></div><ChevronDown size={15}/></button>)}</section>
+          <section className="panel mini-panel"><div className="panel-head"><h3>Recent sessions</h3><button className="text-btn" onClick={()=>setTab("history")}>View all</button></div>{sessions.slice(0,5).map(s=><button className="recent-row" key={s.id} onClick={()=>openSession(s.id)}><span className="recent-dot"/><span>{s.title}</span><small>{s.session_type}</small></button>)}</section>
+          <section className="panel mini-panel"><div className="panel-head"><h3>Knowledge base</h3><button className="text-btn" onClick={()=>setTab("knowledge")}>Manage</button></div><div className="stat-line"><b>{documents.length}</b><span>Documents uploaded</span></div><div className="stat-line"><b>{resumes.length}</b><span>Resumes analyzed</span></div></section>
+        </aside>
+      </div>}
+
+      {tab==="knowledge"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR KNOWLEDGE</span><h3>Documents</h3><p className="muted">Upload PDFs, Word documents or text files. HELPU chunks your files and can use semantic embeddings when configured.</p></div><label className="primary upload-btn"><Upload size={16}/> Upload document<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadDocument(e.target.files?.[0])}/></label></div><div className="resource-list">{documents.map(d=><div className="resource-row" key={d.id}><div className="file-icon"><FileText size={18}/></div><div className="resource-meta"><b>{d.filename}</b><small>{d.characters.toLocaleString()} characters · Document ID {d.id}</small></div><button className="secondary" onClick={()=>reindexDocument(d.id)}><RefreshCw size={14}/> Reindex</button><button className="icon-btn danger-icon" onClick={()=>deleteDocument(d.id)}><Trash2 size={16}/></button></div>)}{!documents.length&&<div className="empty-state"><BookOpen size={30}/><b>Your knowledge base is empty</b><span>Upload a document to start grounding AI responses in your own material.</span></div>}</div></section>}
+
+      {tab==="resumes"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">RESUME INTELLIGENCE</span><h3>Candidate and personal resumes</h3><p className="muted">Extract experience, skills and projects. Always review extracted information before relying on it.</p></div><label className="primary upload-btn"><Upload size={16}/> Upload resume<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadResume(e.target.files?.[0])}/></label></div><div className="resource-list">{resumes.map(r=><div className="resume-card" key={r.id}><div className="resource-row"><div className="file-icon"><UserRound size={18}/></div><div className="resource-meta"><b>{r.filename}</b><small>{Object.keys(r.extracted||{}).length} extracted fields</small></div><button className="icon-btn danger-icon" onClick={()=>deleteResume(r.id)}><Trash2 size={16}/></button></div><div className="tag-list">{Object.entries(r.extracted||{}).slice(0,12).map(([k,v])=><span key={k}>{k}: {String(v).slice(0,90)}</span>)}</div></div>)}{!resumes.length&&<div className="empty-state"><FileText size={30}/><b>No resumes uploaded</b><span>Upload a resume to analyze skills, experience and projects.</span></div>}</div></section>}
+
+      {tab==="history"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR WORK</span><h3>Session history</h3></div><button className="secondary" onClick={exportSessions}>Export sessions</button></div><div className="filter-row"><div className="search-input"><Search size={16}/><input value={sessionSearch} onChange={e=>setSessionSearch(e.target.value)} placeholder="Search session titles"/></div><select value={sessionFilter} onChange={e=>setSessionFilter(e.target.value)}><option value="">All types</option><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select><button className="secondary" onClick={refreshSessions}>Search</button></div><div className="resource-list">{sessions.map(s=><div className="resource-row" key={s.id}><div className="file-icon"><ClipboardList size={18}/></div><div className="resource-meta"><b>{s.title}</b><small>{s.session_type} · {new Date(s.created_at).toLocaleString()}</small></div><button className="secondary" onClick={()=>openSession(s.id)}>Open</button><button className="icon-btn" onClick={()=>renameSession(s.id)}>Rename</button><button className="icon-btn danger-icon" onClick={()=>deleteSession(s.id)}><Trash2 size={16}/></button></div>)}</div></section>}
+
+      {tab==="analytics"&&<section className="page-panel"><div className="stats-grid">{[
+        ["Sessions",analytics?.total_sessions??"—"],["AI requests",analytics?.ai_requests??"—"],["Input tokens",analytics?.input_tokens??"—"],["Output tokens",analytics?.output_tokens??"—"]
+      ].map(([label,value])=><div className="panel stat-card" key={label}><span>{label}</span><b>{value}</b></div>)}</div><div className="panel"><h3>Requests by category</h3><pre>{JSON.stringify(analytics?.requests_by_category||{},null,2)}</pre><h3>Requests by model</h3><pre>{JSON.stringify(analytics?.requests_by_model||{},null,2)}</pre><h3>Daily activity</h3><pre>{JSON.stringify(analytics?.daily_activity||{},null,2)}</pre><h3>Monthly activity</h3><pre>{JSON.stringify(analytics?.monthly_activity||{},null,2)}</pre></div></section>}
+
+      {tab==="settings"&&<section className="panel page-panel"><div className="eyebrow">ACCOUNT</div><h3>Profile and preferences</h3><div className="settings-grid"><label>Full name<input value={fullName} onChange={e=>setFullName(e.target.value)}/></label><div className="settings-action"><button className="secondary" onClick={saveProfile}>Save profile</button></div><label>Preferred AI model<select value={prefs.preferred_ai_model||providers?.chat?.model||""} onChange={e=>setPrefs({...prefs,preferred_ai_model:e.target.value})}>{(providers?.chat?.allowed_models||[providers?.chat?.model].filter(Boolean)).map((m:string)=><option key={m} value={m}>{m}</option>)}</select></label><label>Transcript retention<select value={prefs.retention_days||90} onChange={e=>setPrefs({...prefs,retention_days:Number(e.target.value)})}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={180}>180 days</option><option value={365}>1 year</option></select></label><label className="check-setting"><input type="checkbox" checked={prefs.save_transcripts!==false} onChange={e=>setPrefs({...prefs,save_transcripts:e.target.checked})}/> Save copilot transcripts in session history</label><div className="settings-action"><button className="primary" onClick={saveSettings}>Save preferences</button></div></div><div className="provider-grid"><div className="provider-card"><b>Chat provider</b><span>{providers?.chat?.provider||"—"}</span><small>{providers?.chat?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Speech-to-text</b><span>{providers?.transcription?.provider||"—"}</span><small>{providers?.transcription?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Screen vision</b><span>{providers?.vision?.model||"—"}</span><small>{providers?.vision?.configured?"API key configured":"API key missing"}</small></div></div><div className="danger-zone"><h3>Security</h3><label>Current password<input id="currentPassword" type="password" placeholder="Current password"/></label><label>New password<input id="newPassword" type="password" placeholder="New password (10+ characters)"/></label><button className="secondary" onClick={changePassword}>Change password</button><hr/><button className="danger" onClick={deleteAccount}>Delete my account</button></div></section>}
+
+      {tab==="plans"&&<section className="page-panel"><div className="panel current-plan"><span className="eyebrow">YOUR SUBSCRIPTION</span><h3>{subscription?.plan?.toUpperCase()||user.plan?.toUpperCase()} plan</h3><p>{subscription?.status||"active"} · No payment method required for beta</p></div><div className="plan-grid">{plans.map(p=><div className="panel plan-card" key={p.id}><span className="eyebrow">{p.status}</span><h3>{p.name}</h3><p>{p.id==="free"?"Available during product validation.": "Planned for a future paid release."}</p>{(p.features||[]).map((f:string)=><div className="feature-line" key={f}><Check size={14}/>{f}</div>)}</div>)}</div><p className="muted">Checkout, billing and paid entitlements are not enabled in this beta.</p></section>}
+
+      {tab==="admin"&&<section className="panel page-panel"><span className="eyebrow">ADMINISTRATION</span><h3>User management</h3><div className="resource-list">{adminUsers.map(u=><div className="resource-row" key={u.id}><div className="resource-meta"><b>{u.full_name||u.email}</b><small>{u.email} · {u.status}</small></div><select id={"plan-"+u.id} defaultValue={u.plan}><option value="free">Free</option><option value="pro">Pro</option><option value="premium">Premium</option></select><button className="secondary" disabled={user.role!=="super_admin"} onClick={()=>updatePlan(u.id)}>Update</button></div>)}</div>{user.role!=="super_admin"&&<p className="muted">Only super administrators can change plan assignments.</p>}</section>}
+      <footer>HELPU beta · AI responses may be inaccurate. Verify important information before acting.</footer>
+    </main>
+  </div>;
+}
