@@ -22,11 +22,16 @@ export default function App() {
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [recording, setRecording] = useState(false);
   const [liveMode, setLiveMode] = useState(false);
+  const [autoSuggest, setAutoSuggest] = useState(true);
   const [copied, setCopied] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const chunks = useRef<Blob[]>([]);
   const liveSocket = useRef<WebSocket | null>(null);
+  const autoSuggestRef = useRef(true);
+  const autoBusy = useRef(false);
+  const liveTranscript = useRef<string[]>([]);
+  const lastQuestion = useRef("");
   const base = useMemo(() => baseUrl.replace(/\/+$/, ""), [baseUrl]);
 
   async function api(path: string, init: RequestInit = {}) {
@@ -173,15 +178,29 @@ export default function App() {
       if (!source.getAudioTracks().length) { source.getTracks().forEach(t => t.stop()); setStatus("No shared audio track was available."); return; }
       const scheme = base.startsWith("https:") ? "wss:" : "ws:";
       const socket = new WebSocket(scheme + base.replace(/^https?:/, "") + "/api/v1/ws/transcription");
-      liveSocket.current = socket; stream.current = source; chunks.current = [];
+      liveSocket.current = socket; stream.current = source; chunks.current = []; liveTranscript.current = []; lastQuestion.current = "";
       socket.onopen = () => socket.send(JSON.stringify({ token }));
       socket.onmessage = (event) => {
         try {
           const item = JSON.parse(event.data);
           if (item.type === "ready") setStatus("Live transcription connected. Capture is active; stop when finished.");
           if (item.type === "transcript" && item.text) {
+            liveTranscript.current.push(item.text);
             setPrompt(current => [current, item.text].filter(Boolean).join("\n"));
             setStatus("Live transcript received · " + item.question_detection.kind + (item.question_detection.is_question ? " question detected" : ""));
+            const normalized = item.text.trim().toLowerCase();
+            if (item.question_detection.is_question && autoSuggestRef.current && !autoBusy.current && normalized !== lastQuestion.current) {
+              lastQuestion.current = normalized;
+              autoBusy.current = true;
+              void (async () => {
+                try {
+                  const activeId = sessionId || await createSession();
+                  const context = liveTranscript.current.slice(-6).join("\n");
+                  await streamAsk({ prompt: "Answer this detected question using the recent conversation context. Do not invent personal experience.\nQuestion: " + item.text + "\nRecent context:\n" + context, mode, style: "interview-ready", session_id: activeId });
+                } catch (error) { setStatus("Auto-suggestion: " + (error as Error).message); }
+                finally { autoBusy.current = false; }
+              })();
+            }
           }
           if (item.type === "error") setStatus(item.message);
         } catch { setStatus("Received an unreadable transcription event."); }
@@ -250,7 +269,7 @@ export default function App() {
     <header className="topbar"><div className="brand"><Sparkles size={18}/> HELPU <span>{isFloating ? "QUICK COPILOT" : "DESKTOP"}</span></div><div className="top-actions"><span className="online"><i/> Connected</span>{!isFloating && <button className="icon-button" title="Open floating assistant (Ctrl+Shift+H)" onClick={() => window.helpuDesktop.toggleFloating()}><Pin size={16}/></button>}<button className="icon-button" title="Sign out" onClick={logout}><LogOut size={16}/></button></div></header>
     <section className="welcome"><div className="eyebrow">PRIVATE AI WORKSPACE</div><h1>{isFloating ? "Stay in your flow." : "Think clearly. Communicate confidently."}</h1><p>{loggedInEmail}</p></section>
     <section className="control-card">
-      <div className="mode-row"><label>Copilot mode<select value={mode} onChange={e => setMode(e.target.value as Mode)}><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select></label><button className="secondary" onClick={createSession}>New session</button></div>
+      <div className="mode-row"><label>Copilot mode<select value={mode} onChange={e => setMode(e.target.value as Mode)}><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select></label><label className="auto-toggle"><input type="checkbox" checked={autoSuggest} onChange={e => { setAutoSuggest(e.target.checked); autoSuggestRef.current = e.target.checked; }}/> Auto-suggest detected questions</label><button className="secondary" onClick={createSession}>New session</button></div>
       <div className="capture-row">
         <button className={recording ? "danger" : "secondary"} disabled={busy} onClick={() => recording ? (liveMode ? stopLiveCapture() : stopCapture(true)) : startCapture("microphone")}>{recording ? <Square size={15}/> : <Mic size={15}/>} {recording ? (liveMode ? "Stop live capture" : "Stop & transcribe") : "Microphone"}</button>
         <button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("microphone")}><AudioLines size={15}/> Live microphone</button><button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("system")}><AudioLines size={15}/> Live system audio</button>
