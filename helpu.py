@@ -675,7 +675,7 @@ def ai_providers(u:User=Depends(current)):
  key=bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if provider=="anthropic" else os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY")))
  model=os.getenv("AI_MODEL",os.getenv("OPENAI_MODEL",{"anthropic":"claude-3-5-haiku-latest","gemini":"gemini-1.5-flash"}.get(provider,"gpt-4o-mini")))
  stt=bool(os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY"))
- return {"chat":{"provider":provider,"configured":key,"model":model},"transcription":{"provider":os.getenv("TRANSCRIPTION_PROVIDER","openai"),"configured":stt},"vision":{"configured":key,"model":os.getenv("VISION_MODEL","gpt-4o-mini")}}
+ return {"chat":{"provider":provider,"configured":key,"model":model},"transcription":{"provider":os.getenv("TRANSCRIPTION_PROVIDER","openai"),"configured":stt},"vision":{"configured":bool(os.getenv("VISION_API_KEY") or os.getenv("OPENAI_API_KEY")),"model":os.getenv("VISION_MODEL","gpt-4o-mini")}}
 @app.post("/api/v1/intelligence/detect-question")
 def detect_question(payload:dict,u:User=Depends(current)):
  text=payload.get("text","")
@@ -712,10 +712,10 @@ async def analyze_screen(file:UploadFile=File(...),question:str="Explain what is
  if not raw or len(raw)>8*1024*1024: raise HTTPException(413,"Image must be between 1 byte and 8 MB")
  mime=file.content_type or "image/png"
  if mime not in ("image/png","image/jpeg","image/webp"): raise HTTPException(415,"Use PNG, JPEG or WebP screenshots")
- key=os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")
- if not key: raise HTTPException(503,"Vision provider is not configured. Set AI_API_KEY or OPENAI_API_KEY.")
+ key=os.getenv("VISION_API_KEY") or os.getenv("OPENAI_API_KEY")
+ if not key: raise HTTPException(503,"Vision provider is not configured. Set VISION_API_KEY or OPENAI_API_KEY.")
  encoded=base64.b64encode(raw).decode()
- base=os.getenv("AI_BASE_URL",os.getenv("OPENAI_BASE_URL","https://api.openai.com/v1")).rstrip("/")
+ base=(os.getenv("VISION_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
  model=os.getenv("VISION_MODEL","gpt-4o-mini")
  try:
   async with httpx.AsyncClient(timeout=90) as client:
