@@ -456,6 +456,7 @@ async def websocket_transcription(ws:WebSocket):
   if not key:
    await ws.send_json({"type":"error","message":"Speech-to-text provider is not configured"}); await ws.close(code=1011); return
   await ws.send_json({"type":"ready","provider":provider,"message":"Send short audio chunks. Audio is processed in memory and not persisted."})
+  recent_segments=[]; seen_segments=deque(maxlen=32)
   while True:
    packet=await ws.receive()
    if packet.get("type")=="websocket.disconnect": break
@@ -480,7 +481,13 @@ async def websocket_transcription(ws:WebSocket):
      else:
       await ws.send_json({"type":"error","message":"Unsupported transcription provider"}); continue
     if transcript.strip():
-     await ws.send_json({"type":"transcript","text":transcript,"question_detection":classify_question(transcript),"timestamp":datetime.now(timezone.utc).isoformat()})
+     normalized=" ".join(transcript.lower().split())
+     if normalized in seen_segments: continue
+     seen_segments.append(normalized)
+     context=" ".join(recent_segments[-6:])
+     detection=classify_question(transcript,context)
+     recent_segments.append(transcript)
+     await ws.send_json({"type":"transcript","text":transcript,"question_detection":detection,"timestamp":datetime.now(timezone.utc).isoformat()})
    except httpx.HTTPStatusError as e:
     await ws.send_json({"type":"error","message":"Speech provider error: "+str(e.response.status_code)})
    except Exception:
