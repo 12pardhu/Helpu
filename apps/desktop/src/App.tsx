@@ -61,7 +61,7 @@ export default function App() {
     finally { setBusy(false); }
   }
   async function logout() {
-    await stopCapture(false); await window.helpuDesktop.clearToken(); setToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
+    if (liveMode) await stopLiveCapture(); else await stopCapture(false); await window.helpuDesktop.clearToken(); setToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
   }
   async function createSession(): Promise<number> {
     const s = await api("/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "New " + mode + " session", session_type: mode }) });
