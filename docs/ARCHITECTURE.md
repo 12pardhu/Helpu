@@ -4,7 +4,7 @@
 - Web/API process: FastAPI application in root helpu.py.
 - Web client: HTML/CSS/JavaScript served by FastAPI at /.
 - Desktop client: Electron main process + preload bridge + React/Vite renderer under apps/desktop.
-- Persistence: SQLAlchemy. SQLite is the local default. PostgreSQL is supported through DATABASE_URL, but deployed free beta currently uses ephemeral SQLite.
+- Persistence: SQLAlchemy. SQLite is the local default. PostgreSQL is supported through DATABASE_URL. Alembic initial migration runs before the production FastAPI process. The deployed free beta currently uses ephemeral SQLite.
 - AI adapters: helpu_services/providers.py.
 - Deterministic intelligence: helpu_services/intelligence.py (question classification, lexical chunk retrieval and conservative resume extraction).
 - Deployment: Docker + Render Blueprint; GitHub Actions runs backend tests and desktop build.
@@ -46,7 +46,7 @@
 
 ## Known architectural gaps
 - Root FastAPI application remains a single entry module and should be split into routers/services.
-- Alembic migrations are not yet configured.
+- Alembic is configured with an initial metadata migration; future schema changes need explicit revisions and production PostgreSQL validation.
 - No Redis, distributed task queue or distributed rate limiter.
 - Lexical retrieval is not vector RAG; no embedding provider or pgvector index.
 - Desktop installer is not yet signed or auto-updated.
