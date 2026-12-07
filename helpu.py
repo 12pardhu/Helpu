@@ -131,13 +131,25 @@ async def best_effort_rate_limit(request,call_next):
  path=request.url.path
  if path.startswith("/api/v1/"):
   ip=request.client.host if request.client else "unknown"
-  group="auth" if "/auth/" in path else "ai" if "/ai/" in path or "/screen/" in path else "general"
+  group="auth" if "/auth/" in path else "ai" if "/ai/" in path or "/screen/" in path or "/meetings/summarize" in path or "/resumes/" in path or "/transcription/" in path else "general"
   limit={"auth":60,"ai":45,"general":240}[group]
   bucket=_rate_buckets[ip+":"+group]; now=monotonic()
   while bucket and now-bucket[0]>60: bucket.popleft()
   if len(bucket)>=limit: return JSONResponse(status_code=429,content={"detail":"Too many requests. Please wait and retry."})
   bucket.append(now)
  return await call_next(request)
+
+@app.middleware("http")
+async def security_headers(request,call_next):
+ response=await call_next(request)
+ response.headers["X-Content-Type-Options"]="nosniff"
+ response.headers["X-Frame-Options"]="DENY"
+ response.headers["Referrer-Policy"]="no-referrer"
+ response.headers["Permissions-Policy"]="microphone=(self), display-capture=(self)"
+ response.headers["Cross-Origin-Opener-Policy"]="same-origin"
+ response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+ if request.url.scheme=="https": response.headers["Strict-Transport-Security"]="max-age=31536000; includeSubDomains"
+ return response
 
 def db():
  s=SessionDB()
