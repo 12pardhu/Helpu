@@ -27,7 +27,7 @@ Release-candidate foundation and first usable web/API workflow.
 ## Verification
 - GitHub write access verified by a successful README commit.
 - Release-candidate files committed to `main`.
-- GitHub Actions CI passed for the committed release-candidate revision: Python compile check plus health, registration/login/profile, session CRUD, duplicate-registration, and user-isolation tests. No production deployment has been performed.
+- GitHub Actions CI passed for the committed release-candidate revision: Python compile check plus health, registration/login/profile, session CRUD, duplicate-registration, user-isolation, and document-upload tests. No production deployment has been performed.
 - Production deployment not performed.
 - AI provider integration is blocked until `OPENAI_API_KEY` is configured.
 - Production persistence is blocked until a managed PostgreSQL `DATABASE_URL` is configured.
