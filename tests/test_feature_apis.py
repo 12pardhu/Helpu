@@ -101,3 +101,13 @@ def test_document_upload_persists_chunks_and_reindex(monkeypatch):
         assert json.loads(rows[0].embedding)==[1.0,0.0,0.0]
     finally:
         db.close()
+
+
+def test_meeting_summary_requires_real_ai_provider(monkeypatch):
+    monkeypatch.delenv("AI_API_KEY",raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY",raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY",raising=False)
+    h=auth()
+    response=asyncio.run(req("POST","/api/v1/meetings/summarize",headers=h,json={"transcript":"The team discussed the next release and assigned follow-up work."}))
+    assert response.status_code==503
