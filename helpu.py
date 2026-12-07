@@ -746,9 +746,13 @@ def put_settings(x:SettingsUpdate,u:User=Depends(current),s:Session=Depends(db))
 def analytics(u:User=Depends(current),s:Session=Depends(db)):
  total=s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id)) or 0
  usage=s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id).order_by(UsageRecord.created.desc()).limit(500)).all()
- by_category={}
- for item in usage: by_category[item.category]=by_category.get(item.category,0)+1
- return {"total_sessions":total,"ai_requests":len(usage),"input_tokens":sum(x.input_tokens for x in usage),"output_tokens":sum(x.output_tokens for x in usage),"requests_by_category":by_category,"recent_activity":[{"category":x.category,"model":x.model,"created_at":x.created.isoformat()} for x in usage[:20]]}
+ by_category={}; by_model={}; daily={}; monthly={}
+ for item in usage:
+  by_category[item.category]=by_category.get(item.category,0)+1
+  by_model[item.model]=by_model.get(item.model,0)+1
+  day=item.created.date().isoformat(); month=day[:7]
+  daily[day]=daily.get(day,0)+1; monthly[month]=monthly.get(month,0)+1
+ return {"total_sessions":total,"ai_requests":len(usage),"input_tokens":sum(x.input_tokens for x in usage),"output_tokens":sum(x.output_tokens for x in usage),"requests_by_category":by_category,"requests_by_model":by_model,"daily_activity":daily,"monthly_activity":monthly,"recent_activity":[{"category":x.category,"model":x.model,"created_at":x.created.isoformat()} for x in usage[:20]]}
 @app.get("/api/v1/admin/overview")
 def admin_overview(u:User=Depends(current),s:Session=Depends(db)):
  if not is_admin(u): raise HTTPException(403,"Administrator access required")
