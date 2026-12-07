@@ -12,3 +12,5 @@ services:
         value: production
       - key: AUTO_CREATE_TABLES
         value: "false"
+      - key: CORS_ORIGINS
+        value: https://helpu-ksa1.onrender.com,helpu://app,http://127.0.0.1:5173
