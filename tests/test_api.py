@@ -15,6 +15,9 @@ def test_health():
     response = asyncio.run(request("GET", "/health"))
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
 
 def test_registration_login_profile_and_sessions():
     email = f"qa-{uuid.uuid4().hex}@example.com"
