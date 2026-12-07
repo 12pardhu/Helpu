@@ -2,7 +2,7 @@ import os,json,hashlib,hmac,secrets,base64
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 import httpx
-from fastapi import FastAPI,Depends,HTTPException,UploadFile,File
+from fastapi import FastAPI,Depends,HTTPException,UploadFile,File,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
@@ -258,6 +258,60 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
   except Exception:
    yield "data: "+json.dumps({"error":"Streaming connection to AI provider failed."})+"\n\n"
  return StreamingResponse(event_stream(),media_type="text/event-stream",headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
+
+
+@app.websocket("/api/v1/ws/transcription")
+async def websocket_transcription(ws:WebSocket):
+ await ws.accept()
+ dbs=SessionDB()
+ try:
+  hello=await ws.receive_json()
+  raw_token=hello.get("token","") if isinstance(hello,dict) else ""
+  try:
+   h,p,sig=raw_token.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),(h+"."+p).encode(),hashlib.sha256).digest()); claims=json.loads(unb64(p))
+   if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
+   user=dbs.get(User,int(claims["sub"]))
+   if not user: raise ValueError()
+  except Exception:
+   await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
+  provider=os.getenv("TRANSCRIPTION_PROVIDER","openai").lower()
+  key=os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY")
+  if not key:
+   await ws.send_json({"type":"error","message":"Speech-to-text provider is not configured"}); await ws.close(code=1011); return
+  await ws.send_json({"type":"ready","provider":provider,"message":"Send short audio chunks. Audio is processed in memory and not persisted."})
+  while True:
+   packet=await ws.receive()
+   if packet.get("type")=="websocket.disconnect": break
+   if packet.get("text"):
+    control=json.loads(packet["text"])
+    if control.get("type")=="stop": break
+    continue
+   audio=packet.get("bytes")
+   if not audio: continue
+   if len(audio)>4*1024*1024:
+    await ws.send_json({"type":"error","message":"Audio chunk exceeds 4 MB"}); continue
+   try:
+    async with httpx.AsyncClient(timeout=60) as client:
+     if provider=="deepgram":
+      url=os.getenv("DEEPGRAM_BASE_URL","https://api.deepgram.com/v1/listen")+"?model="+os.getenv("DEEPGRAM_MODEL","nova-2")+"&smart_format=true"
+      response=await client.post(url,headers={"Authorization":"Token "+key,"Content-Type":"audio/webm"},content=audio)
+      response.raise_for_status(); transcript=response.json()["results"]["channels"][0]["alternatives"][0]["transcript"]
+     elif provider in ("openai","openai-compatible"):
+      base=(os.getenv("TRANSCRIPTION_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+      response=await client.post(base+"/audio/transcriptions",headers={"Authorization":"Bearer "+key},data={"model":os.getenv("TRANSCRIPTION_MODEL","whisper-1")},files={"file":("chunk.webm",audio,"audio/webm")})
+      response.raise_for_status(); transcript=response.json().get("text","")
+     else:
+      await ws.send_json({"type":"error","message":"Unsupported transcription provider"}); continue
+    if transcript.strip():
+     await ws.send_json({"type":"transcript","text":transcript,"question_detection":classify_question(transcript),"timestamp":datetime.now(timezone.utc).isoformat()})
+   except httpx.HTTPStatusError as e:
+    await ws.send_json({"type":"error","message":"Speech provider error: "+str(e.response.status_code)})
+   except Exception:
+    await ws.send_json({"type":"error","message":"Audio chunk transcription failed"})
+ finally:
+  dbs.close()
+  try: await ws.close()
+  except Exception: pass
 
 class ResumeEdit(BaseModel):
  extracted:dict
