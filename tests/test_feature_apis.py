@@ -208,3 +208,12 @@ def test_free_plan_default_and_super_admin_plan_management(monkeypatch):
     assert changed.status_code==200 and changed.json()["plan"]=="pro"
     status=asyncio.run(req("GET","/api/v1/subscription/status",headers=headers))
     assert status.json()["plan"]=="pro"
+
+
+def test_screen_analysis_requires_real_vision_provider(monkeypatch):
+    monkeypatch.delenv("VISION_API_KEY",raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    h=auth()
+    image=bytes([137,80,78,71,13,10,26,10])+b"x"*40
+    response=asyncio.run(req("POST","/api/v1/screen/analyze",headers=h,files={"file":("screen.png",image,"image/png")},data={"question":"Read the error message"}))
+    assert response.status_code==503
