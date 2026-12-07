@@ -1,0 +1,58 @@
+import asyncio
+import uuid
+import httpx
+from helpu import app
+
+async def req(method, path, **kwargs):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.request(method, path, **kwargs)
+
+def auth():
+    email=f"feature-{uuid.uuid4().hex}@example.com"
+    result=asyncio.run(req("POST","/api/v1/auth/register",json={"email":email,"full_name":"Feature QA","password":"correct-horse-battery"}))
+    assert result.status_code==201
+    return {"Authorization":"Bearer "+result.json()["access_token"]}
+
+def test_resume_upload_review_and_user_scoping():
+    h=auth()
+    resume=b"Alex Example\nalex@example.com\nTECHNICAL SKILLS\nPython, FastAPI, PostgreSQL\nPROFESSIONAL EXPERIENCE\nBuilt backend services."
+    uploaded=asyncio.run(req("POST","/api/v1/resumes",headers=h,files={"file":("resume.txt",resume,"text/plain")}))
+    assert uploaded.status_code==201
+    data=uploaded.json()
+    assert data["extracted"]["email"]=="alex@example.com"
+    assert "Python" in data["extracted"]["skills"]
+    listed=asyncio.run(req("GET","/api/v1/resumes",headers=h))
+    assert any(x["id"]==data["id"] for x in listed.json())
+    other=auth()
+    assert asyncio.run(req("GET",f"/api/v1/resumes/{data['id']}",headers=other)).status_code==404
+
+def test_question_detection_and_provider_status():
+    h=auth()
+    q=asyncio.run(req("POST","/api/v1/intelligence/detect-question",headers=h,json={"text":"How would you scale a FastAPI service?"}))
+    assert q.status_code==200 and q.json()["is_question"] is True
+    providers=asyncio.run(req("GET","/api/v1/ai/providers",headers=h))
+    assert providers.status_code==200 and "chat" in providers.json()
+
+def test_settings_validation_and_analytics():
+    h=auth()
+    saved=asyncio.run(req("PUT","/api/v1/settings",headers=h,json={"preferences":{"theme":"light","retention_days":30,"save_transcripts":False,"unsafe_secret":"ignored"}}))
+    assert saved.status_code==200
+    assert saved.json()["preferences"]["theme"]=="light"
+    assert "unsafe_secret" not in saved.json()["preferences"]
+    invalid=asyncio.run(req("PUT","/api/v1/settings",headers=h,json={"preferences":{"theme":"ultraviolet"}}))
+    assert invalid.status_code==422
+    stats=asyncio.run(req("GET","/api/v1/analytics/overview",headers=h))
+    assert stats.status_code==200 and stats.json()["total_sessions"]==0
+
+def test_subscription_plans_do_not_claim_payment_ready():
+    response=asyncio.run(req("GET","/api/v1/subscription/plans"))
+    assert response.status_code==200
+    assert response.json()["payment_configured"] is False
+
+def test_transcription_requires_configured_provider(monkeypatch):
+    monkeypatch.delenv("TRANSCRIPTION_API_KEY",raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    h=auth()
+    response=asyncio.run(req("POST","/api/v1/transcription/transcribe",headers=h,files={"file":("audio.webm",b"audio bytes","audio/webm")}))
+    assert response.status_code==503
