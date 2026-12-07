@@ -14,6 +14,17 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest
       - run: python -m compileall -q helpu.py
+      - name: Validate embedded web client JavaScript
+        run: |
+          python - <<'PY'
+          import re
+          from helpu import home
+          scripts = re.findall(r"<script>(.*?)</script>", home(), re.S)
+          assert scripts, "No inline web client script found"
+          with open("/tmp/helpu-web.js", "w", encoding="utf-8") as output:
+              output.write("\\n".join(scripts))
+          PY
+          node --check /tmp/helpu-web.js
       - run: alembic upgrade head
         env:
           DATABASE_URL: sqlite:///./migration-test.db
