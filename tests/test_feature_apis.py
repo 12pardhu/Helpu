@@ -111,3 +111,58 @@ def test_meeting_summary_requires_real_ai_provider(monkeypatch):
     h=auth()
     response=asyncio.run(req("POST","/api/v1/meetings/summarize",headers=h,json={"transcript":"The team discussed the next release and assigned follow-up work."}))
     assert response.status_code==503
+
+
+def test_system_status_reports_provider_and_database_configuration(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    h=auth()
+    response=asyncio.run(req("GET","/api/v1/system/status",headers=h))
+    assert response.status_code==200
+    data=response.json()
+    assert data["ai"]["configured"] is False
+    assert data["database"]["backend"] in ("sqlite","postgresql")
+    assert isinstance(data["database"]["persistent"],bool)
+
+
+def test_ai_connection_test_requires_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    monkeypatch.delenv("AI_API_KEY",raising=False)
+    monkeypatch.setenv("AI_PROVIDER","openai")
+    h=auth()
+    response=asyncio.run(req("POST","/api/v1/ai/test",headers=h))
+    assert response.status_code==503
+
+
+def test_ai_connection_test_calls_provider(monkeypatch):
+    import helpu
+    monkeypatch.setenv("OPENAI_API_KEY","test-key")
+    monkeypatch.setenv("AI_PROVIDER","openai")
+    async def fake_complete(*args,**kwargs):
+        return {"answer":"HELPU AI connection successful.","usage":{},"model":"test-model","provider":"openai"}
+    monkeypatch.setattr(helpu,"complete_chat",fake_complete)
+    h=auth()
+    response=asyncio.run(req("POST","/api/v1/ai/test",headers=h))
+    assert response.status_code==200
+    assert response.json()["ok"] is True
+    assert response.json()["provider"]=="openai"
+
+
+def test_ai_resume_analysis_is_evidence_reviewed_and_scoped(monkeypatch):
+    import json
+    import helpu
+    monkeypatch.setenv("OPENAI_API_KEY","test-key")
+    monkeypatch.setenv("AI_PROVIDER","openai")
+    async def fake_complete(*args,**kwargs):
+        return {"answer":json.dumps({"professional_summary":"Backend developer evidenced in resume.","skills":["Python"],"roles":[],"projects":[],"education":[],"certifications":[],"strengths":["Built backend services"],"gaps_or_questions":[],"evidence_notes":["Resume explicitly lists Python."]}),"usage":{},"model":"test-model","provider":"openai"}
+    monkeypatch.setattr(helpu,"complete_chat",fake_complete)
+    h=auth()
+    upload=asyncio.run(req("POST","/api/v1/resumes",headers=h,files={"file":("resume.txt",b"Alex Example\\nTECHNICAL SKILLS\\nPython\\nPROFESSIONAL EXPERIENCE\\nBuilt backend services.","text/plain")}))
+    assert upload.status_code==201
+    rid=upload.json()["id"]
+    analyzed=asyncio.run(req("POST",f"/api/v1/resumes/{rid}/analyze",headers=h,json={"focus":"Review"}))
+    assert analyzed.status_code==200
+    assert analyzed.json()["human_review_required"] is True
+    assert analyzed.json()["analysis"]["analysis_method"]=="ai_evidence_review"
+    assert analyzed.json()["analysis"]["skills"]==["Python"]
