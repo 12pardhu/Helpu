@@ -72,3 +72,16 @@ def test_account_deletion_requires_password_and_removes_account():
     good=asyncio.run(req("DELETE","/api/v1/auth/me",headers=headers,json={"password":"correct-horse-battery"}))
     assert good.status_code==204
     assert asyncio.run(req("GET","/api/v1/auth/me",headers=headers)).status_code==401
+
+
+def test_profile_update_and_password_change_revoke_refresh_tokens():
+    email="profile-"+uuid.uuid4().hex+"@example.com"
+    created=asyncio.run(req("POST","/api/v1/auth/register",json={"email":email,"full_name":"Before Name","password":"correct-horse-battery"}))
+    pair=created.json()
+    headers={"Authorization":"Bearer "+pair["access_token"]}
+    changed=asyncio.run(req("PATCH","/api/v1/auth/me",headers=headers,json={"full_name":"After Name"}))
+    assert changed.status_code==200 and changed.json()["user"]["full_name"]=="After Name"
+    password=asyncio.run(req("POST","/api/v1/auth/change-password",headers=headers,json={"current_password":"correct-horse-battery","new_password":"new-correct-password"}))
+    assert password.status_code==200
+    assert asyncio.run(req("POST","/api/v1/auth/refresh",json={"refresh_token":pair["refresh_token"]})).status_code==401
+    assert asyncio.run(req("POST","/api/v1/auth/login",json={"email":email,"password":"new-correct-password"})).status_code==200
