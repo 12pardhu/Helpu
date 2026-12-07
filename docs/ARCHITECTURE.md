@@ -6,7 +6,8 @@
 - Desktop client: Electron main process + preload bridge + React/Vite renderer under apps/desktop.
 - Persistence: SQLAlchemy. SQLite is the local default. PostgreSQL is supported through DATABASE_URL. Alembic initial migration runs before the production FastAPI process. The deployed free beta currently uses ephemeral SQLite.
 - AI adapters: helpu_services/providers.py.
-- Deterministic intelligence: helpu_services/intelligence.py (question classification, lexical chunk retrieval and conservative resume extraction).
+- Deterministic intelligence: helpu_services/intelligence.py (question classification, lexical chunking and conservative resume extraction).
+- Embeddings/retrieval: helpu_services/embeddings.py and helpu_services/retrieval.py (OpenAI/Gemini vector generation and cosine ranking with lexical fallback).
 - Deployment: Docker + Render Blueprint; GitHub Actions runs backend tests and desktop build.
 
 ## Authenticated API flow
@@ -46,7 +47,8 @@
 
 ## Known architectural gaps
 - Root FastAPI application remains a single entry module and should be split into routers/services.
-- Alembic is configured with an initial metadata migration; future schema changes need explicit revisions and production PostgreSQL validation.
+- Alembic is configured with initial schema and document-chunk revisions; future schema changes need explicit revisions and production PostgreSQL validation.
+- Semantic embeddings are stored as JSON vectors in ordinary SQL rows for the beta; pgvector is a future scale/performance improvement.
 - No Redis, distributed task queue or distributed rate limiter.
 - Lexical retrieval is not vector RAG; no embedding provider or pgvector index.
 - Desktop installer is not yet signed or auto-updated.
