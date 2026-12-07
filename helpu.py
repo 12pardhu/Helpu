@@ -410,7 +410,7 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  messages=[{"role":"system","content":system}]+history+[{"role":"user","content":x.prompt}]
  async def event_stream():
   full=[]; usage={}
-  yield "data: "+json.dumps({"sources":sources})+"\\n\\n"
+  yield "data: "+json.dumps({"sources":sources})+"\n\n"
   try:
    async with httpx.AsyncClient(timeout=120) as client:
     async with client.stream("POST",base+"/chat/completions",headers={"Authorization":"Bearer "+key},json={"model":model,"temperature":0.3,"stream":True,"stream_options":{"include_usage":True},"messages":messages}) as response:
