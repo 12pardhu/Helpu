@@ -482,6 +482,7 @@ def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depe
  for row in s.scalars(select(UserSetting).where(UserSetting.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(AccountToken).where(AccountToken.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(EmailStatus).where(EmailStatus.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(RefreshToken).where(RefreshToken.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id)).all(): s.delete(row)
  s.delete(u); s.commit()
