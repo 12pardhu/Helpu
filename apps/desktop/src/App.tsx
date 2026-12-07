@@ -1,0 +1,171 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AudioLines, Bot, Check, Copy, LogIn, LogOut, Mic, MonitorUp, Pin, Send, ShieldCheck, Sparkles, Square } from "lucide-react";
+
+type Mode = "interview" | "meeting" | "coding" | "general";
+const DEFAULT_API = "https://helpu-ksa1.onrender.com";
+const isFloating = new URLSearchParams(window.location.search).get("floating") === "1";
+
+export default function App() {
+  const [baseUrl, setBaseUrl] = useState(DEFAULT_API);
+  const [token, setToken] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [register, setRegister] = useState(false);
+  const [fullName, setFullName] = useState("");
+  const [mode, setMode] = useState<Mode>("interview");
+  const [prompt, setPrompt] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [status, setStatus] = useState("Audio and screen capture are off.");
+  const [busy, setBusy] = useState(false);
+  const [loggedInEmail, setLoggedInEmail] = useState("");
+  const [sessionId, setSessionId] = useState<number | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const chunks = useRef<Blob[]>([]);
+  const base = useMemo(() => baseUrl.replace(/\/+$/, ""), [baseUrl]);
+
+  async function api(path: string, init: RequestInit = {}) {
+    const headers = new Headers(init.headers || {});
+    if (token) headers.set("Authorization", "Bearer " + token);
+    const response = await fetch(base + "/api/v1" + path, { ...init, headers });
+    const data = response.status === 204 ? null : await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data?.detail || "Request failed (" + response.status + ")");
+    return data;
+  }
+  useEffect(() => {
+    let active = true;
+    window.helpuDesktop.getToken().then((saved) => { if (active && saved) setToken(saved); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!token) return;
+    api("/auth/me").then((u) => setLoggedInEmail(u.email)).catch(async () => {
+      await window.helpuDesktop.clearToken(); setToken(null);
+    });
+  }, [token, base]);
+
+  async function authenticate() {
+    setBusy(true); setStatus("Signing in…");
+    try {
+      const data = await api("/auth/" + (register ? "register" : "login"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(register ? { email, full_name: fullName, password } : { email, password }),
+      });
+      await window.helpuDesktop.saveToken(data.access_token);
+      setToken(data.access_token); setLoggedInEmail(data.user.email); setPassword(""); setStatus("Signed in securely.");
+    } catch (error) { setStatus((error as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function logout() {
+    await stopCapture(false); await window.helpuDesktop.clearToken(); setToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
+  }
+  async function createSession(): Promise<number> {
+    const s = await api("/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "New " + mode + " session", session_type: mode }) });
+    setSessionId(s.id); setStatus("Session #" + s.id + " is ready."); return s.id as number;
+  }
+  async function ask() {
+    if (!prompt.trim()) return;
+    setBusy(true); setAnswer("Generating a response…");
+    try {
+      const activeId = sessionId || await createSession();
+      const data = await api("/ai/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, mode, style: "interview-ready", session_id: activeId }) });
+      setAnswer(data.answer); setPrompt(""); setStatus("Response generated with " + data.model + ".");
+    } catch (error) { setAnswer((error as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function startCapture(kind: "microphone" | "system") {
+    if (!token) return;
+    try {
+      const source = kind === "microphone"
+        ? await navigator.mediaDevices.getUserMedia({ audio: true })
+        : await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const audioTracks = source.getAudioTracks();
+      if (!audioTracks.length) { source.getTracks().forEach(t => t.stop()); setStatus("No audio track was shared. Select a screen/window and enable system audio in the sharing prompt."); return; }
+      const audioOnly = new MediaStream(audioTracks);
+      stream.current = source; chunks.current = [];
+      recorder.current = new MediaRecorder(audioOnly);
+      recorder.current.ondataavailable = (event) => { if (event.data.size) chunks.current.push(event.data); };
+      recorder.current.onstart = () => { setRecording(true); setStatus(kind === "microphone" ? "Microphone is recording. Stop when ready to transcribe." : "Shared system audio is recording. Stop when ready to transcribe."); };
+      recorder.current.start();
+    } catch (error) { setStatus("Capture was cancelled or unavailable: " + (error as Error).message); }
+  }
+  async function stopCapture(transcribe = true) {
+    const active = recorder.current;
+    if (!active || active.state !== "recording") { stream.current?.getTracks().forEach(t => t.stop()); stream.current = null; return; }
+    await new Promise<void>((resolve) => {
+      active.onstop = async () => {
+        try {
+          if (transcribe && chunks.current.length) {
+            setBusy(true); setStatus("Transcribing audio…");
+            const blob = new Blob(chunks.current, { type: active.mimeType || "audio/webm" });
+            const form = new FormData(); form.append("file", blob, "helpu-audio.webm");
+            const result = await api("/transcription/transcribe", { method: "POST", body: form });
+            setPrompt((current) => [current, result.text].filter(Boolean).join("\n"));
+            setStatus("Transcription ready. Audio was not stored by HELPU.");
+          } else setStatus("Capture stopped.");
+        } catch (error) { setStatus((error as Error).message); }
+        finally {
+          stream.current?.getTracks().forEach(t => t.stop()); stream.current = null;
+          recorder.current = null; chunks.current = []; setRecording(false); setBusy(false); resolve();
+        }
+      };
+      active.stop();
+    });
+  }
+  async function captureScreen() {
+    let display: MediaStream | null = null;
+    try {
+      display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const video = document.createElement("video"); video.srcObject = display; await video.play();
+      const canvas = document.createElement("canvas"); canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      canvas.getContext("2d")?.drawImage(video, 0, 0);
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("Screenshot could not be captured")), "image/png"));
+      display.getTracks().forEach(t => t.stop());
+      const form = new FormData(); form.append("file", blob, "helpu-screen.png");
+      setBusy(true); setStatus("Analyzing the screen you explicitly selected…");
+      const result = await api("/screen/analyze?question=" + encodeURIComponent("Explain the visible screen, code, or error. Separate visible facts from assumptions."), { method: "POST", body: form });
+      setAnswer(result.analysis); setStatus("Screen analysis complete. Screenshot was not stored.");
+    } catch (error) { display?.getTracks().forEach(t => t.stop()); setStatus((error as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function copyAnswer() {
+    try { await navigator.clipboard.writeText(answer); setCopied(true); window.setTimeout(() => setCopied(false), 1200); }
+    catch { setStatus("Clipboard permission was unavailable."); }
+  }
+
+  if (!token) return <main className="login-shell">
+    <div className="brand"><Sparkles size={20}/> HELPU <span>DESKTOP</span></div>
+    <section className="login-card">
+      <div className="eyebrow">YOUR AI WORK COMPANION</div><h1>{register ? "Create your HELPU account" : "Welcome back."}</h1>
+      <p>Sign in to connect your secure desktop workspace to HELPU.</p>
+      <label>API server URL<input value={baseUrl} onChange={e => setBaseUrl(e.target.value)} /></label>
+      {register && <label>Full name<input value={fullName} onChange={e => setFullName(e.target.value)} /></label>}
+      <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
+      <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} /></label>
+      <button className="primary wide" disabled={busy || !email || !password || (register && !fullName)} onClick={authenticate}><LogIn size={16}/>{busy ? "Please wait…" : register ? "Create account" : "Sign in"}</button>
+      <button className="text-button" onClick={() => setRegister(!register)}>{register ? "Already registered? Sign in" : "New to HELPU? Create an account"}</button>
+      <small>{status}</small>
+    </section>
+    <div className="privacy"><ShieldCheck size={15}/> Tokens are encrypted using Windows-backed Electron safeStorage where available.</div>
+  </main>;
+
+  return <main className={isFloating ? "app floating" : "app"}>
+    <header className="topbar"><div className="brand"><Sparkles size={18}/> HELPU <span>{isFloating ? "QUICK COPILOT" : "DESKTOP"}</span></div><div className="top-actions"><span className="online"><i/> Connected</span>{!isFloating && <button className="icon-button" title="Open floating assistant (Ctrl+Shift+H)" onClick={() => window.helpuDesktop.toggleFloating()}><Pin size={16}/></button>}<button className="icon-button" title="Sign out" onClick={logout}><LogOut size={16}/></button></div></header>
+    <section className="welcome"><div className="eyebrow">PRIVATE AI WORKSPACE</div><h1>{isFloating ? "Stay in your flow." : "Think clearly. Communicate confidently."}</h1><p>{loggedInEmail}</p></section>
+    <section className="control-card">
+      <div className="mode-row"><label>Copilot mode<select value={mode} onChange={e => setMode(e.target.value as Mode)}><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select></label><button className="secondary" onClick={createSession}>New session</button></div>
+      <div className="capture-row">
+        <button className={recording ? "danger" : "secondary"} disabled={busy} onClick={() => recording ? stopCapture(true) : startCapture("microphone")}>{recording ? <Square size={15}/> : <Mic size={15}/>} {recording ? "Stop & transcribe" : "Microphone"}</button>
+        <button className="secondary" disabled={busy || recording} onClick={() => startCapture("system")}><AudioLines size={15}/> Shared system audio</button>
+        <button className="secondary" disabled={busy || recording} onClick={captureScreen}><MonitorUp size={15}/> Analyze screen</button>
+      </div>
+      <div className="status"><span className={recording ? "recording-dot" : "status-dot"}/>{status}</div>
+      <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Ask HELPU, paste an interview question, or describe a technical problem…"/>
+      <div className="submit-row"><span className="hint">Your audio and screenshots are processed only after you initiate capture.</span><button className="primary" disabled={busy || !prompt.trim()} onClick={ask}><Send size={15}/>{busy ? "Working…" : "Generate answer"}</button></div>
+    </section>
+    {answer && <section className="answer-card"><div className="answer-heading"><h2><Bot size={17}/> HELPU response</h2><button className="icon-button" onClick={copyAnswer} title="Copy response">{copied ? <Check size={16}/> : <Copy size={16}/>}</button></div><div className="answer-text">{answer}</div></section>}
+    <footer><ShieldCheck size={14}/> Capture indicators remain visible. Stop capture at any time. <span>Windows · {window.helpuDesktop.platform}</span></footer>
+  </main>;
+}
