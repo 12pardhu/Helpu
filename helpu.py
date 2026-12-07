@@ -905,7 +905,7 @@ def subscription_status(u:User=Depends(current),s:Session=Depends(db)):
 
 @app.get("/api/v1/subscription/plans")
 def plans():
- return {"payment_configured":False,"plans":[{"id":"free","name":"Free","status":"available","limits":{"sessions_per_month":30,"ai_requests_per_month":100}},{"id":"pro","name":"Pro","status":"coming_soon","limits":None},{"id":"premium","name":"Premium","status":"coming_soon","limits":None}],"message":"Paid checkout is disabled until a payment provider and verified webhook secrets are configured."}
+ return {"payment_configured":False,"plans":[{"id":"free","name":"Free","status":"available","features":["Web copilot","Windows desktop beta","Document and resume upload","Meeting summary","Basic usage analytics"],"limits":None},{"id":"pro","name":"Pro","status":"coming_soon","features":[],"limits":None},{"id":"premium","name":"Premium","status":"coming_soon","features":[],"limits":None}],"message":"Paid checkout is disabled until a payment provider and verified webhook secrets are configured."}
 @app.get("/api/v1/export/sessions")
 def export_sessions(u:User=Depends(current),s:Session=Depends(db)):
  rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id).order_by(CopilotSession.created)).all()
