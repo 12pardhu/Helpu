@@ -150,6 +150,13 @@ export default function App() {
   async function streamAnswer(payload:any) {
     const headers=new Headers({"Content-Type":"application/json","Authorization":"Bearer "+accessToken});
     let r=await fetch(API+"/ai/stream",{method:"POST",headers,body:JSON.stringify(payload)});
+    if(r.status===401 && refreshToken){
+      const pair=await api("/auth/refresh",{method:"POST",body:JSON.stringify({refresh_token:refreshToken})});
+      accessToken=pair.access_token;refreshToken=pair.refresh_token;
+      localStorage.setItem("helpu_token",accessToken);localStorage.setItem("helpu_refresh",refreshToken);
+      headers.set("Authorization","Bearer "+accessToken);
+      r=await fetch(API+"/ai/stream",{method:"POST",headers,body:JSON.stringify(payload)});
+    }
     if(r.status===422) return (await api("/ai/ask",{method:"POST",body:JSON.stringify(payload)})).answer as string;
     if(!r.ok||!r.body){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"AI stream failed ("+r.status+")")}
     const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="",full="";
