@@ -190,3 +190,21 @@ def test_session_retention_prunes_expired_records():
     asyncio.run(req("PUT","/api/v1/settings",headers=h,json={"preferences":{"retention_days":1,"save_transcripts":False}}))
     sessions=asyncio.run(req("GET","/api/v1/sessions",headers=h))
     assert sessions.status_code==200 and sessions.json()==[]
+
+
+def test_free_plan_default_and_super_admin_plan_management(monkeypatch):
+    email="super-"+uuid.uuid4().hex+"@example.com"
+    monkeypatch.setenv("ADMIN_EMAILS",email)
+    monkeypatch.setenv("SUPER_ADMIN_EMAILS",email)
+    created=asyncio.run(req("POST","/api/v1/auth/register",json={"email":email,"full_name":"Super Admin","password":"correct-horse-battery"}))
+    assert created.status_code==201
+    assert created.json()["user"]["role"]=="super_admin"
+    assert created.json()["user"]["plan"]=="free"
+    headers={"Authorization":"Bearer "+created.json()["access_token"]}
+    listing=asyncio.run(req("GET","/api/v1/admin/users",headers=headers))
+    assert listing.status_code==200
+    uid=created.json()["user"]["id"]
+    changed=asyncio.run(req("PATCH",f"/api/v1/admin/users/{uid}/plan",headers=headers,json={"plan":"pro"}))
+    assert changed.status_code==200 and changed.json()["plan"]=="pro"
+    status=asyncio.run(req("GET","/api/v1/subscription/status",headers=headers))
+    assert status.json()["plan"]=="pro"
