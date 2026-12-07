@@ -687,7 +687,7 @@ class SessionRename(BaseModel):
  title:str=Field(min_length=1,max_length=200)
 
 def is_admin(u:User) -> bool:
- return str(u.email).lower() in {x.strip().lower() for x in os.getenv("ADMIN_EMAILS","").split(",") if x.strip()}
+ return str(u.email).lower() in {x.strip().lower() for x in os.getenv("ADMIN_EMAILS","").split(",") if x.strip()} or is_super_admin(u)
 
 @app.post("/api/v1/resumes",status_code=201)
 async def create_resume(file:UploadFile=File(...),u:User=Depends(current),s:Session=Depends(db)):
