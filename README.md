@@ -53,6 +53,11 @@ Set secrets in Render Environment settings. Never commit secrets or paste them i
 | TRANSCRIPTION_API_KEY | Speech-to-text provider key |
 | TRANSCRIPTION_MODEL | Defaults to whisper-1 for OpenAI-compatible transcription |
 | DATABASE_URL | PostgreSQL URL when persistent database is configured |
+| RESEND_API_KEY | Resend API key for verification and password-reset emails |
+| EMAIL_FROM | Verified sender address for transactional email |
+| APP_PUBLIC_URL | Public app URL used in email links |
+| REQUIRE_EMAIL_VERIFICATION | Set true to require verified email before protected API use |
+| AUTO_CREATE_TABLES | Local convenience only; false in production where Alembic runs at startup |
 | ADMIN_EMAILS | Comma-separated allowlist for admin overview access |
 
 Provider credentials are not configured in the public beta. AI, speech and vision requests return a configuration error until the corresponding credentials are added.
@@ -101,13 +106,13 @@ Base path: /api/v1
 Interactive API docs are available at /docs.
 
 ## Current limitations
-- The live beta uses SQLite on Render's ephemeral filesystem; data can be lost on restart/redeploy. Persistent PostgreSQL and migrations are required before real customer use.
+- The live beta uses SQLite on Render's ephemeral filesystem; data can be lost on restart/redeploy. Alembic migration scaffolding is present, but persistent PostgreSQL is still required before real customer use.
 - No live AI/STT/vision credentials have been supplied; provider calls have not been tested against real provider accounts.
 - Resume extraction is pattern/heading based and requires manual review.
 - Document retrieval is lexical, not embedding-based semantic RAG; no pgvector yet.
 - Audio is transcribed in short chunks; latency/accuracy depend on provider and network. It is not guaranteed sub-second realtime.
 - Screen understanding is user-triggered screenshot analysis, not continuous screen monitoring.
-- Email verification, password reset, refresh tokens, distributed rate limiting, account deletion and automated retention enforcement remain open.
+- Optional email verification, password reset, refresh-token rotation, account deletion and per-process best-effort rate limiting are implemented. Configure Resend to deliver emails. Distributed rate limiting and automated retention enforcement remain open.
 - Subscription plans are metadata only; checkout, payments and webhook verification are not enabled.
 - Admin is an environment-allowlist API, not a complete admin console.
 - Windows installer packaging/signing, auto-update and end-to-end desktop tests remain open.
