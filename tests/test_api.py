@@ -39,3 +39,21 @@ def test_duplicate_registration_rejected():
     second = asyncio.run(request("POST", "/api/v1/auth/register", json=payload))
     assert first.status_code == 201
     assert second.status_code == 409
+
+def test_user_data_isolation():
+    email_a = f"owner-{uuid.uuid4().hex}@example.com"
+    email_b = f"other-{uuid.uuid4().hex}@example.com"
+    def register(email):
+        payload = {"email": email, "full_name": "HELPU QA", "password": "correct-horse-battery"}
+        response = asyncio.run(request("POST", "/api/v1/auth/register", json=payload))
+        assert response.status_code == 201
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+    owner_headers = register(email_a)
+    other_headers = register(email_b)
+    created = asyncio.run(request("POST", "/api/v1/sessions", headers=owner_headers,
+                                  json={"title": "Private session", "session_type": "meeting"}))
+    sid = created.json()["id"]
+    forbidden = asyncio.run(request("DELETE", f"/api/v1/sessions/{sid}", headers=other_headers))
+    assert forbidden.status_code == 404
+    still_there = asyncio.run(request("GET", "/api/v1/sessions", headers=owner_headers))
+    assert any(item["id"] == sid for item in still_there.json())
