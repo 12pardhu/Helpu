@@ -139,7 +139,7 @@ export default function App() {
     await api("/sessions/"+id,{method:"DELETE"});if(sessionId===id){setSessionId(null);setMessages([])}await refreshSessions();
   }
   async function renameSession(id:number) {
-    const title=prompt("New session title:");if(!title?.trim())return;
+    const title=window.prompt("New session title:");if(!title?.trim())return;
     await api("/sessions/"+id,{method:"PATCH",body:JSON.stringify({title:title.trim()})});await refreshSessions();
   }
   async function exportSessions() {
@@ -248,7 +248,7 @@ export default function App() {
     try{await api("/auth/change-password",{method:"POST",body:JSON.stringify({current_password:current,new_password:next})});setStatus("Password changed. Please sign in again.");await logout()}catch(e:any){setError(e.message)}
   }
   async function deleteAccount() {
-    const p=prompt("Enter your password to permanently delete your HELPU account.");if(!p||!confirm("Permanently delete your account and stored content?"))return;
+    const p=window.prompt("Enter your password to permanently delete your HELPU account.");if(!p||!confirm("Permanently delete your account and stored content?"))return;
     try{await api("/auth/me",{method:"DELETE",body:JSON.stringify({password:p})});await logout()}catch(e:any){setError(e.message)}
   }
   async function updatePlan(id:number) {
