@@ -23,7 +23,7 @@ function options(floating) {
 }
 function loadAppWindow(win, floating) {
   if (process.env.VITE_DEV_SERVER_URL) win.loadURL(process.env.VITE_DEV_SERVER_URL + (floating ? "?floating=1" : ""));
-  else win.loadFile(path.join(__dirname, "../dist/index.html"), { query: floating ? { floating: "1" } : {} });
+  else win.loadURL("helpu://app/index.html" + (floating ? "?floating=1" : ""));
   win.once("ready-to-show", () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event, url) => { const allowed = process.env.VITE_DEV_SERVER_URL || "helpu://app/"; if (!url.startsWith(allowed)) event.preventDefault(); });
@@ -33,7 +33,15 @@ function toggleFloating() {
   floatingWindow = new BrowserWindow(options(true)); loadAppWindow(floatingWindow, true); floatingWindow.on("closed", () => { floatingWindow = null; });
 }
 function createMainWindow() { mainWindow = new BrowserWindow(options(false)); loadAppWindow(mainWindow, false); mainWindow.on("closed", () => { mainWindow = null; }); }
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  const appRoot = path.resolve(__dirname, "../dist");
+  await protocol.handle("helpu", (request) => {
+    const url = new URL(request.url);
+    const relative = decodeURIComponent(url.pathname).replace(/^\\/+/, "") || "index.html";
+    const target = path.resolve(appRoot, relative);
+    if (target !== appRoot && !target.startsWith(appRoot + path.sep)) return new Response("Not found", { status: 404 });
+    return net.fetch(pathToFileURL(target).toString());
+  });
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(permission === "media" || permission === "display-capture"));
   ipcMain.handle("helpu:get-token", () => loadToken());
   ipcMain.handle("helpu:save-token", (_event, token) => saveToken(token));
