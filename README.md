@@ -11,6 +11,11 @@ The Render deployment is a free beta, not a production data environment. It uses
 
 ## Implemented capabilities
 
+### Web client
+- React + TypeScript + Vite single-page workspace under apps/web.
+- Responsive dashboard for copilot, knowledge base, resumes, session history, analytics, settings, plans and admin.
+- Streaming AI responses, microphone/system-audio transcription, screenshot analysis and account recovery flows.
+
 ### Web/API
 - Registration/login with PBKDF2 password hashes and signed expiring bearer tokens.
 - Account-scoped sessions, messages, document uploads and resume records.
@@ -80,7 +85,9 @@ Set secrets in Render Environment settings. Never commit secrets or paste them i
 
 Provider credentials are not configured in the public beta. AI, speech and vision requests return a configuration error until the corresponding credentials are added.
 
-## Run web/API locally
+## Run web/API and React web client locally
+
+Start the API in one terminal:
 
     python -m venv .venv
     # Windows: .venv\Scripts\activate
@@ -89,7 +96,15 @@ Provider credentials are not configured in the public beta. AI, speech and visio
     copy .env.example .env
     uvicorn helpu:app --reload
 
-Open http://localhost:8000.
+Open http://localhost:8000 for the API fallback page. In a second terminal, run the React client:
+
+    cd apps/web
+    npm install
+    npm run dev
+
+Open http://127.0.0.1:5173. The Vite dev server proxies /api requests to the local FastAPI server.
+
+The production Docker image builds the React app and serves its static bundle from FastAPI.
 
 ## Run Windows desktop
 
