@@ -121,6 +121,16 @@ class DocumentChunk(Base):
  embedding:Mapped[str|None]=mapped_column(Text,nullable=True)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
+if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": 
+class UserPlan(Base):
+ __tablename__="user_plans"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),unique=True,index=True)
+ plan:Mapped[str]=mapped_column(String(20),default="free")
+ status:Mapped[str]=mapped_column(String(20),default="active")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+ updated:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
 if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": Base.metadata.create_all(engine)
 app=FastAPI(title="HELPU API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000,http://127.0.0.1:5173,helpu://app").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
@@ -173,6 +183,16 @@ def issue_refresh_token(user:User,s:Session)->str:
  return raw
 
 
+
+def ensure_user_plan(user:User,s:Session)->UserPlan:
+ row=s.scalar(select(UserPlan).where(UserPlan.user_id==user.id))
+ if not row:
+  row=UserPlan(user_id=user.id,plan="free",status="active"); s.add(row); s.commit()
+ user.plan=row.plan; user.plan_status=row.status
+ return row
+def is_super_admin(u:User)->bool:
+ return u.email.lower() in {x.strip().lower() for x in os.getenv("SUPER_ADMIN_EMAILS","").split(",") if x.strip()}
+
 def user_preferences(user:User,s:Session)->dict:
  row=s.scalar(select(UserSetting).where(UserSetting.user_id==user.id))
  try: return json.loads(row.preferences) if row else {}
@@ -211,6 +231,7 @@ def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)
   u=s.get(User,int(claims["sub"]))
  except Exception: raise HTTPException(401,"Invalid or expired session")
  if not u: raise HTTPException(401,"Account not found")
+ ensure_user_plan(u,s)
  if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
   status=s.scalar(select(EmailStatus).where(EmailStatus.user_id==u.id))
   if not status or not status.verified: raise HTTPException(403,"Verify your email before using HELPU. Request a new verification link.")
@@ -237,7 +258,11 @@ class Ask(BaseModel):
  document_ids:list[int]=Field(default_factory=list,max_length=10)
  resume_id:int|None=None
  model:str|None=Field(default=None,max_length=120)
-def userview(u): return {"id":u.id,"email":u.email,"full_name":u.name,"role":"admin" if u.email.lower() in {x.strip().lower() for x in os.getenv("ADMIN_EMAILS","").split(",") if x.strip()} else "user"}
+def userview(u):
+ plan=getattr(u,"plan","free")
+ super_admin=u.email.lower() in {x.strip().lower() for x in os.getenv("SUPER_ADMIN_EMAILS","").split(",") if x.strip()}
+ admin=u.email.lower() in {x.strip().lower() for x in os.getenv("ADMIN_EMAILS","").split(",") if x.strip()}
+ return {"id":u.id,"email":u.email,"full_name":u.name,"role":"super_admin" if super_admin else "admin" if admin else plan+"_user","plan":plan}
 def sessionview(x): return {"id":x.id,"title":x.title,"session_type":x.kind,"created_at":x.created.isoformat(),"messages":[{"role":m.role,"content":m.content} for m in sorted(x.messages,key=lambda m:m.id)]}
 @app.get("/health")
 def health():
@@ -249,11 +274,12 @@ async def register(x:Register,s:Session=Depends(db)):
  email=str(x.email).lower()
  if s.scalar(select(User).where(User.email==email)): raise HTTPException(409,"Email already registered")
  u=User(email=email,name=x.full_name.strip(),password=hashpw(x.password)); s.add(u); s.flush()
- s.add(EmailStatus(user_id=u.id,verified=0)); s.commit(); s.refresh(u)
+ s.add(EmailStatus(user_id=u.id,verified=0)); s.add(UserPlan(user_id=u.id,plan="free",status="active")); s.commit(); s.refresh(u); u.plan="free"; u.plan_status="active"
  if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
   try: await issue_account_token(u,"verify",s)
   except Exception: pass
   return {"verification_required":True,"message":"Check your email for a verification link. Configure Resend to enable email delivery.","user":userview(u)}
+ ensure_user_plan(u,s)
  return {"access_token":token(u),"refresh_token":issue_refresh_token(u,s),"user":userview(u)}
 @app.post("/api/v1/auth/login")
 def login(x:Login,s:Session=Depends(db)):
@@ -268,6 +294,7 @@ def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(401,"Refresh token expired or revoked")
  user=s.get(User,row.user_id)
  if not user: raise HTTPException(401,"Account not found")
+ ensure_user_plan(user,s)
  row.revoked=1
  access=token(user); new_refresh=issue_refresh_token(user,s)
  s.commit()
@@ -620,6 +647,7 @@ def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depe
  for row in s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(AccountToken).where(AccountToken.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(EmailStatus).where(EmailStatus.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(UserPlan).where(UserPlan.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(RefreshToken).where(RefreshToken.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id)).all(): s.delete(row)
  s.delete(u); s.commit()
@@ -829,6 +857,30 @@ async def analyze_screen(file:UploadFile=File(...),question:str="Explain what is
    return {"analysis":response.json()["choices"][0]["message"]["content"],"model":model,"stored":False}
  except httpx.HTTPStatusError as e: raise HTTPException(502,"Vision provider error: "+str(e.response.status_code))
  except Exception: raise HTTPException(502,"Vision analysis request failed")
+
+
+class PlanUpdate(BaseModel):
+ plan:str=Field(pattern="^(free|pro|premium)$")
+@app.get("/api/v1/admin/users")
+def admin_users(u:User=Depends(current),s:Session=Depends(db)):
+ if not is_admin(u): raise HTTPException(403,"Administrator access required")
+ rows=s.scalars(select(User).order_by(User.id.desc()).limit(500)).all()
+ result=[]
+ for item in rows:
+  plan=ensure_user_plan(item,s)
+  result.append({"id":item.id,"email":item.email,"full_name":item.name,"plan":plan.plan,"status":plan.status,"created_at":item.created.isoformat()})
+ return {"users":result}
+@app.patch("/api/v1/admin/users/{uid}/plan")
+def admin_update_plan(uid:int,x:PlanUpdate,u:User=Depends(current),s:Session=Depends(db)):
+ if not is_super_admin(u): raise HTTPException(403,"Super administrator access required")
+ user=s.get(User,uid)
+ if not user: raise HTTPException(404,"User not found")
+ plan=ensure_user_plan(user,s); plan.plan=x.plan; plan.status="active"; plan.updated=datetime.now(timezone.utc); s.commit()
+ return {"user_id":uid,"plan":plan.plan,"status":plan.status}
+@app.get("/api/v1/subscription/status")
+def subscription_status(u:User=Depends(current),s:Session=Depends(db)):
+ plan=ensure_user_plan(u,s)
+ return {"plan":plan.plan,"status":plan.status,"payment_configured":False,"renewal_date":None}
 
 @app.get("/api/v1/subscription/plans")
 def plans():
