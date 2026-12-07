@@ -56,3 +56,19 @@ def test_transcription_requires_configured_provider(monkeypatch):
     h=auth()
     response=asyncio.run(req("POST","/api/v1/transcription/transcribe",headers=h,files={"file":("audio.webm",b"audio bytes","audio/webm")}))
     assert response.status_code==503
+
+
+def test_streaming_ai_requires_provider_configuration(monkeypatch):
+    monkeypatch.delenv("AI_API_KEY",raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    h=auth()
+    response=asyncio.run(req("POST","/api/v1/ai/stream",headers=h,json={"prompt":"Explain Python generators","mode":"coding","style":"detailed"}))
+    assert response.status_code==503
+
+def test_session_history_search_and_type_filter():
+    h=auth()
+    asyncio.run(req("POST","/api/v1/sessions",headers=h,json={"title":"Interview with Python","session_type":"interview"}))
+    asyncio.run(req("POST","/api/v1/sessions",headers=h,json={"title":"Team sync","session_type":"meeting"}))
+    found=asyncio.run(req("GET","/api/v1/sessions",headers=h,params={"q":"Python","session_type":"interview"}))
+    assert found.status_code==200
+    assert len(found.json())==1 and found.json()[0]["title"]=="Interview with Python"
