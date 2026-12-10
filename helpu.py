@@ -1395,7 +1395,7 @@ def active_team_membership(team_id:int,user_id:int,s:Session):
 @app.post("/api/v1/teams/{team_id}/documents/{document_id}/share",status_code=201)
 def share_document_with_team(team_id:int,document_id:int,u:User=Depends(current),s:Session=Depends(db)):
  membership=active_team_membership(team_id,u.id,s)
- if not membership or membership.role not in ("owner","admin"): raise HTTPException(403,"Team owner or admin access required.")
+ if not membership: raise HTTPException(404,"Team not found.")
  doc=s.scalar(select(Document).where(Document.id==document_id,Document.user_id==u.id))
  if not doc: raise HTTPException(404,"Document not found in your personal library.")
  access=s.scalar(select(TeamDocumentAccess).where(TeamDocumentAccess.team_id==team_id,TeamDocumentAccess.document_id==document_id))
@@ -1413,7 +1413,7 @@ def list_team_documents(team_id:int,u:User=Depends(current),s:Session=Depends(db
 @app.post("/api/v1/teams/{team_id}/sessions/{session_id}/share",status_code=201)
 def share_session_with_team(team_id:int,session_id:int,role:str="viewer",u:User=Depends(current),s:Session=Depends(db)):
  membership=active_team_membership(team_id,u.id,s)
- if not membership or membership.role not in ("owner","admin"): raise HTTPException(403,"Team owner or admin access required.")
+ if not membership: raise HTTPException(404,"Team not found.")
  if role not in ("viewer","editor"): raise HTTPException(422,"Role must be viewer or editor.")
  sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id))
  if not sess: raise HTTPException(404,"Session not found in your personal workspace.")
