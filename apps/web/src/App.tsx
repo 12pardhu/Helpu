@@ -692,7 +692,9 @@ export default function App() {
     try{await api("/admin/users/"+id+"/plan",{method:"PATCH",body:JSON.stringify({plan:el.value})});setAdminUsers((await api("/admin/users")).users)}catch(e:any){setError(e.message)}
   }
 
-  if(!user&&!showAuth) return <LandingPage onGetStarted={()=>{setRegister(true);setShowAuth(true)}} onSignIn={()=>{setRegister(false);setShowAuth(true)}} />;\n\n  if(!user) return <div className="auth-screen">
+  if(!user&&!showAuth) return <LandingPage onGetStarted={()=>{setRegister(true);setShowAuth(true)}} onSignIn={()=>{setRegister(false);setShowAuth(true)}} />;
+
+  if(!user) return <div className="auth-screen">
     <div className="auth-card">
       <div className="brand-mark"><BrainCircuit size={25}/></div>
       <div className="eyebrow">YOUR AI WORK COPILOT</div><h1>HELPU</h1>
