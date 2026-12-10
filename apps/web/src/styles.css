@@ -177,3 +177,8 @@ input:focus,select:focus,textarea:focus{border-color:#80d7b5;box-shadow:0 0 0 3p
  .answer-submit{min-width:0;width:100%}
  .interview-composer .resume-select{width:100%}
 }
+
+
+.live-auto-toggle{display:inline-flex;align-items:center;gap:7px;color:#b8d9cb;font-size:11px;margin-left:10px}
+.live-auto-toggle input{accent-color:#80d7b5;width:14px;height:14px}
+@media(max-width:760px){.live-auto-toggle{margin:8px 0 0;display:flex}}
