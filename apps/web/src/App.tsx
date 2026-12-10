@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity, AudioLines, BookOpen, BrainCircuit, Check, ChevronDown, CircleHelp,
-  ClipboardList, FileText, Headphones, LayoutDashboard, LogOut, Menu, Mic,
+  ClipboardList, FileText, Headphones, Pin, LayoutDashboard, LogOut, Menu, Mic,
   Monitor, Plus, RefreshCw, Search, Send, Settings, Shield, Sparkles, Trash2,
   Upload, UserRound, WandSparkles, X
 } from "lucide-react";
