@@ -610,7 +610,7 @@ export default function App() {
       const canvas=document.createElement("canvas");canvas.width=video.videoWidth;canvas.height=video.videoHeight;
       canvas.getContext("2d")?.drawImage(video,0,0);stream.getTracks().forEach(t=>t.stop());
       const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Could not capture screenshot")),"image/png"));
-      const form=new FormData();form.append("file",blob,"screen.png");form.append("question",prompt||"Extract visible text and explain the screen.");
+      const form=new FormData();form.append("file",blob,"screen.png");form.append("question",prompt||"Extract visible text and explain the screen.");if(sessionId)form.append("session_id",String(sessionId));if(useTeamContext&&activeTeamId)form.append("team_id",String(activeTeamId));
       const result=await api("/screen/analyze",{method:"POST",body:form});setAnswer(result.analysis);setStatus("Screenshot analyzed.");
     }catch(e:any){setError(e.message)}finally{setScreenBusy(false)}
   }
@@ -642,7 +642,7 @@ export default function App() {
           const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
           canvas.getContext("2d")?.drawImage(video,0,0,canvas.width,canvas.height);
           const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error("Could not capture a screen frame.")),"image/jpeg",0.62));
-          const form=new FormData();form.append("file",blob,"screen-frame.jpg");form.append("question","Review this newly selected screen frame. Identify visible changes, active questions, errors, or code relevant to the current Copilot session. Report only what is visible.");
+          const form=new FormData();form.append("file",blob,"screen-frame.jpg");form.append("question","Review this newly selected screen frame. Identify visible changes, active questions, errors, or code relevant to the current Copilot session. Report only what is visible.");form.append("continuous","true");if(sessionId)form.append("session_id",String(sessionId));if(useTeamContext&&activeTeamId)form.append("team_id",String(activeTeamId));
           const result=await api("/screen/analyze",{method:"POST",body:form});
           if(screenStreamRef.current===active){setAnswer(result.analysis);setStatus("Continuous screen updated · next frame in 8 seconds. Select Stop screen to end sharing.");}
         } catch(error:any) {
