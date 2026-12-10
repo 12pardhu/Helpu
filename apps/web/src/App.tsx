@@ -250,6 +250,18 @@ export default function App() {
     setPinnedAnswer("");localStorage.removeItem("helpu_pinned_answer");
   }
 
+  async function exportMeetingMinutes() {
+    if(!sessionId){setError("Create or open a meeting session before exporting minutes.");return}
+    try {
+      const result=await api<{filename:string;markdown:string}>("/meetings/"+sessionId+"/export");
+      const blob=new Blob([result.markdown],{type:"text/markdown;charset=utf-8"});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");link.href=url;link.download=result.filename;link.click();
+      URL.revokeObjectURL(url);
+      setStatus("Meeting minutes exported.");
+    } catch(e:any){setError(e.message)}
+  }
+
   async function summarizeMeeting() {
     if(prompt.trim().length<20){setError("Add at least 20 characters of meeting transcript.");return}
     setBusy(true);setAnswer("");
@@ -493,7 +505,7 @@ export default function App() {
               <div className="doc-select"><span>Use as interview context:</span>{documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
               <label className="resume-select">Resume<select value={resumeId||""} onChange={e=>setResumeId(e.target.value?Number(e.target.value):null)}><option value="">None selected</option>{resumes.map(r=><option key={r.id} value={r.id}>{r.filename}</option>)}</select></label>
             </div>
-            <div className="submit-row"><button className="secondary" onClick={summarizeMeeting} disabled={busy||prompt.trim().length<20}>Summarize meeting</button><button className="primary answer-submit" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Preparing answer…":"Prepare interview answer"}</button></div>
+            <div className="submit-row"><button className="secondary" onClick={summarizeMeeting} disabled={busy||prompt.trim().length<20}>Summarize meeting</button>{mode==="meeting"&&sessionId&&<button className="secondary" onClick={exportMeetingMinutes} disabled={busy}>Export minutes</button>}<button className="primary answer-submit" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Preparing answer…":"Prepare interview answer"}</button></div>
           </div>
           {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> YOUR SPOKEN ANSWER</div><p className="answer-hint">One question at a time · concise · ready to say aloud</p><div className="answer-content">{answer}</div>{answerSources.length>0&&<div className="answer-source-list"><span>GROUNDED IN</span>{answerSources.map((source:any,index:number)=><span className="answer-source" key={source.filename+index}><FileText size={12}/>{source.filename}{source.chunk? " · chunk "+source.chunk:""}</span>)}</div>}<div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy answer</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button></div></div>}
           <div ref={answerEnd}/>
