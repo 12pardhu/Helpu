@@ -367,7 +367,7 @@ export default function App() {
                   const context=liveTranscript.current.slice(-6).join("\n");
                   await streamAnswer({
                     prompt:"Answer this detected interviewer question using the recent conversation context. Answer only the question and do not invent personal experience.\nQuestion: "+item.text+"\nRecent conversation:\n"+context,
-                    mode,style,session_id:activeId,document_ids:selectedDocs,resume_id:resumeId,assistant_id:activeAssistant||undefined
+                    mode,style,session_id:activeId,document_ids:[],collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined
                   });
                   setStatus("Interview answer ready · continue when the next question is asked.");
                   await refreshSessions();
