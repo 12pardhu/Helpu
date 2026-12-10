@@ -366,7 +366,7 @@ export default function App() {
           <div className="panel-head"><div><span className="eyebrow">AI ASSISTANT</span><h3>Let's work through it.</h3></div><button className="icon-btn" onClick={()=>createSession(mode)} title="New session"><Plus size={17}/></button></div>
           <div className="controls-row">
             <label>Mode<select value={mode} onChange={e=>setMode(e.target.value)}><option value="interview">Interview copilot</option><option value="meeting">Meeting copilot</option><option value="coding">Coding assistant</option><option value="document">Document assistant</option><option value="general">General assistant</option></select></label>
-            <label>Answer style<select value={style} onChange={e=>setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="detailed">Detailed</option><option value="step-by-step">Step by step</option><option value="technical">Technical deep dive</option></select></label>
+            <label>Answer style<select value={style} onChange={e=>setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="star">STAR method</option><option value="detailed">Detailed</option><option value="step-by-step">Step by step</option><option value="technical">Technical deep dive</option></select></label>
           </div>
           {messages.length>0&&<div className="message-history">{messages.slice(-8).map((m,i)=><div key={i} className={"message "+m.role}><b>{m.role==="user"?"You":"HELPU"}</b><p>{m.content}</p></div>)}</div>}
           <div className="prompt-area">
