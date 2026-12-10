@@ -117,6 +117,7 @@ export default function App() {
   const [providers,setProviders]=useState<any>(null);
   const [teams,setTeams]=useState<TeamItem[]>([]);
   const [activeTeamId,setActiveTeamId]=useState<number|null>(null);
+  const [useTeamCredits,setUseTeamCredits]=useState(false);
   const [teamDocuments,setTeamDocuments]=useState<TeamResource[]>([]);
   const [teamSessions,setTeamSessions]=useState<TeamResource[]>([]);
   const [collabSession,setCollabSession]=useState<any>(null);
@@ -496,7 +497,7 @@ export default function App() {
           catch { setError("Could not send an audio segment. Check your connection."); }
         }
       };
-      socket.onopen=()=>socket.send(JSON.stringify({token:accessToken}));
+      socket.onopen=()=>socket.send(JSON.stringify({token:accessToken,team_id:useTeamCredits&&activeTeamId?activeTeamId:undefined}));
       socket.onmessage=event=>{
         try {
           const item=JSON.parse(event.data);
@@ -722,7 +723,7 @@ export default function App() {
           <div className="prompt-area interview-composer">
             <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={mode==="meeting"?"Paste or review the meeting transcript. HELPU will extract decisions, risks and trackable actions…":"Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"}/>
             <div className="prompt-tools">
-              <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>
+              <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>{activeTeamId&&<label className="live-auto-toggle"><input type="checkbox" checked={useTeamCredits} onChange={e=>setUseTeamCredits(e.target.checked)}/> Use team audio credits</label>}
               <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{continuousScreen?<button className="danger" onClick={stopContinuousScreen}><Monitor size={15}/> Stop screen</button>:<button className="secondary" onClick={startContinuousScreen} disabled={recording||screenBusy}><Monitor size={15}/> Continuous screen</button>}{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
             </div>
             <div className="prompt-tools">
