@@ -99,6 +99,8 @@ export default function App() {
   const [adminUsers,setAdminUsers]=useState<any[]>([]);
   const [recording,setRecording]=useState(false);
   const [screenBusy,setScreenBusy]=useState(false);
+  const [pinnedAnswer,setPinnedAnswer]=useState(()=>localStorage.getItem("helpu_pinned_answer")||"");
+  const [showSetup,setShowSetup]=useState(()=>localStorage.getItem("helpu_setup_dismissed")!=="1");
   const recorder=useRef<MediaRecorder|null>(null);
   const mediaStream=useRef<MediaStream|null>(null);
   const audioParts=useRef<Blob[]>([]);
@@ -215,6 +217,29 @@ export default function App() {
       await refreshSessions();
     } catch(e:any){setError(e.message);setAnswer(e.message)} finally{setBusy(false)}
   }
+  useEffect(()=>{
+    const onKeyDown=(event:KeyboardEvent)=>{
+      const modifier=event.ctrlKey||event.metaKey;
+      if(!modifier)return;
+      if(event.key==="Enter"&&tab==="copilot"&&!busy&&prompt.trim()){
+        event.preventDefault();void ask();
+      }
+      if(event.shiftKey&&event.key.toLowerCase()==="n"&&tab==="copilot"&&!busy){
+        event.preventDefault();void createSession(mode).catch((e:any)=>setError(readableError(e?.message??e)));
+      }
+    };
+    window.addEventListener("keydown",onKeyDown);
+    return ()=>window.removeEventListener("keydown",onKeyDown);
+  },[tab,busy,prompt,mode]);
+  function pinCurrentAnswer(){
+    if(!answer.trim())return;
+    setPinnedAnswer(answer);localStorage.setItem("helpu_pinned_answer",answer);
+    setStatus("Response pinned for quick reference.");
+  }
+  function clearPinnedAnswer(){
+    setPinnedAnswer("");localStorage.removeItem("helpu_pinned_answer");
+  }
+
   async function summarizeMeeting() {
     if(prompt.trim().length<20){setError("Add at least 20 characters of meeting transcript.");return}
     setBusy(true);setAnswer("");
@@ -324,6 +349,15 @@ export default function App() {
       {error&&<div className="alert error">{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
       {status&&<div className="alert success">{status}<button onClick={()=>setStatus("")}><X size={14}/></button></div>}
 
+      {tab==="copilot"&&showSetup&&<section className="panel setup-panel">
+        <div className="setup-copy"><span className="eyebrow">YOUR FIRST 3 STEPS</span><h3>Make HELPU ready for your next interview</h3><p>Add your background and role details so answers can be grounded in your own experience.</p></div>
+        <div className="setup-steps">
+          <button className={resumes.length?"setup-step complete":"setup-step"} onClick={()=>setTab("resumes")}><span className="setup-number">{resumes.length?<Check size={15}/>: "01"}</span><span><b>Add your resume</b><small>{resumes.length?"Resume added":"Upload your latest resume"}</small></span><span className="setup-action">{resumes.length?"Done":"Add"}</span></button>
+          <button className={documents.length?"setup-step complete":"setup-step"} onClick={()=>setTab("knowledge")}><span className="setup-number">{documents.length?<Check size={15}/>: "02"}</span><span><b>Add job description or notes</b><small>{documents.length?"Knowledge added":"Upload a JD or preparation notes"}</small></span><span className="setup-action">{documents.length?"Done":"Add"}</span></button>
+          <button className={sessions.length?"setup-step complete":"setup-step"} onClick={()=>{setTab("copilot");setPrompt("Help me prepare for my next interview using my resume and job description. Start by asking me one question.");}}><span className="setup-number">{sessions.length?<Check size={15}/>: "03"}</span><span><b>Start your first copilot session</b><small>{sessions.length?"Session started":"Practice with a guided prompt"}</small></span><span className="setup-action">{sessions.length?"Done":"Start"}</span></button>
+        </div>
+        <button className="setup-dismiss" onClick={()=>{setShowSetup(false);localStorage.setItem("helpu_setup_dismissed","1");}}>Dismiss</button>
+      </section>}
       {tab==="copilot"&&<div className="copilot-grid">
         <section className="panel chat-panel">
           <div className="panel-head"><div><span className="eyebrow">AI ASSISTANT</span><h3>Let's work through it.</h3></div><button className="icon-btn" onClick={()=>createSession(mode)} title="New session"><Plus size={17}/></button></div>
@@ -344,7 +378,7 @@ export default function App() {
             </div>
             <div className="submit-row"><button className="secondary" onClick={summarizeMeeting} disabled={busy||prompt.trim().length<20}>Summarize meeting</button><button className="primary" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Generating…":"Generate answer"}</button></div>
           </div>
-          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> HELPU RESPONSE</div><div className="answer-content">{answer}</div><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy response</button></div>}
+          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> HELPU RESPONSE</div><div className="answer-content">{answer}</div><div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy response</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button></div></div>}
           <div ref={answerEnd}/>
         </section>
         <aside className="side-stack">
@@ -354,6 +388,7 @@ export default function App() {
             ["Code review","Explain errors, debug and improve code.","coding"],
             ["Document Q&A","Ask questions grounded in your files.","document"]
           ].map(([title,desc,m])=><button key={m} className="quick-item" onClick={()=>{setMode(m);setTab("copilot");setPrompt(m==="meeting"?"Summarize this meeting transcript and list decisions and action items: ":"")}}><div><b>{title}</b><small>{desc}</small></div><ChevronDown size={15}/></button>)}</section>
+          {pinnedAnswer&&<section className="panel mini-panel pinned-panel"><div className="panel-head"><h3><Pin size={14}/> Pinned response</h3><button className="text-btn" onClick={clearPinnedAnswer}>Clear</button></div><p>{pinnedAnswer}</p></section>}
           <section className="panel mini-panel"><div className="panel-head"><h3>Recent sessions</h3><button className="text-btn" onClick={()=>setTab("history")}>View all</button></div>{sessions.slice(0,5).map(s=><button className="recent-row" key={s.id} onClick={()=>openSession(s.id)}><span className="recent-dot"/><span>{s.title}</span><small>{s.session_type}</small></button>)}</section>
           <section className="panel mini-panel"><div className="panel-head"><h3>Knowledge base</h3><button className="text-btn" onClick={()=>setTab("knowledge")}>Manage</button></div><div className="stat-line"><b>{documents.length}</b><span>Documents uploaded</span></div><div className="stat-line"><b>{resumes.length}</b><span>Resumes analyzed</span></div></section>
         </aside>
@@ -374,7 +409,7 @@ export default function App() {
       {tab==="plans"&&<section className="page-panel"><div className="panel current-plan"><span className="eyebrow">YOUR SUBSCRIPTION</span><h3>{subscription?.plan?.toUpperCase()||user.plan?.toUpperCase()} plan</h3><p>{subscription?.status||"active"} · No payment method required for beta</p></div><div className="plan-grid">{plans.map(p=><div className="panel plan-card" key={p.id}><span className="eyebrow">{p.status}</span><h3>{p.name}</h3><p>{p.id==="free"?"Available during product validation.": "Planned for a future paid release."}</p>{(p.features||[]).map((f:string)=><div className="feature-line" key={f}><Check size={14}/>{f}</div>)}</div>)}</div><p className="muted">Checkout, billing and paid entitlements are not enabled in this beta.</p></section>}
 
       {tab==="admin"&&<section className="panel page-panel"><span className="eyebrow">ADMINISTRATION</span><h3>System overview</h3><div className="stats-grid"><div className="panel stat-card"><span>Users</span><b>{analytics?.users??"—"}</b></div><div className="panel stat-card"><span>Sessions</span><b>{analytics?.sessions??"—"}</b></div><div className="panel stat-card"><span>AI requests</span><b>{analytics?.ai_requests??"—"}</b></div></div><h3>User management</h3><div className="resource-list">{adminUsers.map(u=><div className="resource-row" key={u.id}><div className="resource-meta"><b>{u.full_name||u.email}</b><small>{u.email} · {u.status}</small></div><select id={"plan-"+u.id} defaultValue={u.plan}><option value="free">Free</option><option value="pro">Pro</option><option value="premium">Premium</option></select><button className="secondary" disabled={user.role!=="super_admin"} onClick={()=>updatePlan(u.id)}>Update</button></div>)}</div>{user.role!=="super_admin"&&<p className="muted">Only super administrators can change plan assignments.</p>}</section>}
-      <footer>HELPU beta · AI responses may be inaccurate. Verify important information before acting.</footer>
+      <footer>HELPU beta · AI responses may be inaccurate. Verify important information before acting. <span className="shortcut-hint">Shortcuts: Ctrl/⌘ + Enter to send · Ctrl/⌘ + Shift + N for a new session</span></footer>
     </main>
   </div>;
 }
