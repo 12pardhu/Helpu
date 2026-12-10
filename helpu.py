@@ -677,14 +677,14 @@ async def suggest_interview_follow_ups(x:Ask,u:User=Depends(current),s:Session=D
  system=("You are an interview coach. Generate exactly three realistic next interviewer questions based on the immediately preceding question and candidate answer. "
          "Probe depth, decisions, trade-offs, ownership or measurable impact where evidence allows. Do not assume facts not present. "
          "Return only three numbered questions, one per line, without answers or commentary.")
- user_prompt="Previous interviewer question:\\n"+last_question+"\\n\\nCandidate answer:\\n"+last_answer+"\\n\\nCurrent requested style: "+response_style_guidance(x.style)
+ user_prompt="Previous interviewer question:\n"+last_question+"\n\nCandidate answer:\n"+last_answer+"\n\nCurrent requested style: "+response_style_guidance(x.style)
  try:
   result=await complete_chat(provider,key,model,[{"role":"system","content":system},{"role":"user","content":user_prompt}],base)
   raw=result.get("answer","")
   questions=[]
   for line in raw.splitlines():
    value=line.strip()
-   value=re.sub(r"^(?:[-*]\\s*|\\d+[.)]\\s*)","",value).strip().strip('"')
+   value=re.sub(r"^(?:[-*]\s*|\\d+[.)]\s*)","",value).strip().strip('"')
    if value and value not in questions: questions.append(value)
   questions=questions[:3]
   if len(questions)<3: raise ValueError("The AI provider did not return three follow-up questions.")
