@@ -18,16 +18,22 @@ A secure Electron + React desktop client for the HELPU API.
     npm install
     npm run dev
 
-## Build installer
+## Build installers
+
+Windows:
 
     npm run desktop:build
 
-The installer is produced under release/. Configure the API server in the sign-in screen. The default points at the current HELPU beta.
+macOS (run on macOS):
+
+    npm run desktop:build:mac
+
+Installers are produced under release/. The macOS build produces DMG and ZIP packages for Intel and Apple Silicon. Signing/notarization requires Apple Developer credentials and is not enabled by default. Configure the API server in the sign-in screen. The default points at the current HELPU beta.
 
 ## Capture and privacy
 Audio capture starts only after the user clicks Microphone or Shared system audio and grants operating-system/browser permission. System audio depends on the selected source and OS support; the app reports when no audio track is provided. Screenshots are captured only after the user clicks Analyze screen and chooses a screen/window. No capture runs in the background. Audio and screenshot bytes are not saved by the desktop app; audio is sent to the configured transcription provider and screenshots to the configured vision provider.
 
 ## Current limitations
-- This is the desktop application foundation; signed installer, auto-update, macOS support, and automated end-to-end desktop tests are not yet completed.
+- macOS packaging is available through `npm run desktop:build:mac` and CI produces unsigned DMG/ZIP artifacts. Apple Developer signing and notarization credentials are required for trusted public distribution; this repository does not claim signed/notarized releases.
 - Live incremental transcription is not implemented; audio is transcribed after the user stops recording.
 - Floating assistant runs as a second app window; it does not yet inject or overlay content into third-party apps.
