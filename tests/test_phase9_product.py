@@ -103,7 +103,9 @@ def test_usage_and_billing_foundations_are_explicit_about_disabled_checkout():
     usage = asyncio.run(req("GET", "/api/v1/usage/summary", headers=headers))
     billing = asyncio.run(req("GET", "/api/v1/billing/overview", headers=headers))
     assert usage.status_code == 200
-    assert usage.json()["quota_enforced"] is False
+    assert usage.json()["quota_enforced"] is True
+    assert "ai_quota" in usage.json()
+    assert "audio_quota" in usage.json()
     assert billing.status_code == 200
     assert billing.json()["checkout_enabled"] is False
     assert billing.json()["invoices"] == []

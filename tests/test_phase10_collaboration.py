@@ -1,0 +1,102 @@
+import asyncio
+import uuid
+import httpx
+
+from helpu import app
+
+
+async def req(method, path, **kwargs):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.request(method, path, **kwargs)
+
+
+def auth():
+    email = f"phase10-{uuid.uuid4().hex}@example.com"
+    created = asyncio.run(req("POST", "/api/v1/auth/register", json={
+        "email": email, "full_name": "Phase Ten QA", "password": "correct-horse-battery"
+    }))
+    assert created.status_code == 201
+    return {"Authorization": "Bearer " + created.json()["access_token"]}, email
+
+
+def create_team(owner):
+    response = asyncio.run(req("POST", "/api/v1/teams", headers=owner, json={"name": "Phase Ten Team"}))
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def invite_member(owner, team_id, member, email, role="member"):
+    invite = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/invites", headers=owner, json={"email": email, "role": role}))
+    assert invite.status_code == 201
+    accepted = asyncio.run(req("POST", "/api/v1/teams/invites/accept", headers=member, json={"token": invite.json()["token"]}))
+    assert accepted.status_code == 200
+
+
+def test_team_shared_document_is_visible_to_members_but_not_added_to_personal_library():
+    owner, _ = auth()
+    member, email = auth()
+    team_id = create_team(owner)
+    invite_member(owner, team_id, member, email)
+    uploaded = asyncio.run(req("POST", "/api/v1/documents", headers=owner, files={"file": ("team-notes.txt", b"Private team engineering notes", "text/plain")}))
+    assert uploaded.status_code == 201
+    shared = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/documents/{uploaded.json()['id']}/share", headers=owner))
+    assert shared.status_code == 201
+    visible = asyncio.run(req("GET", f"/api/v1/teams/{team_id}/documents", headers=member))
+    personal = asyncio.run(req("GET", "/api/v1/documents", headers=member))
+    assert any(item["id"] == uploaded.json()["id"] for item in visible.json())
+    assert all(item["id"] != uploaded.json()["id"] for item in personal.json())
+
+
+def test_team_session_collaboration_persists_events_and_enforces_viewer_role():
+    owner, _ = auth()
+    editor, editor_email = auth()
+    viewer, viewer_email = auth()
+    team_id = create_team(owner)
+    invite_member(owner, team_id, editor, editor_email, "member")
+    invite_member(owner, team_id, viewer, viewer_email, "viewer")
+    session = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Shared interview", "session_type": "interview"}))
+    session_id = session.json()["id"]
+    shared = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/share?role=editor", headers=owner))
+    assert shared.status_code == 201
+    snapshot = asyncio.run(req("GET", f"/api/v1/teams/{team_id}/sessions/{session_id}", headers=editor))
+    assert snapshot.status_code == 200 and snapshot.json()["role"] == "editor"
+    posted = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/events", headers=editor, json={"event_type": "message", "content": "Let's review the system design."}))
+    assert posted.status_code == 201
+    viewer_denied = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/events", headers=viewer, json={"event_type": "message", "content": "Viewer must not edit."}))
+    assert viewer_denied.status_code == 403
+    events = asyncio.run(req("GET", f"/api/v1/teams/{team_id}/sessions/{session_id}/events", headers=owner))
+    assert events.status_code == 200
+    assert events.json()[0]["payload"]["content"] == "Let's review the system design."
+    assert asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/share?role=viewer", headers=owner)).status_code == 201
+    denied = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/events", headers=viewer, json={"content": "I should not be able to edit."}))
+    assert denied.status_code == 403
+
+
+def test_team_document_sharing_requires_admin_and_owner_of_document():
+    owner, _ = auth()
+    member, member_email = auth()
+    outsider, _ = auth()
+    team_id = create_team(owner)
+    invite_member(owner, team_id, member, member_email)
+    uploaded = asyncio.run(req("POST", "/api/v1/documents", headers=outsider, files={"file": ("private.txt", b"not shared", "text/plain")}))
+    denied = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/documents/{uploaded.json()['id']}/share", headers=owner))
+    assert denied.status_code == 404
+    assert asyncio.run(req("GET", f"/api/v1/teams/{team_id}/documents", headers=outsider)).status_code == 404
+
+
+def test_team_resource_shares_can_be_revoked():
+    owner, _ = auth()
+    member, email = auth()
+    team_id = create_team(owner)
+    invite_member(owner, team_id, member, email)
+    uploaded = asyncio.run(req("POST", "/api/v1/documents", headers=owner, files={"file": ("revoke.txt", b"Shared until revoked", "text/plain")}))
+    document_id = uploaded.json()["id"]
+    assert asyncio.run(req("POST", f"/api/v1/teams/{team_id}/documents/{document_id}/share", headers=owner)).status_code == 201
+    assert asyncio.run(req("DELETE", f"/api/v1/teams/{team_id}/documents/{document_id}/share", headers=owner)).status_code == 204
+    docs = asyncio.run(req("GET", f"/api/v1/teams/{team_id}/documents", headers=member))
+    assert all(item["id"] != document_id for item in docs.json())
+    session_id = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Revocable", "session_type": "interview"})).json()["id"]
+    assert asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/share?role=viewer", headers=owner)).status_code == 201
+    assert asyncio.run(req("DELETE", f"/api/v1/teams/{team_id}/sessions/{session_id}/share", headers=owner)).status_code == 204
+    assert asyncio.run(req("GET", f"/api/v1/teams/{team_id}/sessions/{session_id}", headers=member)).status_code == 404

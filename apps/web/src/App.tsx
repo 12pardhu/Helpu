@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import LandingPage from "./LandingPage";
 import {
-  Activity, AudioLines, BookOpen, BrainCircuit, Check, ChevronDown, CircleHelp,
+  Activity, AudioLines, BookOpen, BrainCircuit, Check, ChevronDown, CircleHelp, Users, Share2, MessageSquare,
   ClipboardList, FileText, Headphones, Pin, LayoutDashboard, LogOut, Menu, Mic,
   Monitor, Plus, RefreshCw, Search, Send, Settings, Shield, Sparkles, Trash2,
   Upload, UserRound, WandSparkles, X
@@ -14,7 +15,9 @@ type Resume = { id:number; filename:string; extracted:Record<string,unknown> };
 type Message = { role:string; content:string };
 type MeetingAction = { id:number; task:string; owner:string; due_date:string; status:"pending"|"in_progress"|"completed"; source_quote:string };
 type MeetingIntelligence = { session_id:number; transcript:string; executive_summary:string; key_points:string[]; decisions:string[]; risks:string[]; open_questions:string[]; follow_ups:string[]; action_items:MeetingAction[] };
-type Tab = "copilot"|"knowledge"|"resumes"|"history"|"analytics"|"settings"|"plans"|"admin";
+type TeamItem = {id:number;name:string;role:string;member_count:number};
+type TeamResource = {id:number;filename?:string;title?:string;session_type?:string;role?:string;owner_user_id?:number};
+type Tab = "copilot"|"knowledge"|"resumes"|"history"|"teams"|"analytics"|"settings"|"plans"|"admin";
 const API = (import.meta as any).env?.VITE_API_BASE || "/api/v1";
 const NAV_TRANSLATIONS:Record<string,Record<string,string>>={
   te:{"Copilot":"కోపైలట్","Knowledge base":"జ్ఞాన భాండారం","Resumes":"రెజ్యూమ్‌లు","Session history":"సెషన్ చరిత్ర","Analytics":"విశ్లేషణలు","Settings":"సెట్టింగ్‌లు","Plans":"ప్లాన్‌లు","Admin":"అడ్మిన్"},
@@ -85,6 +88,7 @@ export default function App() {
   const [password,setPassword]=useState("");
   const [fullName,setFullName]=useState("");
   const [register,setRegister]=useState(false);
+  const [showAuth,setShowAuth]=useState(false);
   const [sessions,setSessions]=useState<Session[]>([]);
   const [sessionId,setSessionId]=useState<number|null>(null);
   const [sessionType,setSessionType]=useState("interview");
@@ -107,18 +111,36 @@ export default function App() {
   const [resumes,setResumes]=useState<Resume[]>([]);
   const [resumeId,setResumeId]=useState<number|null>(null);
   const [analytics,setAnalytics]=useState<any>(null);
-  const [prefs,setPrefs]=useState<any>({theme:"dark",language:"en",retention_days:90,save_transcripts:true});
+  const [prefs,setPrefs]=useState<any>({theme:"light",language:"en",retention_days:90,save_transcripts:true});
   const [activeAssistant,setActiveAssistant]=useState("");
   const [assistantName,setAssistantName]=useState("");
   const [assistantDescription,setAssistantDescription]=useState("");
   const [assistantInstructions,setAssistantInstructions]=useState("");
   const [providers,setProviders]=useState<any>(null);
+  const [teams,setTeams]=useState<TeamItem[]>([]);
+  const [activeTeamId,setActiveTeamId]=useState<number|null>(null);
+  const [useTeamCredits,setUseTeamCredits]=useState(false);
+  const [useTeamContext,setUseTeamContext]=useState(false);
+  const [teamDocuments,setTeamDocuments]=useState<TeamResource[]>([]);
+  const [teamSessions,setTeamSessions]=useState<TeamResource[]>([]);
+  const [collabSession,setCollabSession]=useState<any>(null);
+  const [collabEvents,setCollabEvents]=useState<any[]>([]);
+  const [collabDraft,setCollabDraft]=useState("");
+  const collabSocket=useRef<WebSocket|null>(null);
+  const collabPollTimer=useRef<number|null>(null);
   const [plans,setPlans]=useState<any[]>([]);
   const [subscription,setSubscription]=useState<any>(null);
+  const [billingOverview,setBillingOverview]=useState<any>(null);
+  const [credits,setCredits]=useState<any>(null);
+  const [usageSummary,setUsageSummary]=useState<any>(null);
   const [adminUsers,setAdminUsers]=useState<any[]>([]);
   const [recording,setRecording]=useState(false);
   const [autoAnswer,setAutoAnswer]=useState(true);
   const [screenBusy,setScreenBusy]=useState(false);
+  const [continuousScreen,setContinuousScreen]=useState(false);
+  const screenStreamRef=useRef<MediaStream|null>(null);
+  const screenTimerRef=useRef<number|null>(null);
+  const screenFrameBusy=useRef(false);
   const [pinnedAnswer,setPinnedAnswer]=useState(()=>localStorage.getItem("helpu_pinned_answer")||"");
   const [showSetup,setShowSetup]=useState(()=>localStorage.getItem("helpu_setup_dismissed")!=="1");
   const recorder=useRef<MediaRecorder|null>(null);
@@ -133,21 +155,25 @@ export default function App() {
 
   async function loadCore() {
     const me=await api<User>("/auth/me"); setUser(me);
-    const [sess,docs,res,groups]=await Promise.all([
-      api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes"),api<CollectionItem[]>("/collections")
+    const [sess,docs,res,groups,teamRows]=await Promise.all([
+      api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes"),api<CollectionItem[]>("/collections"),api<TeamItem[]>("/teams")
     ]);
-    setSessions(sess); setDocuments(docs); setResumes(res); setCollections(groups);
+    setSessions(sess); setDocuments(docs); setResumes(res); setCollections(groups); setTeams(teamRows);
   }
   async function loadTab(target:Tab) {
     try {
+      if(target==="teams") {
+        const rows=await api<TeamItem[]>("/teams");setTeams(rows);
+        if(!activeTeamId&&rows.length)setActiveTeamId(rows[0].id);
+      }
       if(target==="analytics") setAnalytics(await api("/analytics/overview"));
       if(target==="settings") {
         const [s,p,m]=await Promise.all([api("/settings"),api("/ai/providers"),api("/auth/me")]);
         setPrefs(s.preferences||{}); setProviders(p); setFullName(m.full_name||"");
       }
       if(target==="plans") {
-        const [p,s]=await Promise.all([api("/subscription/plans"),api("/subscription/status")]);
-        setPlans(p.plans||[]); setSubscription(s);
+        const [p,s,b,c,u]=await Promise.all([api("/subscription/plans"),api("/subscription/status"),api("/billing/overview"),api("/billing/credits"),api("/usage/summary")]);
+        setPlans(p.plans||[]); setSubscription(s);setBillingOverview(b);setCredits(c);setUsageSummary(u);
       }
       if(target==="admin") {
         const [a,u]=await Promise.all([api("/admin/overview"),api("/admin/users")]);
@@ -157,6 +183,8 @@ export default function App() {
   }
   useEffect(()=>{ if(accessToken) loadCore().catch(()=>{accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh")}); },[]);
   useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
+  useEffect(()=>{if(user&&tab==="teams"&&activeTeamId)loadTeamWorkspace(activeTeamId);},[activeTeamId,tab,user]);
+  useEffect(()=>()=>{collabSocket.current?.close();if(collabPollTimer.current!==null)window.clearInterval(collabPollTimer.current);},[]);
   useEffect(()=>{
     const theme=prefs.theme||"dark";
     const resolved=theme==="system"?(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):theme;
@@ -185,6 +213,8 @@ export default function App() {
     try {if(refreshToken) await fetch(API+"/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({refresh_token:refreshToken})})}catch{}
     accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh");
     if(liveSocket.current) await stopLiveAudio();
+    collabSocket.current?.close();collabSocket.current=null;if(collabPollTimer.current!==null){window.clearInterval(collabPollTimer.current);collabPollTimer.current=null;}
+    setCollabSession(null);setCollabEvents([]);
     setUser(null);setSessions([]);setMessages([]);setSessionId(null);setTab("copilot");
   }
   async function refreshSessions() {
@@ -219,6 +249,101 @@ export default function App() {
       catch { window.prompt("Copy this read-only share link (expires in 7 days):",result.url); }
     } catch(e:any) { setError(e.message); }
   }
+  async function purchaseCredits(teamId?:number) {
+    try {
+      const result=await api<any>("/billing/checkout",{method:"POST",body:JSON.stringify(teamId?{team_id:teamId}:{})});
+      if(!result.checkout_url)throw new Error("Payment provider did not return a checkout URL.");
+      window.location.assign(result.checkout_url);
+    }catch(e:any){setError(e.message)}
+  }
+  async function loadTeamWorkspace(teamId:number) {
+    try {
+      const [docs,shared]=await Promise.all([api<TeamResource[]>("/teams/"+teamId+"/documents"),api<TeamResource[]>("/teams/"+teamId+"/sessions")]);
+      setTeamDocuments(docs);setTeamSessions(shared);
+    } catch(e:any){setError(e.message)}
+  }
+  async function createTeam() {
+    const name=window.prompt("Team or organization name:");if(!name?.trim())return;
+    try{const row=await api<TeamItem>("/teams",{method:"POST",body:JSON.stringify({name:name.trim()})});setTeams(await api<TeamItem[]>("/teams"));setActiveTeamId(row.id);setStatus("Team workspace created.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function inviteTeamMember() {
+    if(!activeTeamId)return;
+    const email=window.prompt("Invite member email:");if(!email?.trim())return;
+    const role=window.prompt("Role: member or viewer","member")||"member";
+    try {
+      const result=await api<any>("/teams/"+activeTeamId+"/invites",{method:"POST",body:JSON.stringify({email:email.trim(),role})});
+      try{await navigator.clipboard.writeText(result.token);setStatus("Invite token copied. Email delivery is not configured; share this token with the invited account.");}
+      catch{window.prompt("Share this one-time invitation token securely:",result.token);}
+    }catch(e:any){setError(e.message)}
+  }
+  async function acceptTeamInvite() {
+    const token=window.prompt("Paste the one-time team invitation token:");if(!token?.trim())return;
+    try{const result=await api<any>("/teams/invites/accept",{method:"POST",body:JSON.stringify({token:token.trim()})});setTeams(await api<TeamItem[]>("/teams"));setActiveTeamId(result.team_id);setStatus("Joined team workspace.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function unshareTeamDocument(documentId:number) {
+    if(!activeTeamId||!confirm("Remove this document from the team workspace?"))return;
+    try{await api("/teams/"+activeTeamId+"/documents/"+documentId+"/share",{method:"DELETE"});await loadTeamWorkspace(activeTeamId);setStatus("Document access revoked.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function unshareTeamSession(sessionId:number) {
+    if(!activeTeamId||!confirm("Revoke team access to this session?"))return;
+    try{await api("/teams/"+activeTeamId+"/sessions/"+sessionId+"/share",{method:"DELETE"});await loadTeamWorkspace(activeTeamId);if(collabSession?.session_id===sessionId){collabSocket.current?.close();collabSocket.current=null;if(collabPollTimer.current!==null){window.clearInterval(collabPollTimer.current);collabPollTimer.current=null;}setCollabSession(null);setCollabEvents([]);}setStatus("Session sharing revoked.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function shareTeamDocument() {
+    if(!activeTeamId)return;
+    const raw=window.prompt("Enter the ID of a document from your personal Knowledge base:");if(!raw)return;
+    try{await api("/teams/"+activeTeamId+"/documents/"+Number(raw)+"/share",{method:"POST"});await loadTeamWorkspace(activeTeamId);setStatus("Document shared with the team.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function shareTeamSession() {
+    if(!activeTeamId)return;
+    const raw=window.prompt("Enter the ID of a session from your Session history:");if(!raw)return;
+    const role=window.prompt("Team session access: viewer or editor","viewer")||"viewer";
+    try{await api("/teams/"+activeTeamId+"/sessions/"+Number(raw)+"/share?role="+encodeURIComponent(role),{method:"POST"});await loadTeamWorkspace(activeTeamId);setStatus("Session shared with the team.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function openTeamCollaboration(teamId:number,sessionId:number) {
+    try {
+      const [snapshot,events]=await Promise.all([api<any>("/teams/"+teamId+"/sessions/"+sessionId),api<any[]>("/teams/"+teamId+"/sessions/"+sessionId+"/events")]);
+      collabSocket.current?.close();if(collabPollTimer.current!==null)window.clearInterval(collabPollTimer.current);setCollabSession({...snapshot,team_id:teamId});setCollabEvents(events);
+      const endpoint=new URL(API,window.location.origin);endpoint.pathname=endpoint.pathname.replace(/\/+$/,"")+"/ws/teams/"+teamId+"/sessions/"+sessionId;endpoint.protocol=endpoint.protocol==="https:"?"wss:":"ws:";
+      const socket=new WebSocket(endpoint.toString());collabSocket.current=socket;
+      socket.onopen=()=>socket.send(JSON.stringify({token:accessToken,after_id:events.length?events[events.length-1].id:0}));
+      socket.onmessage=event=>{try{const item=JSON.parse(event.data);if(item.type==="ready"){setStatus("Connected to shared team session.");return;}if(item.id)setCollabEvents(old=>old.some(row=>row.id===item.id)?old:[...old,item]);else if(item.type==="error")setError(item.message);}catch{setError("Unreadable collaboration event.");}};
+      socket.onerror=()=>setError("Team collaboration connection failed. Refresh the session to reconnect.");
+      socket.onclose=()=>{if(collabSocket.current===socket)collabSocket.current=null;};
+      let cursor=events.length?events[events.length-1].id:0;
+      collabPollTimer.current=window.setInterval(async()=>{
+        try {
+          const newer=await api<any[]>("/teams/"+teamId+"/sessions/"+sessionId+"/events?after_id="+cursor);
+          if(newer.length){cursor=newer[newer.length-1].id;setCollabEvents(old=>{const known=new Set(old.map(row=>row.id));return [...old,...newer.filter(row=>!known.has(row.id))];});}
+        }catch{/* websocket remains available; retry on the next poll */}
+      },5000);
+    }catch(e:any){setError(e.message)}
+  }
+  async function useTeamSession(teamId:number,sessionId:number) {
+    try {
+      const snapshot=await api<any>("/teams/"+teamId+"/sessions/"+sessionId);
+      if(snapshot.role!=="editor"){setError("This shared session is read-only. Ask a team owner for editor access.");return;}
+      setSessionId(sessionId);setSessionType(snapshot.session_type||"interview");setMode(snapshot.session_type||"interview");setMessages(snapshot.messages||[]);setActiveTeamId(teamId);setUseTeamContext(true);setTab("copilot");setStatus("Shared team session opened in Copilot. Team-shared documents are available as context.");
+    }catch(e:any){setError(e.message)}
+  }
+  async function sendCollaborationMessage() {
+    if(!collabSession||!collabDraft.trim())return;
+    const content=collabDraft.trim();
+    try {
+      if(collabSocket.current?.readyState===WebSocket.OPEN)collabSocket.current.send(JSON.stringify({type:"message",content}));
+      else {
+        const result=await api<any>("/teams/"+collabSession.team_id+"/sessions/"+collabSession.session_id+"/events",{method:"POST",body:JSON.stringify({event_type:"message",content})});
+        setCollabEvents(old=>[...old,result]);
+      }
+      setCollabDraft("");
+    }catch(e:any){setError(e.message)}
+  }
+
   async function exportSessions() {
     const data=await api("/export/sessions");
     const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
@@ -257,7 +382,7 @@ export default function App() {
     setBusy(true);setAnswer("");setError("");
     try {
       const active=sessionId&&sessionType===mode?sessionId:await createSession(mode);
-      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined});
+      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",team_id:useTeamContext&&activeTeamId?activeTeamId:undefined,resume_id:resumeId,assistant_id:activeAssistant||undefined});
       setAnswer(result||"No response returned.");setPrompt("");setFollowUpQuestions([]);
       if(prefs.save_transcripts!==false) {
         const saved=await api<any>("/sessions/"+active);
@@ -325,7 +450,7 @@ export default function App() {
     setBusy(true);setAnswer("");setError("");
     try {
       const id=sessionId&&sessionType==="meeting"?sessionId:await createSession("meeting");
-      const result=await api<{summary:string;analysis:MeetingIntelligence}>("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript,session_id:id})});
+      const result=await api<{summary:string;analysis:MeetingIntelligence}>("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript,session_id:id,team_id:useTeamContext&&activeTeamId?activeTeamId:undefined})});
       setMeetingInsight(result.analysis);setMeetingTranscript(transcript);setAnswer("");setPrompt("");await refreshSessions();setStatus("Meeting intelligence saved. Review decisions and track follow-ups below.");
     } catch(e:any){setError(e.message)} finally{setBusy(false)}
   }
@@ -399,7 +524,7 @@ export default function App() {
           catch { setError("Could not send an audio segment. Check your connection."); }
         }
       };
-      socket.onopen=()=>socket.send(JSON.stringify({token:accessToken}));
+      socket.onopen=()=>socket.send(JSON.stringify({token:accessToken,team_id:useTeamCredits&&activeTeamId?activeTeamId:undefined}));
       socket.onmessage=event=>{
         try {
           const item=JSON.parse(event.data);
@@ -425,7 +550,7 @@ export default function App() {
                   const context=liveTranscript.current.slice(-6).join("\n");
                   await streamAnswer({
                     prompt:"Answer this detected interviewer question using the recent conversation context. Answer only the question and do not invent personal experience.\nQuestion: "+item.text+"\nRecent conversation:\n"+context,
-                    mode,style,session_id:activeId,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined
+                    mode,style,session_id:activeId,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",team_id:useTeamContext&&activeTeamId?activeTeamId:undefined,resume_id:resumeId,assistant_id:activeAssistant||undefined
                   });
                   setStatus("Interview answer ready · continue when the next question is asked.");
                   await refreshSessions();
@@ -487,9 +612,51 @@ export default function App() {
       const canvas=document.createElement("canvas");canvas.width=video.videoWidth;canvas.height=video.videoHeight;
       canvas.getContext("2d")?.drawImage(video,0,0);stream.getTracks().forEach(t=>t.stop());
       const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Could not capture screenshot")),"image/png"));
-      const form=new FormData();form.append("file",blob,"screen.png");form.append("question",prompt||"Extract visible text and explain the screen.");
+      const form=new FormData();form.append("file",blob,"screen.png");form.append("question",prompt||"Extract visible text and explain the screen.");if(sessionId)form.append("session_id",String(sessionId));if(useTeamContext&&activeTeamId)form.append("team_id",String(activeTeamId));
       const result=await api("/screen/analyze",{method:"POST",body:form});setAnswer(result.analysis);setStatus("Screenshot analyzed.");
     }catch(e:any){setError(e.message)}finally{setScreenBusy(false)}
+  }
+  async function stopContinuousScreen() {
+    if(screenTimerRef.current!==null){window.clearInterval(screenTimerRef.current);screenTimerRef.current=null;}
+    const active=screenStreamRef.current;screenStreamRef.current=null;
+    active?.getTracks().forEach(track=>track.stop());
+    setContinuousScreen(false);
+    setStatus("Continuous screen understanding stopped. No more frames will be sent.");
+  }
+  async function startContinuousScreen() {
+    if(continuousScreen||screenStreamRef.current)return;
+    let active:MediaStream|null=null;
+    try {
+      active=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:2,max:5}},audio:false});
+      const track=active.getVideoTracks()[0];
+      if(!track)throw new Error("The selected screen/window did not provide a video track.");
+      const video=document.createElement("video");video.muted=true;video.playsInline=true;video.srcObject=active;
+      await video.play();
+      screenStreamRef.current=active;
+      track.addEventListener("ended",()=>{if(screenStreamRef.current===active)void stopContinuousScreen();},{once:true});
+      setContinuousScreen(true);
+      setStatus("Continuous screen understanding is ON. HELPU sends a reduced screenshot every 8 seconds while this visible session is active.");
+      const captureFrame=async()=>{
+        if(screenFrameBusy.current||screenStreamRef.current!==active||video.readyState<2)return;
+        screenFrameBusy.current=true;
+        try {
+          const scale=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));
+          const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+          canvas.getContext("2d")?.drawImage(video,0,0,canvas.width,canvas.height);
+          const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error("Could not capture a screen frame.")),"image/jpeg",0.62));
+          const form=new FormData();form.append("file",blob,"screen-frame.jpg");form.append("question","Review this newly selected screen frame. Identify visible changes, active questions, errors, or code relevant to the current Copilot session. Report only what is visible.");form.append("continuous","true");if(sessionId)form.append("session_id",String(sessionId));if(useTeamContext&&activeTeamId)form.append("team_id",String(activeTeamId));
+          const result=await api("/screen/analyze",{method:"POST",body:form});
+          if(screenStreamRef.current===active){setAnswer(result.analysis);setStatus("Continuous screen updated · next frame in 8 seconds. Select Stop screen to end sharing.");}
+        } catch(error:any) {
+          if(screenStreamRef.current===active){setError("Continuous screen: "+readableError(error?.message??error));void stopContinuousScreen();}
+        } finally {screenFrameBusy.current=false;}
+      };
+      await captureFrame();
+      if(screenStreamRef.current===active)screenTimerRef.current=window.setInterval(()=>{void captureFrame();},8000);
+    } catch(error:any) {
+      active?.getTracks().forEach(track=>track.stop());
+      screenStreamRef.current=null;setContinuousScreen(false);setError(readableError(error?.message??error));
+    }
   }
   function addCustomAssistant() {
     const name=assistantName.trim(),instructions=assistantInstructions.trim();
@@ -525,6 +692,8 @@ export default function App() {
     try{await api("/admin/users/"+id+"/plan",{method:"PATCH",body:JSON.stringify({plan:el.value})});setAdminUsers((await api("/admin/users")).users)}catch(e:any){setError(e.message)}
   }
 
+  if(!user&&!showAuth) return <LandingPage onGetStarted={()=>{setRegister(true);setShowAuth(true)}} onSignIn={()=>{setRegister(false);setShowAuth(true)}} />;
+
   if(!user) return <div className="auth-screen">
     <div className="auth-card">
       <div className="brand-mark"><BrainCircuit size={25}/></div>
@@ -536,7 +705,7 @@ export default function App() {
         <input value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="Password (10+ characters)" onKeyDown={e=>e.key==="Enter"&&authenticate()}/>
         <button className="primary full" disabled={busy||!email||!password||(register&&!fullName)} onClick={authenticate}>{busy?"Please wait…":register?"Create account":"Sign in"}</button>
       </div>
-      <div className="auth-actions"><button onClick={()=>setRegister(!register)}>{register?"Already have an account? Sign in":"Create an account"}</button><button onClick={forgotPassword}>Forgot password?</button><button onClick={resendVerification}>Resend verification</button></div>
+      <div className="auth-actions"><button onClick={()=>{setShowAuth(false);setRegister(false)}}>Back to HELPU home</button><button onClick={()=>setRegister(!register)}>{register?"Already have an account? Sign in":"Create an account"}</button><button onClick={forgotPassword}>Forgot password?</button><button onClick={resendVerification}>Resend verification</button></div>
       {error&&<div className="alert error">{error}</div>}{status&&<div className="alert success">{status}</div>}
       <div className="auth-foot">Free beta · No payment details required</div>
     </div>
@@ -545,7 +714,7 @@ export default function App() {
   const nav:{id:Tab;label:string;icon:any}[]=[
     {id:"copilot",label:"Copilot",icon:Sparkles},{id:"knowledge",label:"Knowledge base",icon:BookOpen},
     {id:"resumes",label:"Resumes",icon:FileText},{id:"history",label:"Session history",icon:ClipboardList},
-    {id:"analytics",label:"Analytics",icon:Activity},{id:"settings",label:"Settings",icon:Settings},
+    {id:"teams",label:"Teams & collaboration",icon:Users},{id:"analytics",label:"Analytics",icon:Activity},{id:"settings",label:"Settings",icon:Settings},
     {id:"plans",label:"Plans",icon:Shield}
   ];
   if(user.role==="admin"||user.role==="super_admin")nav.push({id:"admin",label:"Admin",icon:Shield});
@@ -583,8 +752,8 @@ export default function App() {
           <div className="prompt-area interview-composer">
             <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={mode==="meeting"?"Paste or review the meeting transcript. HELPU will extract decisions, risks and trackable actions…":"Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"}/>
             <div className="prompt-tools">
-              <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>
-              <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
+              <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>{activeTeamId&&<><label className="live-auto-toggle"><input type="checkbox" checked={useTeamContext} onChange={e=>setUseTeamContext(e.target.checked)}/> Use team knowledge/session</label><label className="live-auto-toggle"><input type="checkbox" checked={useTeamCredits} onChange={e=>setUseTeamCredits(e.target.checked)}/> Use team audio credits</label></>}
+              <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{continuousScreen?<button className="danger" onClick={stopContinuousScreen}><Monitor size={15}/> Stop screen</button>:<button className="secondary" onClick={startContinuousScreen} disabled={recording||screenBusy}><Monitor size={15}/> Continuous screen</button>}{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
             </div>
             <div className="prompt-tools">
               <div className="doc-select"><span>Use as interview context:</span>{activeCollectionId?<label><input type="checkbox" checked readOnly/>{activeCollectionId==="__unassigned__"?"All unassigned documents":collections.find(x=>String(x.id)===activeCollectionId)?.name+" · all documents"}</label>:documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
@@ -624,6 +793,15 @@ export default function App() {
 
       {tab==="history"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR WORK</span><h3>Session history</h3></div><button className="secondary" onClick={exportSessions}>Export sessions</button></div><div className="filter-row"><div className="search-input"><Search size={16}/><input value={sessionSearch} onChange={e=>setSessionSearch(e.target.value)} placeholder="Search session titles"/></div><select value={sessionFilter} onChange={e=>setSessionFilter(e.target.value)}><option value="">All types</option><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select><button className="secondary" onClick={refreshSessions}>Search</button></div><div className="resource-list">{sessions.map(s=><div className="resource-row" key={s.id}><div className="file-icon"><ClipboardList size={18}/></div><div className="resource-meta"><b>{s.title}</b><small>{s.session_type} · {new Date(s.created_at).toLocaleString()}</small></div><button className="secondary" onClick={()=>openSession(s.id)}>Open</button><button className="secondary" onClick={()=>shareSession(s.id)}>Share</button><button className="icon-btn" onClick={()=>renameSession(s.id)}>Rename</button><button className="icon-btn danger-icon" onClick={()=>deleteSession(s.id)}><Trash2 size={16}/></button></div>)}</div></section>}
 
+      {tab==="teams"&&<section className="panel page-panel">
+        <div className="panel-head"><div><span className="eyebrow">SHARED WORKSPACE</span><h3>Teams & collaboration</h3><p className="muted">Share selected documents and sessions with team members. Access is controlled by team membership and session role.</p></div><div><button className="secondary" onClick={acceptTeamInvite}>Accept invite</button> <button className="primary" onClick={createTeam}><Plus size={16}/> Create team</button></div></div>
+        <div className="controls-row"><label>Team workspace<select value={activeTeamId||""} onChange={e=>setActiveTeamId(e.target.value?Number(e.target.value):null)}><option value="">Select a team</option>{teams.map(team=><option key={team.id} value={team.id}>{team.name} · {team.role}</option>)}</select></label>{activeTeamId&&<><button className="secondary" onClick={inviteTeamMember}>Invite member</button><button className="secondary" onClick={shareTeamDocument}><Share2 size={14}/> Share document</button><button className="secondary" onClick={shareTeamSession}><Share2 size={14}/> Share session</button></>}</div>
+        {activeTeamId?<>
+          <div className="collection-grid"><div className="collection-card"><b>Shared documents</b><small>{teamDocuments.length} resources</small>{teamDocuments.map(doc=><div className="resource-row" key={doc.id}><span>{doc.filename} · ID {doc.id}</span><button className="text-btn danger-text" onClick={()=>unshareTeamDocument(doc.id)}>Unshare</button></div>)}</div><div className="collection-card"><b>Shared sessions</b><small>{teamSessions.length} sessions</small>{teamSessions.map(sess=><div className="quick-item" key={sess.id}><span><b>{sess.title}</b><small>{sess.session_type} · {sess.role} · #{sess.id}</small></span><div><button className="text-btn" onClick={()=>openTeamCollaboration(activeTeamId,sess.id)}>Collaborate</button>{sess.role==="editor"&&<><button className="text-btn" onClick={()=>useTeamSession(activeTeamId,sess.id)}>Use in Copilot</button><button className="text-btn danger-text" onClick={()=>unshareTeamSession(sess.id)}>Unshare</button></>}</div></div>)}</div></div>
+          {collabSession&&collabSession.team_id===activeTeamId&&<div className="panel assistant-manager"><div className="panel-head"><div><span className="eyebrow">LIVE COLLABORATION</span><h3>{collabSession.title}</h3></div><span className="plan-pill">{collabSession.role}</span></div><div className="message-history">{(collabSession.messages||[]).map((message:any)=><div className={"message "+message.role} key={"session-"+message.id}><b>{message.role==="assistant"?"HELPU":"Session history"}</b><p>{message.content}</p></div>)}{collabEvents.map((event:any)=><div className="message user" key={event.id||event.created_at}><b>Member {event.actor_user_id||"Activity"}</b>{event.payload?.prompt&&<p>Question: {event.payload.prompt}</p>}<p>{event.payload?.content||event.payload?.answer||event.type}</p></div>)}{!collabEvents.length&&!(collabSession.messages||[]).length&&<p className="muted">No collaboration messages yet.</p>}</div><div className="prompt-area"><textarea value={collabDraft} onChange={e=>setCollabDraft(e.target.value)} placeholder={collabSession.read_only?"This shared session is read-only.":"Write a message to the team…"} disabled={collabSession.read_only}/><button className="primary" onClick={sendCollaborationMessage} disabled={collabSession.read_only||!collabDraft.trim()}>Send to team</button></div></div>}
+        </>:<div className="empty-state"><Users size={30}/><b>No team selected</b><span>Create a team workspace to share documents and collaborate on sessions.</span></div>}
+      </section>}
+
       {tab==="analytics"&&<section className="page-panel"><div className="stats-grid">{[
         ["Sessions",analytics?.total_sessions??"—"],["AI requests",analytics?.ai_requests??"—"],["Input tokens",analytics?.input_tokens??"—"],["Output tokens",analytics?.output_tokens??"—"]
       ].map(([label,value])=><div className="panel stat-card" key={label}><span>{label}</span><b>{value}</b></div>)}</div><div className="panel"><h3>Requests by category</h3><pre>{JSON.stringify(analytics?.requests_by_category||{},null,2)}</pre><h3>Requests by model</h3><pre>{JSON.stringify(analytics?.requests_by_model||{},null,2)}</pre><h3>Daily activity</h3><pre>{JSON.stringify(analytics?.daily_activity||{},null,2)}</pre><h3>Monthly activity</h3><pre>{JSON.stringify(analytics?.monthly_activity||{},null,2)}</pre></div></section>}
@@ -632,7 +810,7 @@ export default function App() {
 <label>Appearance<select value={prefs.theme||"dark"} onChange={e=>setPrefs({...prefs,theme:e.target.value})}><option value="dark">Dark</option><option value="light">Light</option><option value="system">Follow system</option></select></label>
 <label>Interface language<select value={prefs.language||"en"} onChange={e=>setPrefs({...prefs,language:e.target.value})}><option value="en">English</option><option value="te">తెలుగు (Telugu)</option><option value="es">Español (Spanish)</option></select></label><div className="settings-action"><button className="secondary" onClick={saveProfile}>Save profile</button></div><label>Preferred AI model<select value={prefs.preferred_ai_model||providers?.chat?.model||""} onChange={e=>setPrefs({...prefs,preferred_ai_model:e.target.value})}>{(providers?.chat?.allowed_models||[providers?.chat?.model].filter(Boolean)).map((m:string)=><option key={m} value={m}>{m}</option>)}</select></label><label>Transcript retention<select value={prefs.retention_days||90} onChange={e=>setPrefs({...prefs,retention_days:Number(e.target.value)})}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={180}>180 days</option><option value={365}>1 year</option></select></label><label className="check-setting"><input type="checkbox" checked={prefs.save_transcripts!==false} onChange={e=>setPrefs({...prefs,save_transcripts:e.target.checked})}/> Save copilot transcripts in session history</label><div className="settings-action"><button className="primary" onClick={saveSettings}>Save preferences</button></div></div><div className="panel assistant-manager"><div className="eyebrow">PERSONAL WORKFLOWS</div><h3>Custom AI assistants</h3><p className="muted">Create reusable instructions for interview coaching, coding reviews, meeting notes or other repeatable tasks. Profiles are private to your account.</p><div className="settings-grid"><label>Assistant name<input value={assistantName} onChange={e=>setAssistantName(e.target.value)} placeholder="e.g. Senior Java Interview Coach"/></label><label>Short description<input value={assistantDescription} onChange={e=>setAssistantDescription(e.target.value)} placeholder="What this assistant specializes in"/></label><label className="wide">Instructions<textarea value={assistantInstructions} onChange={e=>setAssistantInstructions(e.target.value)} maxLength={2000} placeholder="Describe its role, response structure, tone and constraints. Do not include secrets."/></label><div className="settings-action"><button className="secondary" onClick={addCustomAssistant}>Add assistant</button></div></div><div className="assistant-list">{(prefs.custom_assistants||[]).map((item:any)=><div className="provider-card" key={item.id}><b>{item.name}</b><span>{item.description||"Custom workflow"}</span><small>{item.instructions.length} / 2000 instruction characters</small><button className="danger" onClick={()=>removeCustomAssistant(item.id)}>Remove</button></div>)}</div><div className="settings-action"><button className="primary" onClick={saveSettings}>Save assistants and preferences</button></div></div><div className="provider-grid"><div className="provider-card"><b>Chat provider</b><span>{providers?.chat?.provider||"—"}</span><small>{providers?.chat?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Speech-to-text</b><span>{providers?.transcription?.provider||"—"}</span><small>{providers?.transcription?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Screen vision</b><span>{providers?.vision?.model||"—"}</span><small>{providers?.vision?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Document embeddings</b><span>{providers?.embeddings?.model||"—"}</span><small>{providers?.embeddings?.configured?"API key configured":"API key missing"}</small></div></div><div className="danger-zone"><h3>Security</h3><label>Current password<input id="currentPassword" type="password" placeholder="Current password"/></label><label>New password<input id="newPassword" type="password" placeholder="New password (10+ characters)"/></label><button className="secondary" onClick={changePassword}>Change password</button><hr/><button className="danger" onClick={deleteAccount}>Delete my account</button></div></section>}
 
-      {tab==="plans"&&<section className="page-panel"><div className="panel current-plan"><span className="eyebrow">YOUR SUBSCRIPTION</span><h3>{subscription?.plan?.toUpperCase()||user.plan?.toUpperCase()} plan</h3><p>{subscription?.status||"active"} · No payment method required for beta</p></div><div className="plan-grid">{plans.map(p=><div className="panel plan-card" key={p.id}><span className="eyebrow">{p.status}</span><h3>{p.name}</h3><p>{p.id==="free"?"Available during product validation.": "Planned for a future paid release."}</p>{(p.features||[]).map((f:string)=><div className="feature-line" key={f}><Check size={14}/>{f}</div>)}</div>)}</div><p className="muted">Checkout, billing and paid entitlements are not enabled in this beta.</p></section>}
+      {tab==="plans"&&<section className="page-panel"><div className="panel current-plan"><span className="eyebrow">YOUR SUBSCRIPTION</span><h3>{subscription?.plan?.toUpperCase()||user.plan?.toUpperCase()} plan</h3><p>{subscription?.status||"active"} · {billingOverview?.checkout_enabled?"Stripe checkout configured":"Payment checkout not configured"}</p></div><div className="stats-grid"><div className="panel stat-card"><span>AI requests this month</span><b>{usageSummary?.ai_quota?.used_requests??usageSummary?.request_count??0} / {usageSummary?.ai_quota?.limit_requests??"—"}</b><small>{usageSummary?.ai_quota?.remaining_requests??"—"} remaining</small></div><div className="panel stat-card"><span>Audio trial minutes used</span><b>{Math.ceil((usageSummary?.audio_quota?.used_seconds||0)/60)} / {Math.floor((usageSummary?.audio_quota?.limit_seconds||0)/60)}</b><small>{Math.floor((usageSummary?.audio_quota?.remaining_seconds||0)/60)} trial minutes remaining</small></div><div className="panel stat-card"><span>Personal audio credits</span><b>{Math.floor((credits?.personal_credit_seconds||0)/60)} min</b><small>Purchased pay-as-you-go balance</small></div></div><div className="row-actions"><button className="primary" disabled={!billingOverview?.checkout_enabled} onClick={()=>purchaseCredits()}>Buy personal audio credits</button>{activeTeamId&&<button className="secondary" disabled={!billingOverview?.checkout_enabled||!["owner","admin"].includes(teams.find(t=>t.id===activeTeamId)?.role||"")} onClick={()=>purchaseCredits(activeTeamId)}>Buy team credits</button>}<button className="secondary" onClick={()=>loadTab("plans")}>Refresh usage</button></div><div className="plan-grid">{plans.map(p=><div className="panel plan-card" key={p.id}><span className="eyebrow">{p.status}</span><h3>{p.name}</h3><p>{p.id==="free"?"Includes a configurable monthly AI request allowance and audio trial.": "Higher usage allowances can be configured by the workspace owner."}</p>{(p.features||[]).map((f:string)=><div className="feature-line" key={f}><Check size={14}/>{f}</div>)}</div>)}</div>{!billingOverview?.checkout_enabled&&<p className="muted">Usage quotas are enforced. Paid checkout remains disabled until Stripe secret, credit price and webhook signing secret are configured.</p>}</section>}
 
       {tab==="admin"&&<section className="panel page-panel"><span className="eyebrow">ADMINISTRATION</span><h3>System overview</h3><div className="stats-grid"><div className="panel stat-card"><span>Users</span><b>{analytics?.users??"—"}</b></div><div className="panel stat-card"><span>Sessions</span><b>{analytics?.sessions??"—"}</b></div><div className="panel stat-card"><span>AI requests</span><b>{analytics?.ai_requests??"—"}</b></div></div><h3>User management</h3><div className="resource-list">{adminUsers.map(u=><div className="resource-row" key={u.id}><div className="resource-meta"><b>{u.full_name||u.email}</b><small>{u.email} · {u.status}</small></div><select id={"plan-"+u.id} defaultValue={u.plan}><option value="free">Free</option><option value="pro">Pro</option><option value="premium">Premium</option></select><button className="secondary" disabled={user.role!=="super_admin"} onClick={()=>updatePlan(u.id)}>Update</button></div>)}</div>{user.role!=="super_admin"&&<p className="muted">Only super administrators can change plan assignments.</p>}</section>}
       <footer>HELPU beta · AI responses may be inaccurate. Verify important information before acting. <span className="shortcut-hint">Shortcuts: Ctrl/⌘ + Enter to send · Ctrl/⌘ + Shift + N for a new session</span></footer>
