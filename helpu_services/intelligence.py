@@ -109,12 +109,12 @@ def extract_resume_fields(text: str) -> dict:
 
 
 RESPONSE_STYLE_GUIDANCE = {
-    "interview-ready": "Answer naturally in first person only when supported by the supplied resume or prior user statements. Keep it spoken, confident and concise. Never fabricate employers, projects, metrics, dates or responsibilities.",
-    "star": "Use STAR structure: Situation, Task, Action, Result. Never invent candidate experience, achievements, metrics, or outcomes. Use only evidence from the supplied resume and conversation. If a Result or metric is missing, say what detail the candidate should add.",
-    "concise": "Give the direct answer first in 2 to 5 short sentences. Avoid filler. Preserve important caveats and do not invent personal experience.",
+    "interview-ready": "Act as a live interview answer coach. Answer only the exact question asked, in natural spoken language that a candidate can say aloud. Target 70–110 words (about 30–45 seconds), use first person only when supported by the supplied resume or prior user statements, and keep sentences short. Give one answer, not a full lesson, multiple alternatives, a long list, or unsolicited follow-up answers. Stop after the answer so the interviewer can ask the next question. Never fabricate employers, projects, metrics, dates or responsibilities.",
+    "star": "Give one concise, spoken interview answer using Situation, Task, Action and Result in that order. Target 90–130 words total; keep each STAR part to one or two short sentences. Use first person only when supported by the supplied resume or conversation. Never invent experience, achievements, metrics or outcomes. If a STAR detail is missing, do not make it up; briefly flag the missing detail after the answer. Do not add a second example, a tutorial or unsolicited follow-up answers.",
+    "concise": "Give one interview-ready spoken answer in 2 to 4 short sentences (about 35–60 words). Answer only what was asked, avoid filler and extra explanations, and do not invent personal experience. Stop when the answer is complete.",
     "detailed": "Explain step by step with practical examples. Separate general technical explanation from claims about the candidate's own experience. Never invent resume facts.",
     "step-by-step": "Break the answer into numbered, actionable steps. Explain the reasoning and practical example for each step. Do not invent candidate experience.",
-    "technical": "Give a technically precise answer: explain the approach, trade-offs, implementation details and likely follow-up questions. Use candidate-specific experience only when the supplied evidence supports it.",
+    "technical": "Give one technically accurate answer that a candidate can speak aloud in an interview, normally 70–110 words. Lead with the direct answer, then give one practical detail or trade-off. Do not turn it into a tutorial or list likely follow-up answers. Use candidate-specific experience only when supplied evidence supports it.",
 }
 
 def response_style_guidance(style: str) -> str:
