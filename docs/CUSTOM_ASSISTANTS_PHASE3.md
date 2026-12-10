@@ -27,3 +27,7 @@ Custom instructions are additional user preferences. They do not override HELPU'
 - Public assistant marketplace or sharing profiles between accounts.
 - Tool execution or external actions triggered by custom instructions.
 - Per-assistant model/API key configuration.
+
+
+## Build note
+The backend prompt assembly keeps the custom assistant guidance on a separate Python statement; CI validates syntax before running the API tests.
