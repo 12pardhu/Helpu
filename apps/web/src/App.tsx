@@ -211,6 +211,8 @@ export default function App() {
     try {if(refreshToken) await fetch(API+"/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({refresh_token:refreshToken})})}catch{}
     accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh");
     if(liveSocket.current) await stopLiveAudio();
+    collabSocket.current?.close();collabSocket.current=null;if(collabPollTimer.current!==null){window.clearInterval(collabPollTimer.current);collabPollTimer.current=null;}
+    setCollabSession(null);setCollabEvents([]);
     setUser(null);setSessions([]);setMessages([]);setSessionId(null);setTab("copilot");
   }
   async function refreshSessions() {
