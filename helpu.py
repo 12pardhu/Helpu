@@ -874,7 +874,8 @@ async def websocket_transcription(ws:WebSocket):
  finally:
   if user is not None and started_at is not None:
    elapsed=max(1,ceil((datetime.now(timezone.utc)-started_at).total_seconds()))
-   dbs.add(AudioUsageRecord(user_id=user.id,duration_seconds=elapsed))
+   plan_seconds=min(elapsed,plan_remaining_seconds)
+   if plan_seconds: dbs.add(AudioUsageRecord(user_id=user.id,duration_seconds=plan_seconds))
    billable=max(0,elapsed-plan_remaining_seconds)
    if billable:
     available=credit_balance(dbs,user.id,credit_team_id)
