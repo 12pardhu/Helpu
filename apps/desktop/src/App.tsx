@@ -25,6 +25,10 @@ export default function App() {
   const [loggedInEmail, setLoggedInEmail] = useState("");
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [recording, setRecording] = useState(false);
+  const [continuousScreen, setContinuousScreen] = useState(false);
+  const screenStream = useRef<MediaStream | null>(null);
+  const screenTimer = useRef<number | null>(null);
+  const screenBusy = useRef(false);
   const [liveMode, setLiveMode] = useState(false);
   const [autoSuggest, setAutoSuggest] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -318,6 +322,47 @@ export default function App() {
     } catch (error) { display?.getTracks().forEach(t => t.stop()); setStatus((error as Error).message); }
     finally { setBusy(false); }
   }
+  async function stopContinuousScreen() {
+    if (screenTimer.current !== null) { window.clearInterval(screenTimer.current); screenTimer.current = null; }
+    const active = screenStream.current; screenStream.current = null;
+    active?.getTracks().forEach(track => track.stop());
+    setContinuousScreen(false);
+    setStatus("Continuous screen understanding stopped. No more frames will be sent.");
+  }
+  async function startContinuousScreen() {
+    if (continuousScreen || screenStream.current) return;
+    let active: MediaStream | null = null;
+    try {
+      active = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 2, max: 5 } }, audio: false });
+      const track = active.getVideoTracks()[0];
+      if (!track) throw new Error("The selected screen/window did not provide a video track.");
+      const video = document.createElement("video"); video.muted = true; video.playsInline = true; video.srcObject = active; await video.play();
+      screenStream.current = active;
+      track.addEventListener("ended", () => { if (screenStream.current === active) void stopContinuousScreen(); }, { once: true });
+      setContinuousScreen(true);
+      setStatus("Continuous screen is ON. A reduced frame is sent every 8 seconds while sharing remains visible.");
+      const captureFrame = async () => {
+        if (screenBusy.current || screenStream.current !== active || video.readyState < 2) return;
+        screenBusy.current = true;
+        try {
+          const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+          const canvas = document.createElement("canvas"); canvas.width = Math.max(1, Math.round(video.videoWidth * scale)); canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+          canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("Could not capture a screen frame.")), "image/jpeg", 0.62));
+          const form = new FormData(); form.append("file", blob, "helpu-screen-frame.jpg"); form.append("question", "Review this newly selected screen frame. Identify visible changes, active questions, errors, or code relevant to the current Copilot session. Report only what is visible.");
+          const result = await api("/screen/analyze", { method: "POST", body: form });
+          if (screenStream.current === active) { setAnswer(result.analysis); setStatus("Continuous screen updated · next frame in 8 seconds. Select Stop screen to end sharing."); }
+        } catch (error) {
+          if (screenStream.current === active) { setStatus("Continuous screen failed: " + (error as Error).message); void stopContinuousScreen(); }
+        } finally { screenBusy.current = false; }
+      };
+      await captureFrame();
+      if (screenStream.current === active) screenTimer.current = window.setInterval(() => { void captureFrame(); }, 8000);
+    } catch (error) {
+      active?.getTracks().forEach(track => track.stop()); screenStream.current = null; setContinuousScreen(false);
+      setStatus("Continuous screen was cancelled or unavailable: " + (error as Error).message);
+    }
+  }
   async function summarizeMeeting() {
     const transcript = prompt.trim();
     if (transcript.length < 20) { setStatus("Add at least 20 characters of meeting transcript first."); return; }
@@ -364,7 +409,7 @@ export default function App() {
       <div className="audio-device-row"><label>Microphone input<select value={audioDeviceId} onChange={e => setAudioDeviceId(e.target.value)}><option value="">System default</option>{audioDevices.map((device,index)=><option key={device.deviceId || index} value={device.deviceId}>{device.label || "Microphone " + (index+1)}</option>)}</select></label><button className="secondary" onClick={refreshAudioDevices}>Find devices</button></div><div className="capture-row">
         <button className={recording ? "danger" : "secondary"} disabled={busy} onClick={() => recording ? (liveMode ? stopLiveCapture() : stopCapture(true)) : startCapture("microphone")}>{recording ? <Square size={15}/> : <Mic size={15}/>} {recording ? (liveMode ? "Stop live capture" : "Stop & transcribe") : "Microphone"}</button>
         <button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("microphone")}><AudioLines size={15}/> Live microphone</button><button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("system")}><AudioLines size={15}/> Live system audio</button>
-        <button className="secondary" disabled={busy || recording} onClick={captureScreen}><MonitorUp size={15}/> Analyze screen</button>
+        <button className="secondary" disabled={busy || recording} onClick={captureScreen}><MonitorUp size={15}/> Analyze screen</button>{continuousScreen ? <button className="danger" onClick={stopContinuousScreen}><MonitorUp size={15}/> Stop screen</button> : <button className="secondary" disabled={busy || recording} onClick={startContinuousScreen}><MonitorUp size={15}/> Continuous screen</button>}
       </div>
       <div className="status"><span className={recording ? "recording-dot" : "status-dot"}/>{status}</div>
       <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Ask HELPU, paste an interview question, or describe a technical problem…"/>
