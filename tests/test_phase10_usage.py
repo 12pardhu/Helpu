@@ -27,3 +27,29 @@ def test_ai_request_allowance_has_plan_defaults_and_configuration():
     assert ai_request_allowance("pro", {"PRO_MONTHLY_AI_REQUESTS": "500"}) == 500
     assert remaining_requests(100, 30) == 70
     assert remaining_requests(100, 120) == 0
+
+
+import asyncio
+import uuid
+import httpx
+from helpu import app
+
+
+async def _request(method, path, **kwargs):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.request(method, path, **kwargs)
+
+
+def test_ai_request_quota_is_enforced_by_api(monkeypatch):
+    monkeypatch.setenv("FREE_MONTHLY_AI_REQUESTS", "0")
+    email = f"quota-{uuid.uuid4().hex}@example.com"
+    created = asyncio.run(_request("POST", "/api/v1/auth/register", json={
+        "email": email, "full_name": "Quota QA", "password": "correct-horse-battery"
+    }))
+    headers = {"Authorization": "Bearer " + created.json()["access_token"]}
+    response = asyncio.run(_request("POST", "/api/v1/ai/ask", headers=headers, json={
+        "prompt": "Explain a Python list.", "mode": "coding"
+    }))
+    assert response.status_code == 429
+    assert "monthly AI request allowance" in response.json()["detail"]
