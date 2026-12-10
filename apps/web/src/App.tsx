@@ -86,6 +86,7 @@ export default function App() {
   const [prompt,setPrompt]=useState("");
   const [answer,setAnswer]=useState("");
   const [answerSources,setAnswerSources]=useState<any[]>([]);
+  const [screenContext,setScreenContext]=useState("");
   const [mode,setMode]=useState("interview");
   const [style,setStyle]=useState("interview-ready");
   const [documents,setDocuments]=useState<DocumentItem[]>([]);
@@ -221,7 +222,7 @@ export default function App() {
     setBusy(true);setAnswer("");setError("");
     try {
       const active=sessionId&&sessionType===mode?sessionId:await createSession(mode);
-      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:selectedDocs,resume_id:resumeId});
+      const result=await streamAnswer({prompt:screenContext?prompt+"\n\nUse this user-selected screen analysis as additional context:\n"+screenContext:prompt,mode,style,session_id:active,document_ids:selectedDocs,resume_id:resumeId});
       setAnswer(result||"No response returned.");setPrompt("");
       if(prefs.save_transcripts!==false) await openSession(active);
       await refreshSessions();
@@ -342,7 +343,7 @@ export default function App() {
                   const activeId=sessionId??await createSession(mode);
                   const context=liveTranscript.current.slice(-6).join("\n");
                   await streamAnswer({
-                    prompt:"Answer this detected interviewer question using the recent conversation context. Answer only the question and do not invent personal experience.\nQuestion: "+item.text+"\nRecent conversation:\n"+context,
+                    prompt:"Answer this detected interviewer question using the recent conversation context. Answer only the question and do not invent personal experience.\nQuestion: "+item.text+"\nRecent conversation:\n"+context+(screenContext?"\nRecent user-selected screen context:\n"+screenContext:""),
                     mode,style,session_id:activeId,document_ids:selectedDocs,resume_id:resumeId
                   });
                   setStatus("Interview answer ready · continue when the next question is asked.");
@@ -406,7 +407,7 @@ export default function App() {
       canvas.getContext("2d")?.drawImage(video,0,0);stream.getTracks().forEach(t=>t.stop());
       const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Could not capture screenshot")),"image/png"));
       const form=new FormData();form.append("file",blob,"screen.png");form.append("question",prompt||"Extract visible text and explain the screen.");
-      const result=await api("/screen/analyze",{method:"POST",body:form});setAnswer(result.analysis);setStatus("Screenshot analyzed.");
+      const result=await api("/screen/analyze",{method:"POST",body:form});setScreenContext(result.analysis||"");setAnswer(result.analysis);setStatus("Screenshot analyzed. Its findings can now ground your next answer.");
     }catch(e:any){setError(e.message)}finally{setScreenBusy(false)}
   }
   async function saveSettings() {
