@@ -51,7 +51,7 @@ def test_follow_up_api_returns_three_questions_from_latest_interview_answer(monk
     async def fake_complete(provider, key, model, messages, base=None):
         captured["prompt"] = messages[1]["content"]
         return {
-            "answer": "1. How did you validate the performance improvement?\\n2. What trade-off did caching introduce?\\n3. How would you monitor this in production?",
+            "answer": "1. How did you validate the performance improvement?\n2. What trade-off did caching introduce?\n3. How would you monitor this in production?",
             "usage": {"prompt_tokens": 12, "completion_tokens": 24},
             "model": "test-model",
             "provider": "openai"
