@@ -875,7 +875,7 @@ async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session
  if sess:
   insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==sess.id,MeetingInsight.user_id==u.id))
   if not insight: insight=MeetingInsight(user_id=u.id,session_id=sess.id,transcript=x.transcript); s.add(insight)
-  insight.transcript=x.transcript; insight.executive_summary=analysis["executive_summary"]
+  insight.transcript=x.transcript if save_transcripts_enabled(u,s) else ""; insight.executive_summary=analysis["executive_summary"]
   for field in ("key_points","decisions","risks","open_questions","follow_ups"): setattr(insight,field,json.dumps(analysis[field]))
   insight.updated=datetime.now(timezone.utc)
   existing=s.scalars(select(MeetingActionItem).where(MeetingActionItem.session_id==sess.id,MeetingActionItem.user_id==u.id)).all()
@@ -939,7 +939,7 @@ def export_meeting_minutes(session_id:int,u:User=Depends(current),s:Session=Depe
   for heading,field in [("Key Discussion Points","key_points"),("Decisions","decisions"),("Risks","risks"),("Open Questions","open_questions"),("Follow-ups","follow_ups")]:
    values=meeting_json_array(getattr(insight,field))
    if values: lines.extend(["## "+heading,""]+["- "+value for value in values]+[""])
-  lines.extend(["## Reviewed Transcript","",insight.transcript,""])
+  if insight.transcript: lines.extend(["## Reviewed Transcript","",insight.transcript,""])
  if actions:
   lines.extend(["## Action Items",""])
   for action in actions: lines.append("- ["+("x" if action.status=="completed" else " ")+"] "+action.task+" — Owner: "+action.owner+"; Due: "+action.due_date+"; Status: "+action.status.replace("_"," "))
