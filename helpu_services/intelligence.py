@@ -139,13 +139,13 @@ def interview_continuation_guidance(prompt: str, history: list[dict]) -> str:
     detection = classify_question(prompt, context)
     if detection.get("is_follow_up"):
         return (
-            "\\n\\nINTERVIEW CONTINUATION: This is a follow-up to the immediately preceding exchange. "
+            "\n\nINTERVIEW CONTINUATION: This is a follow-up to the immediately preceding exchange. "
             "Resolve references such as 'that', 'it', 'why', and 'what about' from the conversation. "
             "Answer only the new follow-up, add new information rather than repeating the previous answer, "
             "and preserve the selected response style and evidence limits."
         )
     return (
-        "\\n\\nINTERVIEW WORKFLOW: Treat each prompt as the next interviewer turn. "
+        "\n\nINTERVIEW WORKFLOW: Treat each prompt as the next interviewer turn. "
         "Answer the exact question directly, keep continuity with prior turns, and do not restart "
         "the interview or repeat previous answers unless asked."
     )
