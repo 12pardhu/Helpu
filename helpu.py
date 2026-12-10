@@ -832,7 +832,10 @@ def get_settings(u:User=Depends(current),s:Session=Depends(db)):
 def put_settings(x:SettingsUpdate,u:User=Depends(current),s:Session=Depends(db)):
  allowed={"theme","language","response_style","save_transcripts","retention_days","preferred_ai_model"}
  if x.preferences.get("preferred_ai_model") and x.preferences["preferred_ai_model"] not in allowed_ai_models(): raise HTTPException(422,"Preferred model is not enabled for this workspace.")
- prefs={k:v for k,v in x.preferences.items() if k in allowed}
+ row=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
+ try: existing=json.loads(row.preferences) if row else {}
+ except Exception: existing={}
+ prefs={**existing,**{k:v for k,v in x.preferences.items() if k in allowed}}
  if "custom_assistants" in x.preferences:
   profiles=x.preferences["custom_assistants"]
   if not isinstance(profiles,list) or len(profiles)>10: raise HTTPException(422,"Create up to 10 custom assistants.")
@@ -849,7 +852,6 @@ def put_settings(x:SettingsUpdate,u:User=Depends(current),s:Session=Depends(db))
   prefs["custom_assistants"]=clean
  if "theme" in prefs and prefs["theme"] not in ("dark","light","system"): raise HTTPException(422,"Invalid theme")
  if "retention_days" in prefs and (not isinstance(prefs["retention_days"],int) or not 1<=prefs["retention_days"]<=3650): raise HTTPException(422,"retention_days must be between 1 and 3650")
- row=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
  if not row: row=UserSetting(user_id=u.id,preferences="{}"); s.add(row)
  row.preferences=json.dumps(prefs); row.updated=datetime.now(timezone.utc); s.commit()
  return {"preferences":prefs}
