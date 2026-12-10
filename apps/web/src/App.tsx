@@ -287,7 +287,7 @@ export default function App() {
   }
   async function unshareTeamSession(sessionId:number) {
     if(!activeTeamId||!confirm("Revoke team access to this session?"))return;
-    try{await api("/teams/"+activeTeamId+"/sessions/"+sessionId+"/share",{method:"DELETE"});await loadTeamWorkspace(activeTeamId);if(collabSession?.session_id===sessionId){collabSocket.current?.close();setCollabSession(null);setCollabEvents([]);}setStatus("Session sharing revoked.");}
+    try{await api("/teams/"+activeTeamId+"/sessions/"+sessionId+"/share",{method:"DELETE"});await loadTeamWorkspace(activeTeamId);if(collabSession?.session_id===sessionId){collabSocket.current?.close();collabSocket.current=null;if(collabPollTimer.current!==null){window.clearInterval(collabPollTimer.current);collabPollTimer.current=null;}setCollabSession(null);setCollabEvents([]);}setStatus("Session sharing revoked.");}
     catch(e:any){setError(e.message)}
   }
   async function shareTeamDocument() {
