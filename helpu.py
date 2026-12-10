@@ -360,7 +360,8 @@ def accessible_session(session_id:int,user:User,s:Session,team_id:int|None=None,
  if team_id is not None: query=query.where(TeamSessionAccess.team_id==team_id)
  access=s.scalar(query)
  if not access: return None
- if write and access.role!="editor": raise HTTPException(403,"This shared session is read-only.")
+ member=s.scalar(select(TeamMember).where(TeamMember.team_id==access.team_id,TeamMember.user_id==user.id,TeamMember.status=="active"))
+ if write and (access.role!="editor" or not member or member.role=="viewer"): raise HTTPException(403,"This shared session is read-only.")
  return sess
 
 def is_super_admin(u:User)->bool:
@@ -1406,10 +1407,11 @@ def list_team_session_events(team_id:int,session_id:int,after_id:int=0,u:User=De
 
 @app.post("/api/v1/teams/{team_id}/sessions/{session_id}/events",status_code=201)
 def create_team_session_event(team_id:int,session_id:int,x:TeamSessionEventCreate,u:User=Depends(current),s:Session=Depends(db)):
- if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
+ membership=active_team_membership(team_id,u.id,s)
+ if not membership: raise HTTPException(404,"Team not found.")
  access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
  if not access: raise HTTPException(404,"Shared team session not found.")
- if access.role!="editor": raise HTTPException(403,"This shared session is read-only.")
+ if access.role!="editor" or membership.role=="viewer": raise HTTPException(403,"This shared session is read-only.")
  row=TeamSessionEvent(team_id=team_id,session_id=session_id,actor_user_id=u.id,event_type=x.event_type,payload=json.dumps({"content":x.content}))
  s.add(row);s.commit();s.refresh(row)
  return {"id":row.id,"type":row.event_type,"actor_user_id":u.id,"payload":{"content":x.content},"created_at":row.created.isoformat()}
@@ -1431,8 +1433,9 @@ async def team_session_socket(ws:WebSocket,team_id:int,session_id:int):
   access=dbs.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
   if not membership or not access:
    await ws.send_json({"type":"error","message":"Shared team session not found"}); await ws.close(code=4404); return
+  effective_role="viewer" if membership.role=="viewer" else access.role
   TEAM_COLLAB_CONNECTIONS.setdefault(room,set()).add(ws)
-  await ws.send_json({"type":"ready","role":access.role,"message":"Connected to shared team session."})
+  await ws.send_json({"type":"ready","role":effective_role,"message":"Connected to shared team session."})
   last_id=int(hello.get("after_id",0) or 0)
   while True:
    item=await ws.receive_json()
@@ -1440,7 +1443,7 @@ async def team_session_socket(ws:WebSocket,team_id:int,session_id:int):
    if kind=="ping":
     await ws.send_json({"type":"pong"}); continue
    if kind not in ("message","note","typing"): continue
-   if kind in ("message","note") and access.role!="editor":
+   if kind in ("message","note") and effective_role!="editor":
     await ws.send_json({"type":"error","message":"This shared session is read-only."}); continue
    content=str(item.get("content",""))[:10000]
    if kind in ("message","note") and not content.strip(): continue
