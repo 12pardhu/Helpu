@@ -83,3 +83,20 @@ def test_team_document_sharing_requires_admin_and_owner_of_document():
     denied = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/documents/{uploaded.json()['id']}/share", headers=owner))
     assert denied.status_code == 404
     assert asyncio.run(req("GET", f"/api/v1/teams/{team_id}/documents", headers=outsider)).status_code == 404
+
+
+def test_team_resource_shares_can_be_revoked():
+    owner, _ = auth()
+    member, email = auth()
+    team_id = create_team(owner)
+    invite_member(owner, team_id, member, email)
+    uploaded = asyncio.run(req("POST", "/api/v1/documents", headers=owner, files={"file": ("revoke.txt", b"Shared until revoked", "text/plain")}))
+    document_id = uploaded.json()["id"]
+    assert asyncio.run(req("POST", f"/api/v1/teams/{team_id}/documents/{document_id}/share", headers=owner)).status_code == 201
+    assert asyncio.run(req("DELETE", f"/api/v1/teams/{team_id}/documents/{document_id}/share", headers=owner)).status_code == 204
+    docs = asyncio.run(req("GET", f"/api/v1/teams/{team_id}/documents", headers=member))
+    assert all(item["id"] != document_id for item in docs.json())
+    session_id = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Revocable", "session_type": "interview"})).json()["id"]
+    assert asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/share?role=viewer", headers=owner)).status_code == 201
+    assert asyncio.run(req("DELETE", f"/api/v1/teams/{team_id}/sessions/{session_id}/share", headers=owner)).status_code == 204
+    assert asyncio.run(req("GET", f"/api/v1/teams/{team_id}/sessions/{session_id}", headers=member)).status_code == 404
