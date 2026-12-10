@@ -63,6 +63,8 @@ def test_team_session_collaboration_persists_events_and_enforces_viewer_role():
     assert snapshot.status_code == 200 and snapshot.json()["role"] == "editor"
     posted = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/events", headers=editor, json={"event_type": "message", "content": "Let's review the system design."}))
     assert posted.status_code == 201
+    viewer_denied = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/events", headers=viewer, json={"event_type": "message", "content": "Viewer must not edit."}))
+    assert viewer_denied.status_code == 403
     events = asyncio.run(req("GET", f"/api/v1/teams/{team_id}/sessions/{session_id}/events", headers=owner))
     assert events.status_code == 200
     assert events.json()[0]["payload"]["content"] == "Let's review the system design."
