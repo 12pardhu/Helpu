@@ -315,7 +315,7 @@ export default function App() {
       canvas.getContext("2d")?.drawImage(video, 0, 0);
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("Screenshot could not be captured")), "image/png"));
       display.getTracks().forEach(t => t.stop());
-      const form = new FormData(); form.append("file", blob, "helpu-screen.png");
+      const form = new FormData(); form.append("file", blob, "helpu-screen.png"); if (sessionId) form.append("session_id", String(sessionId));
       setBusy(true); setStatus("Analyzing the screen you explicitly selected…");
       const result = await api("/screen/analyze?question=" + encodeURIComponent("Explain the visible screen, code, or error. Separate visible facts from assumptions."), { method: "POST", body: form });
       setAnswer(result.analysis); setStatus("Screen analysis complete. Screenshot was not stored.");
@@ -349,7 +349,7 @@ export default function App() {
           const canvas = document.createElement("canvas"); canvas.width = Math.max(1, Math.round(video.videoWidth * scale)); canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
           canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
           const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("Could not capture a screen frame.")), "image/jpeg", 0.62));
-          const form = new FormData(); form.append("file", blob, "helpu-screen-frame.jpg"); form.append("question", "Review this newly selected screen frame. Identify visible changes, active questions, errors, or code relevant to the current Copilot session. Report only what is visible.");
+          const form = new FormData(); form.append("file", blob, "helpu-screen-frame.jpg"); form.append("question", "Review this newly selected screen frame. Identify visible changes, active questions, errors, or code relevant to the current Copilot session. Report only what is visible."); form.append("continuous", "true"); if (sessionId) form.append("session_id", String(sessionId));
           const result = await api("/screen/analyze", { method: "POST", body: form });
           if (screenStream.current === active) { setAnswer(result.analysis); setStatus("Continuous screen updated · next frame in 8 seconds. Select Stop screen to end sharing."); }
         } catch (error) {
