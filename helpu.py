@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import quote
 from helpu_services.reliability import RateLimitStore, rate_limit_settings
 import httpx
-from fastapi import FastAPI,Depends,HTTPException,UploadFile,File,Form,WebSocket,WebSocketDisconnect
+from fastapi import FastAPI,Request,Depends,HTTPException,UploadFile,File,Form,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -168,6 +168,43 @@ class UserPlan(Base):
  status:Mapped[str]=mapped_column(String(20),default="active")
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
  updated:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class SessionShare(Base):
+ __tablename__="session_shares"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ session_id:Mapped[int]=mapped_column(ForeignKey("copilot_sessions.id",ondelete="CASCADE"),index=True)
+ owner_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ token_hash:Mapped[str]=mapped_column(String(64),unique=True,index=True)
+ expires:Mapped[datetime]=mapped_column(DateTime,index=True)
+ revoked:Mapped[bool]=mapped_column(Integer,default=0)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class Team(Base):
+ __tablename__="teams"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ owner_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ name:Mapped[str]=mapped_column(String(120))
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class TeamMember(Base):
+ __tablename__="team_members"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ team_id:Mapped[int]=mapped_column(ForeignKey("teams.id",ondelete="CASCADE"),index=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ role:Mapped[str]=mapped_column(String(20),default="member")
+ status:Mapped[str]=mapped_column(String(20),default="active")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class TeamInvite(Base):
+ __tablename__="team_invites"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ team_id:Mapped[int]=mapped_column(ForeignKey("teams.id",ondelete="CASCADE"),index=True)
+ invited_email:Mapped[str]=mapped_column(String(320),index=True)
+ role:Mapped[str]=mapped_column(String(20),default="member")
+ token_hash:Mapped[str]=mapped_column(String(64),unique=True,index=True)
+ expires:Mapped[datetime]=mapped_column(DateTime,index=True)
+ accepted_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
 if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": Base.metadata.create_all(engine)
 app=FastAPI(title="HELPU API",version="0.2.0")
@@ -1011,6 +1048,15 @@ class ResumeAIAnalyzeIn(BaseModel):
  focus:str=Field(default="Provide a complete evidence-based resume analysis.",max_length=1000)
 class SettingsUpdate(BaseModel):
  preferences:dict
+class SessionShareCreate(BaseModel):
+ expires_hours:int=Field(default=168,ge=1,le=720)
+class TeamCreate(BaseModel):
+ name:str=Field(min_length=2,max_length=120)
+class TeamInviteCreate(BaseModel):
+ email:EmailStr
+ role:str=Field(default="member",pattern="^(member|viewer)$")
+class TeamInviteAccept(BaseModel):
+ token:str=Field(min_length=20,max_length=200)
 class SessionRename(BaseModel):
  title:str=Field(min_length=1,max_length=200)
 
@@ -1081,6 +1127,83 @@ def remove_resume(rid:int,u:User=Depends(current),s:Session=Depends(db)):
  if not obj: raise HTTPException(404,"Resume not found")
  s.delete(obj); s.commit()
 
+@app.post("/api/v1/sessions/{sid}/share",status_code=201)
+def create_session_share(sid:int,x:SessionShareCreate,request:Request,u:User=Depends(current),s:Session=Depends(db)):
+ row=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ if not row: raise HTTPException(404,"Session not found")
+ raw=secrets.token_urlsafe(36)
+ share=SessionShare(session_id=sid,owner_user_id=u.id,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires=datetime.now(timezone.utc)+timedelta(hours=x.expires_hours),revoked=0)
+ s.add(share); s.commit(); s.refresh(share)
+ base=os.getenv("APP_PUBLIC_URL","").rstrip("/") or str(request.base_url).rstrip("/")
+ api_base=base
+ return {"id":share.id,"token":raw,"url":api_base+"/api/v1/shared/"+raw,"expires_at":share.expires.isoformat(),"read_only":True}
+
+@app.get("/api/v1/shared/{share_token}")
+def read_shared_session(share_token:str,s:Session=Depends(db)):
+ digest=hashlib.sha256(share_token.encode()).hexdigest()
+ share=s.scalar(select(SessionShare).where(SessionShare.token_hash==digest,SessionShare.revoked==0))
+ if not share: raise HTTPException(404,"Shared session not found or revoked")
+ expiry=share.expires.replace(tzinfo=timezone.utc) if share.expires.tzinfo is None else share.expires
+ if expiry<=datetime.now(timezone.utc): raise HTTPException(410,"This share link has expired")
+ row=s.get(CopilotSession,share.session_id)
+ if not row: raise HTTPException(404,"Shared session not found")
+ return {"title":row.title,"session_type":row.kind,"created_at":row.created.isoformat(),"messages":[{"role":m.role,"content":m.content} for m in sorted(row.messages,key=lambda m:m.id)],"read_only":True,"expires_at":share.expires.isoformat()}
+
+@app.delete("/api/v1/sessions/{sid}/share/{share_id}",status_code=204)
+def revoke_session_share(sid:int,share_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ share=s.scalar(select(SessionShare).where(SessionShare.id==share_id,SessionShare.session_id==sid,SessionShare.owner_user_id==u.id))
+ if not share: raise HTTPException(404,"Share link not found")
+ share.revoked=1; s.commit()
+
+@app.post("/api/v1/teams",status_code=201)
+def create_team(x:TeamCreate,u:User=Depends(current),s:Session=Depends(db)):
+ team=Team(owner_user_id=u.id,name=x.name.strip()); s.add(team); s.flush()
+ s.add(TeamMember(team_id=team.id,user_id=u.id,role="owner",status="active")); s.commit(); s.refresh(team)
+ return {"id":team.id,"name":team.name,"role":"owner","member_count":1,"created_at":team.created.isoformat()}
+
+@app.get("/api/v1/teams")
+def list_teams(u:User=Depends(current),s:Session=Depends(db)):
+ rows=s.scalars(select(Team).join(TeamMember,TeamMember.team_id==Team.id).where(TeamMember.user_id==u.id,TeamMember.status=="active")).all()
+ return [{"id":t.id,"name":t.name,"role":(s.scalar(select(TeamMember.role).where(TeamMember.team_id==t.id,TeamMember.user_id==u.id)) or "member"),"member_count":s.scalar(select(func.count(TeamMember.id)).where(TeamMember.team_id==t.id,TeamMember.status=="active")) or 0} for t in rows]
+
+@app.post("/api/v1/teams/{team_id}/invites",status_code=201)
+def create_team_invite(team_id:int,x:TeamInviteCreate,u:User=Depends(current),s:Session=Depends(db)):
+ team=s.get(Team,team_id)
+ if not team: raise HTTPException(404,"Team not found")
+ membership=s.scalar(select(TeamMember).where(TeamMember.team_id==team_id,TeamMember.user_id==u.id,TeamMember.status=="active"))
+ if not membership or membership.role not in ("owner","admin"): raise HTTPException(403,"Team owner or admin access required")
+ if x.email.lower()==u.email.lower(): raise HTTPException(422,"You cannot invite your own account")
+ raw=secrets.token_urlsafe(36)
+ invite=TeamInvite(team_id=team_id,invited_email=x.email.lower(),role=x.role,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires=datetime.now(timezone.utc)+timedelta(days=7))
+ s.add(invite); s.commit(); s.refresh(invite)
+ return {"id":invite.id,"email":invite.invited_email,"role":invite.role,"token":raw,"expires_at":invite.expires.isoformat(),"email_delivery_configured":bool(os.getenv("RESEND_API_KEY") and os.getenv("EMAIL_FROM"))}
+
+@app.post("/api/v1/teams/invites/accept")
+def accept_team_invite(x:TeamInviteAccept,u:User=Depends(current),s:Session=Depends(db)):
+ digest=hashlib.sha256(x.token.encode()).hexdigest()
+ invite=s.scalar(select(TeamInvite).where(TeamInvite.token_hash==digest,TeamInvite.accepted_at.is_(None)))
+ if not invite: raise HTTPException(404,"Invitation not found or already accepted")
+ expiry=invite.expires.replace(tzinfo=timezone.utc) if invite.expires.tzinfo is None else invite.expires
+ if expiry<=datetime.now(timezone.utc): raise HTTPException(410,"Invitation has expired")
+ if invite.invited_email.lower()!=u.email.lower(): raise HTTPException(403,"This invitation belongs to a different email address")
+ member=s.scalar(select(TeamMember).where(TeamMember.team_id==invite.team_id,TeamMember.user_id==u.id))
+ if member: member.status="active"; member.role=invite.role
+ else: s.add(TeamMember(team_id=invite.team_id,user_id=u.id,role=invite.role,status="active"))
+ invite.accepted_at=datetime.now(timezone.utc); s.commit()
+ return {"team_id":invite.team_id,"role":invite.role,"status":"active"}
+
+@app.get("/api/v1/usage/summary")
+def usage_summary(u:User=Depends(current),s:Session=Depends(db)):
+ now=datetime.now(timezone.utc); start=now.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+ rows=s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id,UsageRecord.created>=start).order_by(UsageRecord.created.desc())).all()
+ plan=ensure_user_plan(u,s)
+ return {"period_start":start.isoformat(),"period_end":now.isoformat(),"plan":plan.plan,"request_count":len(rows),"input_tokens":sum(x.input_tokens for x in rows),"output_tokens":sum(x.output_tokens for x in rows),"by_category":{k:sum(1 for x in rows if x.category==k) for k in sorted({x.category for x in rows})},"quota_enforced":False,"quota_limit":None}
+
+@app.get("/api/v1/billing/overview")
+def billing_overview(u:User=Depends(current),s:Session=Depends(db)):
+ plan=ensure_user_plan(u,s)
+ return {"plan":plan.plan,"status":plan.status,"billing_provider_configured":False,"checkout_enabled":False,"payment_methods":[],"invoices":[],"message":"Billing foundations are ready; checkout and payment webhooks are disabled until a provider is configured."}
+
 @app.get("/api/v1/settings")
 def get_settings(u:User=Depends(current),s:Session=Depends(db)):
  x=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
@@ -1088,6 +1211,8 @@ def get_settings(u:User=Depends(current),s:Session=Depends(db)):
 @app.put("/api/v1/settings")
 def put_settings(x:SettingsUpdate,u:User=Depends(current),s:Session=Depends(db)):
  allowed={"theme","language","response_style","save_transcripts","retention_days","preferred_ai_model"}
+ if "theme" in x.preferences and x.preferences["theme"] not in ("dark","light","system"): raise HTTPException(422,"Theme must be dark, light or system.")
+ if "language" in x.preferences and x.preferences["language"] not in ("en","te","es"): raise HTTPException(422,"Language must be English, Telugu or Spanish.")
  if x.preferences.get("preferred_ai_model") and x.preferences["preferred_ai_model"] not in allowed_ai_models(): raise HTTPException(422,"Preferred model is not enabled for this workspace.")
  row=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
  try: existing=json.loads(row.preferences) if row else {}
