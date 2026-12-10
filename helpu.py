@@ -645,9 +645,18 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
   document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id==collection.id)).all())
  elif x.include_unassigned:
   document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id.is_(None))).all())
+ if x.team_id is not None:
+  if not active_team_membership(x.team_id,u.id,s): raise HTTPException(404,"Team not found.")
+  shared_ids=s.scalars(select(TeamDocumentAccess.document_id).where(TeamDocumentAccess.team_id==x.team_id)).all()
+  document_ids=list(dict.fromkeys(document_ids+shared_ids))
  if document_ids:
-  docs=s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(document_ids))).all()
-  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.user_id==u.id,DocumentChunk.document_id.in_(document_ids))).all()
+  docs_by_id={d.id:d for d in s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(document_ids))).all()}
+  if x.team_id is not None:
+   shared_docs=s.scalars(select(Document).join(TeamDocumentAccess,TeamDocumentAccess.document_id==Document.id).where(TeamDocumentAccess.team_id==x.team_id,Document.id.in_(document_ids))).all()
+   docs_by_id.update({d.id:d for d in shared_docs})
+  docs=list(docs_by_id.values())
+  authorized_ids=[d.id for d in docs]
+  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.document_id.in_(authorized_ids))).all()
   ranked=[]
   if chunks and any(row.embedding for row in chunks):
    try:
@@ -703,9 +712,18 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
   document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id==collection.id)).all())
  elif x.include_unassigned:
   document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id.is_(None))).all())
+ if x.team_id is not None:
+  if not active_team_membership(x.team_id,u.id,s): raise HTTPException(404,"Team not found.")
+  shared_ids=s.scalars(select(TeamDocumentAccess.document_id).where(TeamDocumentAccess.team_id==x.team_id)).all()
+  document_ids=list(dict.fromkeys(document_ids+shared_ids))
  if document_ids:
-  docs=s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(document_ids))).all()
-  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.user_id==u.id,DocumentChunk.document_id.in_(document_ids))).all()
+  docs_by_id={d.id:d for d in s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(document_ids))).all()}
+  if x.team_id is not None:
+   shared_docs=s.scalars(select(Document).join(TeamDocumentAccess,TeamDocumentAccess.document_id==Document.id).where(TeamDocumentAccess.team_id==x.team_id,Document.id.in_(document_ids))).all()
+   docs_by_id.update({d.id:d for d in shared_docs})
+  docs=list(docs_by_id.values())
+  authorized_ids=[d.id for d in docs]
+  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.document_id.in_(authorized_ids))).all()
   ranked=[]
   if chunks and any(row.embedding for row in chunks):
    try:
@@ -1345,7 +1363,7 @@ def list_team_documents(team_id:int,u:User=Depends(current),s:Session=Depends(db
  return [{"id":doc.id,"filename":doc.filename,"owner_user_id":doc.user_id,"collection_id":doc.collection_id,"shared_at":access.created.isoformat()} for doc,access in rows]
 
 @app.post("/api/v1/teams/{team_id}/sessions/{session_id}/share",status_code=201)
-def share_session_with_team(team_id:int,session_id:int,role:str=Form("viewer"),u:User=Depends(current),s:Session=Depends(db)):
+def share_session_with_team(team_id:int,session_id:int,role:str="viewer",u:User=Depends(current),s:Session=Depends(db)):
  membership=active_team_membership(team_id,u.id,s)
  if not membership or membership.role not in ("owner","admin"): raise HTTPException(403,"Team owner or admin access required.")
  if role not in ("viewer","editor"): raise HTTPException(422,"Role must be viewer or editor.")
