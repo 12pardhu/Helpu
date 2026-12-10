@@ -30,3 +30,17 @@ def test_contextual_follow_up_is_detected_without_question_mark():
     assert out["is_question"] is True
     assert out["kind"] == "technical"
     assert out["reason"] == "contextual follow-up"
+
+
+def test_response_styles_are_explicit_and_evidence_safe():
+    from helpu_services.intelligence import response_style_guidance
+    star = response_style_guidance("star")
+    assert "Situation, Task, Action, Result" in star
+    assert "Never invent" in star
+    concise = response_style_guidance("concise")
+    assert "2 to 5 short sentences" in concise
+    assert "step by step" in response_style_guidance("detailed")
+
+def test_unknown_response_style_uses_safe_interview_default():
+    from helpu_services.intelligence import response_style_guidance
+    assert response_style_guidance("unknown") == response_style_guidance("interview-ready")
