@@ -110,6 +110,7 @@ export default function App() {
   const liveTranscript=useRef<string[]>([]);
   const lastLiveQuestion=useRef("");
   const liveAnswerBusy=useRef(false);
+  const autoAnswerRef=useRef(true);
   const answerEnd=useRef<HTMLDivElement|null>(null);
 
   async function loadCore() {
@@ -159,6 +160,7 @@ export default function App() {
   async function logout() {
     try {if(refreshToken) await fetch(API+"/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({refresh_token:refreshToken})})}catch{}
     accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh");
+    if(liveSocket.current) await stopLiveAudio();
     setUser(null);setSessions([]);setMessages([]);setSessionId(null);setTab("copilot");
   }
   async function refreshSessions() {
@@ -331,9 +333,10 @@ export default function App() {
               ? "Question detected · "+(detection.kind||"general")
               : "Live transcript updated.");
             const normalized=item.text.trim().toLowerCase();
-            if(detection.is_question&&autoAnswer&&!liveAnswerBusy.current&&normalized!==lastLiveQuestion.current) {
+            if(detection.is_question&&autoAnswerRef.current&&!liveAnswerBusy.current&&normalized!==lastLiveQuestion.current) {
               lastLiveQuestion.current=normalized;
               liveAnswerBusy.current=true;
+              setBusy(true);
               void (async()=>{
                 try {
                   const activeId=sessionId??await createSession(mode);
@@ -346,7 +349,7 @@ export default function App() {
                   await refreshSessions();
                 } catch(error:any) {
                   setError("Automatic answer: "+readableError(error?.message??error));
-                } finally { liveAnswerBusy.current=false; }
+                } finally { liveAnswerBusy.current=false; setBusy(false); }
               })();
             }
           } else if(item.type==="error") {
@@ -483,7 +486,7 @@ export default function App() {
           <div className="prompt-area interview-composer">
             <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"/>
             <div className="prompt-tools">
-              <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>setAutoAnswer(e.target.checked)}/> Auto-answer detected questions</label>
+              <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>
               <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
             </div>
             <div className="prompt-tools">
