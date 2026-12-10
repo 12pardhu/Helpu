@@ -200,3 +200,22 @@ input:focus,select:focus,textarea:focus{border-color:#80d7b5;box-shadow:0 0 0 3p
 .knowledge-toolbar small{color:var(--muted,#9aa4a0);font-size:12px}
 .resource-row select{max-width:190px;min-width:140px}
 @media(max-width:700px){.knowledge-toolbar{align-items:flex-start;flex-direction:column}.resource-row select{max-width:100%;min-width:0}}
+
+
+/* Phase 5 · Meeting intelligence and follow-up tracking */
+.meeting-intelligence-panel{margin-top:18px;padding:22px}
+.meeting-intelligence-panel>label{display:grid;gap:8px;margin:16px 0 10px;color:#b8d4c9;font-size:12px}
+.meeting-intelligence-panel textarea{width:100%;min-height:150px;resize:vertical;background:#09151a;border:1px solid rgba(137,178,165,.22);border-radius:11px;padding:13px;color:var(--text);line-height:1.6}
+.meeting-summary,.meeting-list-block,.meeting-actions{margin-top:18px;padding:16px;border:1px solid rgba(137,178,165,.14);border-radius:13px;background:rgba(7,17,22,.38)}
+.meeting-summary h4,.meeting-list-block h4,.meeting-actions h4{margin:0 0 9px;color:#a8ecd0;font-size:13px}
+.meeting-summary p,.meeting-list-block li{color:#d5e5de;font-size:12px;line-height:1.7}
+.meeting-list-block ul{margin:0;padding-left:19px}
+.meeting-list-block li+li{margin-top:5px}
+.meeting-list-block .muted,.meeting-actions .muted{font-size:11px}
+.meeting-actions .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.meeting-action-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-top:1px solid rgba(137,178,165,.12)}
+.meeting-action-row>div{display:grid;gap:5px;min-width:0}
+.meeting-action-row b{font-size:12px;color:#e5f2ec}
+.meeting-action-row small{font-size:10px;color:#a1b9ad;line-height:1.5;overflow-wrap:anywhere}
+.meeting-action-row select{min-width:125px;max-width:150px}
+@media(max-width:700px){.meeting-intelligence-panel{padding:16px}.meeting-action-row{align-items:flex-start;flex-direction:column}.meeting-action-row select{max-width:none;width:100%}}
