@@ -118,6 +118,7 @@ export default function App() {
   const [teams,setTeams]=useState<TeamItem[]>([]);
   const [activeTeamId,setActiveTeamId]=useState<number|null>(null);
   const [useTeamCredits,setUseTeamCredits]=useState(false);
+  const [useTeamContext,setUseTeamContext]=useState(false);
   const [teamDocuments,setTeamDocuments]=useState<TeamResource[]>([]);
   const [teamSessions,setTeamSessions]=useState<TeamResource[]>([]);
   const [collabSession,setCollabSession]=useState<any>(null);
@@ -155,7 +156,6 @@ export default function App() {
       api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes"),api<CollectionItem[]>("/collections"),api<TeamItem[]>("/teams")
     ]);
     setSessions(sess); setDocuments(docs); setResumes(res); setCollections(groups); setTeams(teamRows);
-    if(!activeTeamId&&teamRows.length)setActiveTeamId(teamRows[0].id);
   }
   async function loadTab(target:Tab) {
     try {
@@ -301,7 +301,7 @@ export default function App() {
     try {
       const snapshot=await api<any>("/teams/"+teamId+"/sessions/"+sessionId);
       if(snapshot.role!=="editor"){setError("This shared session is read-only. Ask a team owner for editor access.");return;}
-      setSessionId(sessionId);setSessionType(snapshot.session_type||"interview");setMode(snapshot.session_type||"interview");setMessages(snapshot.messages||[]);setActiveTeamId(teamId);setTab("copilot");setStatus("Shared team session opened in Copilot. Team-shared documents are available as context.");
+      setSessionId(sessionId);setSessionType(snapshot.session_type||"interview");setMode(snapshot.session_type||"interview");setMessages(snapshot.messages||[]);setActiveTeamId(teamId);setUseTeamContext(true);setTab("copilot");setStatus("Shared team session opened in Copilot. Team-shared documents are available as context.");
     }catch(e:any){setError(e.message)}
   }
   async function sendCollaborationMessage() {
@@ -355,7 +355,7 @@ export default function App() {
     setBusy(true);setAnswer("");setError("");
     try {
       const active=sessionId&&sessionType===mode?sessionId:await createSession(mode);
-      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",team_id:activeTeamId||undefined,resume_id:resumeId,assistant_id:activeAssistant||undefined});
+      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",team_id:useTeamContext&&activeTeamId?activeTeamId:undefined,resume_id:resumeId,assistant_id:activeAssistant||undefined});
       setAnswer(result||"No response returned.");setPrompt("");setFollowUpQuestions([]);
       if(prefs.save_transcripts!==false) {
         const saved=await api<any>("/sessions/"+active);
@@ -423,7 +423,7 @@ export default function App() {
     setBusy(true);setAnswer("");setError("");
     try {
       const id=sessionId&&sessionType==="meeting"?sessionId:await createSession("meeting");
-      const result=await api<{summary:string;analysis:MeetingIntelligence}>("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript,session_id:id,team_id:activeTeamId||undefined})});
+      const result=await api<{summary:string;analysis:MeetingIntelligence}>("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript,session_id:id,team_id:useTeamContext&&activeTeamId?activeTeamId:undefined})});
       setMeetingInsight(result.analysis);setMeetingTranscript(transcript);setAnswer("");setPrompt("");await refreshSessions();setStatus("Meeting intelligence saved. Review decisions and track follow-ups below.");
     } catch(e:any){setError(e.message)} finally{setBusy(false)}
   }
@@ -523,7 +523,7 @@ export default function App() {
                   const context=liveTranscript.current.slice(-6).join("\n");
                   await streamAnswer({
                     prompt:"Answer this detected interviewer question using the recent conversation context. Answer only the question and do not invent personal experience.\nQuestion: "+item.text+"\nRecent conversation:\n"+context,
-                    mode,style,session_id:activeId,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",team_id:activeTeamId||undefined,resume_id:resumeId,assistant_id:activeAssistant||undefined
+                    mode,style,session_id:activeId,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",team_id:useTeamContext&&activeTeamId?activeTeamId:undefined,resume_id:resumeId,assistant_id:activeAssistant||undefined
                   });
                   setStatus("Interview answer ready · continue when the next question is asked.");
                   await refreshSessions();
@@ -723,7 +723,7 @@ export default function App() {
           <div className="prompt-area interview-composer">
             <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={mode==="meeting"?"Paste or review the meeting transcript. HELPU will extract decisions, risks and trackable actions…":"Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"}/>
             <div className="prompt-tools">
-              <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>{activeTeamId&&<label className="live-auto-toggle"><input type="checkbox" checked={useTeamCredits} onChange={e=>setUseTeamCredits(e.target.checked)}/> Use team audio credits</label>}
+              <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>{activeTeamId&&<><label className="live-auto-toggle"><input type="checkbox" checked={useTeamContext} onChange={e=>setUseTeamContext(e.target.checked)}/> Use team knowledge/session</label><label className="live-auto-toggle"><input type="checkbox" checked={useTeamCredits} onChange={e=>setUseTeamCredits(e.target.checked)}/> Use team audio credits</label></>}
               <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{continuousScreen?<button className="danger" onClick={stopContinuousScreen}><Monitor size={15}/> Stop screen</button>:<button className="secondary" onClick={startContinuousScreen} disabled={recording||screenBusy}><Monitor size={15}/> Continuous screen</button>}{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
             </div>
             <div className="prompt-tools">
