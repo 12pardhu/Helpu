@@ -13,6 +13,37 @@ type Resume = { id:number; filename:string; extracted:Record<string,unknown> };
 type Message = { role:string; content:string };
 type Tab = "copilot"|"knowledge"|"resumes"|"history"|"analytics"|"settings"|"plans"|"admin";
 const API = (import.meta as any).env?.VITE_API_BASE || "/api/v1";
+
+// API validation errors can be objects (for example FastAPI's structured
+// validation payload). Convert them into readable text before they reach React.
+function readableError(value: unknown, fallback = "Something went wrong. Please try again."): string {
+  if (typeof value === "string" && value.trim()) return value;
+  if (Array.isArray(value)) {
+    const parts = value.map(item => {
+      if (typeof item === "string") return item;
+      if (item && typeof item === "object") {
+        const entry = item as Record<string, unknown>;
+        const message = entry.msg || entry.message || entry.detail;
+        const location = Array.isArray(entry.loc) ? entry.loc.filter(Boolean).join(" → ") : "";
+        if (typeof message === "string") return location ? location + ": " + message : message;
+      }
+      return "";
+    }).filter(Boolean);
+    if (parts.length) return parts.join(" · ");
+  }
+  if (value && typeof value === "object") {
+    const entry = value as Record<string, unknown>;
+    for (const key of ["message", "detail", "error", "description"]) {
+      const candidate = entry[key];
+      if (candidate !== value && candidate != null) {
+        const message = readableError(candidate, "");
+        if (message) return message;
+      }
+    }
+    try { return JSON.stringify(value); } catch { return fallback; }
+  }
+  return fallback;
+}
 let accessToken = localStorage.getItem("helpu_token") || "";
 let refreshToken = localStorage.getItem("helpu_refresh") || "";
 
@@ -32,7 +63,7 @@ async function api<T=any>(path:string, init:RequestInit = {}):Promise<T> {
     }
   }
   const data = response.status===204 ? null : await response.json().catch(()=>({}));
-  if (!response.ok) throw new Error(data?.detail || data?.message || "Request failed ("+response.status+")");
+  if (!response.ok) throw new Error(readableError(data?.detail ?? data?.message, "Request failed ("+response.status+")"));
   return data as T;
 }
 
@@ -95,7 +126,7 @@ export default function App() {
         const [a,u]=await Promise.all([api("/admin/overview"),api("/admin/users")]);
         setAnalytics(a); setAdminUsers(u.users||[]);
       }
-    } catch(e:any) { setError(e.message); }
+    } catch(e:any) { setError(readableError(e?.message ?? e)); }
   }
   useEffect(()=>{ if(accessToken) loadCore().catch(()=>{accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh")}); },[]);
   useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
@@ -158,7 +189,7 @@ export default function App() {
       r=await fetch(API+"/ai/stream",{method:"POST",headers,body:JSON.stringify(payload)});
     }
     if(r.status===422) return (await api("/ai/ask",{method:"POST",body:JSON.stringify(payload)})).answer as string;
-    if(!r.ok||!r.body){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"AI stream failed ("+r.status+")")}
+    if(!r.ok||!r.body){const d=await r.json().catch(()=>({}));throw new Error(readableError(d.detail??d.message,"AI stream failed ("+r.status+")"))}
     const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="",full="";
     while(true){
       const part=await reader.read();if(part.done)break;
@@ -167,7 +198,7 @@ export default function App() {
       for(const event of events){
         const line=event.split("\n").find(x=>x.startsWith("data:"));if(!line)continue;
         const value=line.slice(5).trim();if(value==="[DONE]")continue;
-        const item=JSON.parse(value);if(item.error)throw new Error(item.error);
+        const item=JSON.parse(value);if(item.error)throw new Error(readableError(item.error));
         if(item.delta){full+=item.delta;setAnswer(full)}
       }
     }
