@@ -17,6 +17,12 @@ class RateLimitStore:
         self._lock = Lock()
         self._operations = 0
 
+    def clear(self) -> None:
+        """Clear all tracked buckets; useful for deterministic tests and maintenance."""
+        with self._lock:
+            self._buckets.clear()
+            self._operations = 0
+
     def check(self, key: str, limit: int, now: float | None = None) -> tuple[bool, int, int]:
         """Return (allowed, retry_after_seconds, remaining_requests)."""
         current = monotonic() if now is None else float(now)
