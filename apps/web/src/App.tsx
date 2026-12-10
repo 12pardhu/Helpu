@@ -228,7 +228,7 @@ export default function App() {
     setBusy(true);setAnswer("");setError("");
     try {
       const active=sessionId&&sessionType===mode?sessionId:await createSession(mode);
-      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined});
+      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:[],collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined});
       setAnswer(result||"No response returned.");setPrompt("");
       if(prefs.save_transcripts!==false) await openSession(active);
       await refreshSessions();
