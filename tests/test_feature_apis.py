@@ -394,6 +394,8 @@ def test_meeting_intelligence_persists_review_decisions_and_action_status(monkey
     async def fake_complete(provider, key, model, messages, base=None):
         return {"answer": json.dumps(structured), "usage": {"prompt_tokens": 10, "completion_tokens": 20}, "model": "test-model", "provider": "openai"}
     monkeypatch.setattr(helpu, "complete_chat", fake_complete)
+    import helpu
+    helpu._rate_buckets.clear()
     owner = auth()
     created = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Release planning", "session_type": "meeting"}))
     sid = created.json()["id"]
@@ -427,6 +429,8 @@ def test_meeting_intelligence_is_private_and_action_updates_are_validated(monkey
         data = {"executive_summary": "Planning discussion.", "key_points": [], "decisions": [], "action_items": [{"task": "Send the agenda", "owner": "Sam", "due_date": "Monday", "source_quote": "Sam will send the agenda Monday."}], "risks": [], "open_questions": [], "follow_ups": []}
         return {"answer": json.dumps(data), "usage": {}, "model": "test-model", "provider": "openai"}
     monkeypatch.setattr(helpu, "complete_chat", fake_complete)
+    import helpu
+    helpu._rate_buckets.clear()
     owner, other = auth(), auth()
     created = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Private meeting", "session_type": "meeting"}))
     sid = created.json()["id"]
@@ -448,6 +452,8 @@ def test_meeting_intelligence_respects_transcript_saving_preference(monkeypatch)
         data = {"executive_summary": "The team reviewed the launch.", "key_points": [], "decisions": [], "action_items": [], "risks": [], "open_questions": [], "follow_ups": []}
         return {"answer": json.dumps(data), "usage": {}, "model": "test-model", "provider": "openai"}
     monkeypatch.setattr(helpu, "complete_chat", fake_complete)
+    import helpu
+    helpu._rate_buckets.clear()
     owner = auth()
     saved = asyncio.run(req("PUT", "/api/v1/settings", headers=owner, json={"preferences": {"save_transcripts": False}}))
     assert saved.status_code == 200
