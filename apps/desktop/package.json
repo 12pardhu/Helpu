@@ -8,7 +8,8 @@
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
     "build": "tsc -b && vite build",
     "desktop:build": "npm run build && electron-builder --win nsis",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "desktop:build:mac": "npm run build && electron-builder --mac dmg zip"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -53,6 +54,29 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "HELPU uses the microphone only when you explicitly start audio capture.",
+        "NSScreenCaptureDescription": "HELPU captures a screen or window only after you explicitly select it for analysis."
+      }
     }
   }
 }
