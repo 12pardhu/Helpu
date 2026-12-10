@@ -13,7 +13,7 @@ def tokens(text: str) -> list[str]:
     return [t for t in re.findall(r"[a-zA-Z0-9+#.]{2,}", (text or "").lower()) if t not in STOP]
 
 def split_text(text: str, size: int = 1100, overlap: int = 140) -> list[str]:
-    text = re.sub(r"\\s+", " ", text or "").strip()
+    text = re.sub(r"\s+", " ", text or "").strip()
     if not text:
         return []
     if size <= overlap:
@@ -56,8 +56,8 @@ def classify_question(text: str, previous_context: str = "") -> dict:
     if not s:
         return {"is_question": False, "kind": "none", "confidence": 0.0, "reason": "empty transcript"}
     # "What about ..." is a contextual continuation, not a standalone direct question.
-    follow_up = bool(context) and bool(re.match(r"^(and |also |what about|how about|why is that|what if|could you elaborate|can you elaborate|say more|go deeper|then how|in that case)\\b", low))
-    direct = "?" in s or (not re.match(r"^what about\\b", low) and bool(re.match(r"^(can|could|would|will|do|does|did|is|are|was|were|what|why|how|when|where|who|which|tell me|explain|describe|walk me through)\\b", low)))
+    follow_up = bool(context) and bool(re.match(r"^(and |also |what about|how about|why is that|what if|could you elaborate|can you elaborate|say more|go deeper|then how|in that case)\b", low))
+    direct = "?" in s or (not re.match(r"^what about\b", low) and bool(re.match(r"^(can|could|would|will|do|does|did|is|are|was|were|what|why|how|when|where|who|which|tell me|explain|describe|walk me through)\b", low)))
     coding = any(x in low for x in ("write code","implement","debug","time complexity","space complexity","sql query","algorithm","compile error","stack trace"))
     behavioral = any(x in low for x in ("tell me about a time","give me an example","conflict","leadership","strength","weakness","challenging situation"))
     technical = coding or any(x in low for x in ("architecture","microservices","database","api","python","java","cloud","kubernetes","machine learning","system design"))
@@ -68,22 +68,22 @@ def classify_question(text: str, previous_context: str = "") -> dict:
 
 def extract_resume_fields(text: str) -> dict:
     """Conservative heading-based extraction; only returns evidence present in text."""
-    raw = re.sub(r"\\r", "", text or "")
+    raw = re.sub(r"\r", "", text or "")
     lines = [x.strip() for x in raw.splitlines() if x.strip()]
-    email = re.search(r"\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", raw, re.I)
-    phone = re.search(r"(?<!\\w)(?:\\+?\\d[\\d\\s().-]{7,}\\d)(?!\\w)", raw)
+    email = re.search(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", raw, re.I)
+    phone = re.search(r"(?<!\w)(?:\+?\d[\d\s().-]{7,}\d)(?!\w)", raw)
     sections = {}
     current = "summary"
     headings = {
-        "skills": r"^(technical\\s+skills|skills|technologies|core\\s+competencies)$",
-        "experience": r"^(professional\\s+experience|work\\s+experience|experience|employment\\s+history)$",
-        "projects": r"^(projects|selected\\s+projects|key\\s+projects)$",
-        "education": r"^(education|academic\\s+background)$",
+        "skills": r"^(technical\s+skills|skills|technologies|core\s+competencies)$",
+        "experience": r"^(professional\s+experience|work\s+experience|experience|employment\s+history)$",
+        "projects": r"^(projects|selected\s+projects|key\s+projects)$",
+        "education": r"^(education|academic\s+background)$",
         "certifications": r"^(certifications|certificates)$",
-        "summary": r"^(professional\\s+summary|summary|profile|objective)$",
+        "summary": r"^(professional\s+summary|summary|profile|objective)$",
     }
     for line in lines:
-        normalized = re.sub(r"[:\\s]+$", "", line.lower())
+        normalized = re.sub(r"[:\s]+$", "", line.lower())
         matched = next((k for k, pat in headings.items() if re.match(pat, normalized)), None)
         if matched:
             current = matched
@@ -92,17 +92,17 @@ def extract_resume_fields(text: str) -> dict:
             sections.setdefault(current, []).append(line)
     name = None
     for line in lines[:5]:
-        if "@" not in line and not re.search(r"\\d", line) and len(line.split()) in (2,3,4) and len(line) < 70:
+        if "@" not in line and not re.search(r"\d", line) and len(line.split()) in (2,3,4) and len(line) < 70:
             name = line
             break
     skills_text = " ".join(sections.get("skills", []))
-    skill_candidates = re.findall(r"\\b(?:Python|Java|JavaScript|TypeScript|C\\+\\+|C#|SQL|AWS|Azure|GCP|React|Node\\.js|FastAPI|Django|Spring Boot|Kubernetes|Docker|PostgreSQL|MongoDB|Spark|Snowflake|TensorFlow|PyTorch|LangChain|RAG|REST API|Microservices)\\b", skills_text, re.I)
+    skill_candidates = re.findall(r"\b(?:Python|Java|JavaScript|TypeScript|C\+\+|C#|SQL|AWS|Azure|GCP|React|Node\.js|FastAPI|Django|Spring Boot|Kubernetes|Docker|PostgreSQL|MongoDB|Spark|Snowflake|TensorFlow|PyTorch|LangChain|RAG|REST API|Microservices)\b", skills_text, re.I)
     return {
         "name": name,
         "email": email.group(0) if email else None,
         "phone": phone.group(0).strip() if phone else None,
         "skills": sorted(set(skill_candidates), key=str.lower),
-        "sections": {k: "\\n".join(v)[:12000] for k,v in sections.items() if v},
+        "sections": {k: "\n".join(v)[:12000] for k,v in sections.items() if v},
         "extraction_method": "conservative_heading_and_pattern_extraction",
         "needs_review": True,
     }
