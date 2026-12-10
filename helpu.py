@@ -52,6 +52,33 @@ class Message(Base):
  role:Mapped[str]=mapped_column(String(20))
  content:Mapped[str]=mapped_column(Text)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+class MeetingInsight(Base):
+ __tablename__="meeting_insights"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ session_id:Mapped[int]=mapped_column(ForeignKey("copilot_sessions.id",ondelete="CASCADE"),unique=True,index=True)
+ transcript:Mapped[str]=mapped_column(Text)
+ executive_summary:Mapped[str]=mapped_column(Text,default="")
+ key_points:Mapped[str]=mapped_column(Text,default="[]")
+ decisions:Mapped[str]=mapped_column(Text,default="[]")
+ risks:Mapped[str]=mapped_column(Text,default="[]")
+ open_questions:Mapped[str]=mapped_column(Text,default="[]")
+ follow_ups:Mapped[str]=mapped_column(Text,default="[]")
+ updated:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class MeetingActionItem(Base):
+ __tablename__="meeting_action_items"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ session_id:Mapped[int]=mapped_column(ForeignKey("copilot_sessions.id",ondelete="CASCADE"),index=True)
+ task:Mapped[str]=mapped_column(Text)
+ owner:Mapped[str]=mapped_column(String(160),default="Unassigned")
+ due_date:Mapped[str]=mapped_column(String(80),default="Not specified")
+ status:Mapped[str]=mapped_column(String(20),default="pending",index=True)
+ source_quote:Mapped[str]=mapped_column(Text,default="")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+ updated:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
 class KnowledgeCollection(Base):
  __tablename__="knowledge_collections"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
@@ -269,6 +296,13 @@ class NewSession(BaseModel):
 class MeetingSummaryIn(BaseModel):
  transcript:str=Field(min_length=20,max_length=50000)
  session_id:int|None=None
+class MeetingTranscriptUpdate(BaseModel):
+ transcript:str=Field(min_length=20,max_length=50000)
+class MeetingActionUpdate(BaseModel):
+ status:str|None=Field(default=None,pattern="^(pending|in_progress|completed)$")
+ task:str|None=Field(default=None,min_length=1,max_length=2000)
+ owner:str|None=Field(default=None,max_length=160)
+ due_date:str|None=Field(default=None,max_length=80)
 class Ask(BaseModel):
  prompt:str=Field(min_length=2,max_length=12000)
  mode:str=Field(default="interview",pattern="^(interview|meeting|coding|document|general)$")
@@ -790,6 +824,33 @@ def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depe
 
 
 
+def meeting_json_array(value):
+ try:
+  parsed=json.loads(value) if isinstance(value,str) else value
+  return parsed if isinstance(parsed,list) else []
+ except Exception: return []
+
+def meeting_insight_view(row:MeetingInsight|None,actions:list[MeetingActionItem]):
+ if not row: return None
+ return {"session_id":row.session_id,"transcript":row.transcript,"executive_summary":row.executive_summary,"key_points":meeting_json_array(row.key_points),"decisions":meeting_json_array(row.decisions),"risks":meeting_json_array(row.risks),"open_questions":meeting_json_array(row.open_questions),"follow_ups":meeting_json_array(row.follow_ups),"action_items":[{"id":a.id,"task":a.task,"owner":a.owner,"due_date":a.due_date,"status":a.status,"source_quote":a.source_quote,"updated_at":a.updated.isoformat()} for a in actions],"updated_at":row.updated.isoformat()}
+
+def parse_meeting_analysis(answer:str)->dict:
+ raw=(answer or "").strip()
+ if raw.startswith("```"): raw=raw.split("\n",1)[-1].rsplit("```",1)[0].strip()
+ start=raw.find("{"); end=raw.rfind("}")
+ if start<0 or end<=start: raise ValueError("Meeting analysis was not valid JSON")
+ data=json.loads(raw[start:end+1])
+ if not isinstance(data,dict): raise ValueError("Meeting analysis must be a JSON object")
+ def strings(key):
+  value=data.get(key,[])
+  return [str(item).strip()[:2000] for item in value if isinstance(item,(str,int,float)) and str(item).strip()][:30] if isinstance(value,list) else []
+ actions=[]; raw_actions=data.get("action_items",[])
+ for item in raw_actions if isinstance(raw_actions,list) else []:
+  if isinstance(item,dict):
+   task=str(item.get("task","")).strip()[:2000]
+   if task: actions.append({"task":task,"owner":str(item.get("owner") or "Unassigned").strip()[:160],"due_date":str(item.get("due_date") or "Not specified").strip()[:80],"source_quote":str(item.get("source_quote") or "").strip()[:1000]})
+ return {"executive_summary":str(data.get("executive_summary","")).strip()[:8000],"key_points":strings("key_points"),"decisions":strings("decisions"),"risks":strings("risks"),"open_questions":strings("open_questions"),"follow_ups":strings("follow_ups"),"action_items":actions}
+
 @app.post("/api/v1/meetings/summarize")
 async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session=Depends(db)):
  provider=os.getenv("AI_PROVIDER","openai").lower()
@@ -801,30 +862,93 @@ async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session
  if x.session_id:
   sess=s.scalar(select(CopilotSession).where(CopilotSession.id==x.session_id,CopilotSession.user_id==u.id))
   if not sess or sess.kind!="meeting": raise HTTPException(404,"Meeting session not found")
- prompt="Summarize the meeting transcript. Return clear sections: Executive Summary, Key Discussion Points, Decisions, Action Items (include owner and due date only when stated), Risks/Open Questions, and Follow-ups. Do not invent decisions, owners or deadlines. Transcript:\n\n"+x.transcript
+ prompt=("Analyze the meeting transcript and return ONLY valid JSON with keys executive_summary (string), key_points (string array), decisions (string array), action_items (array of {task,owner,due_date,source_quote}), risks (string array), open_questions (string array), follow_ups (string array). Extract only explicit facts. Never invent decisions, tasks, owners, deadlines or commitments. Use owner 'Unassigned' and due_date 'Not specified' when absent. Use empty arrays when none. Transcript:\n\n"+x.transcript)
  try:
-  result=await complete_chat(provider,key,model,[{"role":"system","content":"You are HELPU Meeting Copilot. Extract factual information from the transcript. Mark unknown owners and dates as Unassigned or Not specified. Do not infer unstated facts."},{"role":"user","content":prompt}],base)
+  result=await complete_chat(provider,key,model,[{"role":"system","content":"You are HELPU Meeting Intelligence. Return strict JSON only. Never infer facts, decisions, owners, dates or commitments. Quotes must be faithful to the transcript."},{"role":"user","content":prompt}],base)
+  analysis=parse_meeting_analysis(result.get("answer",""))
  except httpx.HTTPStatusError as e: raise HTTPException(502,"AI provider error: "+str(e.response.status_code))
- except Exception: raise HTTPException(502,"Meeting summary provider request failed")
+ except ValueError: raise HTTPException(502,"Meeting analysis could not be structured. Please retry or shorten the transcript.")
+ except Exception: raise HTTPException(502,"Meeting analysis provider request failed")
  usage=result.get("usage") or {}
- s.add(UsageRecord(user_id=u.id,category="meeting_summary",model=model,input_tokens=int(usage.get("prompt_tokens",0) or 0),output_tokens=int(usage.get("completion_tokens",0) or 0)))
- if sess and save_transcripts_enabled(u,s):
-  s.add(Message(session_id=sess.id,role="user",content="[Meeting transcript]\n"+x.transcript[:50000]))
-  s.add(Message(session_id=sess.id,role="assistant",content=result["answer"]))
+ s.add(UsageRecord(user_id=u.id,category="meeting_intelligence",model=model,input_tokens=int(usage.get("prompt_tokens",0) or 0),output_tokens=int(usage.get("completion_tokens",0) or 0)))
+ insight=None
+ if sess:
+  insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==sess.id,MeetingInsight.user_id==u.id))
+  if not insight: insight=MeetingInsight(user_id=u.id,session_id=sess.id,transcript=x.transcript); s.add(insight)
+  insight.transcript=x.transcript; insight.executive_summary=analysis["executive_summary"]
+  for field in ("key_points","decisions","risks","open_questions","follow_ups"): setattr(insight,field,json.dumps(analysis[field]))
+  insight.updated=datetime.now(timezone.utc)
+  existing=s.scalars(select(MeetingActionItem).where(MeetingActionItem.session_id==sess.id,MeetingActionItem.user_id==u.id)).all()
+  old_status={(item.task.strip().lower(),item.owner.strip().lower()):item.status for item in existing}
+  for item in existing: s.delete(item)
+  for item in analysis["action_items"]:
+   status=old_status.get((item["task"].strip().lower(),item["owner"].strip().lower()),"pending")
+   s.add(MeetingActionItem(user_id=u.id,session_id=sess.id,task=item["task"],owner=item["owner"],due_date=item["due_date"],source_quote=item["source_quote"],status=status))
+  if save_transcripts_enabled(u,s):
+   s.add(Message(session_id=sess.id,role="user",content="[Reviewed meeting transcript]\n"+x.transcript[:50000]))
+   s.add(Message(session_id=sess.id,role="assistant",content=analysis["executive_summary"] or "Meeting analysis saved."))
  s.commit()
- return {"summary":result["answer"],"provider":provider,"model":model,"saved_to_session":bool(sess)}
+ if sess:
+  actions=s.scalars(select(MeetingActionItem).where(MeetingActionItem.session_id==sess.id,MeetingActionItem.user_id==u.id).order_by(MeetingActionItem.id)).all()
+  view=meeting_insight_view(insight,actions)
+ else: view={**analysis,"transcript":x.transcript,"action_items":[{**item,"id":None,"status":"pending"} for item in analysis["action_items"]]}
+ return {"summary":analysis["executive_summary"],"analysis":view,"provider":provider,"model":model,"saved_to_session":bool(sess)}
+
+@app.get("/api/v1/meetings/{session_id}/intelligence")
+def get_meeting_intelligence(session_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+ if not sess: raise HTTPException(404,"Meeting session not found")
+ insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==session_id,MeetingInsight.user_id==u.id))
+ actions=s.scalars(select(MeetingActionItem).where(MeetingActionItem.session_id==session_id,MeetingActionItem.user_id==u.id).order_by(MeetingActionItem.id)).all()
+ if not insight: raise HTTPException(404,"This meeting has not been analyzed yet.")
+ return meeting_insight_view(insight,actions)
+
+@app.patch("/api/v1/meetings/{session_id}/transcript")
+def update_meeting_transcript(session_id:int,x:MeetingTranscriptUpdate,u:User=Depends(current),s:Session=Depends(db)):
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+ if not sess: raise HTTPException(404,"Meeting session not found")
+ insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==session_id,MeetingInsight.user_id==u.id))
+ if not insight: raise HTTPException(404,"Analyze this meeting before editing its saved transcript.")
+ insight.transcript=x.transcript; insight.updated=datetime.now(timezone.utc); s.commit()
+ return {"session_id":session_id,"transcript":insight.transcript,"updated_at":insight.updated.isoformat()}
+
+@app.patch("/api/v1/meetings/{session_id}/actions/{action_id}")
+def update_meeting_action(session_id:int,action_id:int,x:MeetingActionUpdate,u:User=Depends(current),s:Session=Depends(db)):
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+ if not sess: raise HTTPException(404,"Meeting session not found")
+ item=s.scalar(select(MeetingActionItem).where(MeetingActionItem.id==action_id,MeetingActionItem.session_id==session_id,MeetingActionItem.user_id==u.id))
+ if not item: raise HTTPException(404,"Action item not found")
+ if x.status is not None: item.status=x.status
+ if x.task is not None: item.task=x.task.strip()
+ if x.owner is not None: item.owner=x.owner.strip() or "Unassigned"
+ if x.due_date is not None: item.due_date=x.due_date.strip() or "Not specified"
+ item.updated=datetime.now(timezone.utc); s.commit()
+ return {"id":item.id,"task":item.task,"owner":item.owner,"due_date":item.due_date,"status":item.status,"source_quote":item.source_quote,"updated_at":item.updated.isoformat()}
 
 @app.get("/api/v1/meetings/{session_id}/export")
 def export_meeting_minutes(session_id:int,u:User=Depends(current),s:Session=Depends(db)):
  sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
  if not sess: raise HTTPException(404,"Meeting session not found")
  messages=s.scalars(select(Message).where(Message.session_id==sess.id).order_by(Message.id.asc())).all()
- if not messages: raise HTTPException(409,"No saved meeting transcript or summary is available to export. Enable transcript saving and summarize a meeting first.")
+ insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==sess.id,MeetingInsight.user_id==u.id))
+ actions=s.scalars(select(MeetingActionItem).where(MeetingActionItem.session_id==sess.id,MeetingActionItem.user_id==u.id).order_by(MeetingActionItem.id)).all()
+ if not messages and not insight: raise HTTPException(409,"No saved meeting transcript or analysis is available to export.")
  lines=["# "+sess.title,"",f"- Created: {sess.created.isoformat()}","- Exported from HELPU","", "## Meeting record",""]
- for item in messages:
-  label="Transcript / notes" if item.role=="user" else "HELPU summary"
-  lines.extend([f"### {label}","",item.content.strip(),""])
- markdown="\n".join(lines).strip()+"\n"
+ if insight:
+  lines.extend(["## Executive Summary","",insight.executive_summary,""])
+  for heading,field in [("Key Discussion Points","key_points"),("Decisions","decisions"),("Risks","risks"),("Open Questions","open_questions"),("Follow-ups","follow_ups")]:
+   values=meeting_json_array(getattr(insight,field))
+   if values: lines.extend(["## "+heading,""]+["- "+value for value in values]+[""])
+  lines.extend(["## Reviewed Transcript","",insight.transcript,""])
+ if actions:
+  lines.extend(["## Action Items",""])
+  for action in actions: lines.append("- ["+("x" if action.status=="completed" else " ")+"] "+action.task+" — Owner: "+action.owner+"; Due: "+action.due_date+"; Status: "+action.status.replace("_"," "))
+  lines.append("")
+ if not insight:
+  for item in messages:
+   label="Transcript / notes" if item.role=="user" else "HELPU summary"
+   lines.extend([f"### {label}","",item.content.strip(),""])
+ markdown="\\n".join(lines).strip()+"\\n"
  safe_name="".join(ch.lower() if ch.isalnum() else "-" for ch in sess.title).strip("-")[:60] or "meeting"
  return {"filename":safe_name+"-minutes.md","markdown":markdown,"message_count":len(messages)}
 
