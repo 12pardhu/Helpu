@@ -1403,6 +1403,16 @@ def share_document_with_team(team_id:int,document_id:int,u:User=Depends(current)
   access=TeamDocumentAccess(team_id=team_id,document_id=document_id,granted_by_user_id=u.id);s.add(access);s.commit()
  return {"team_id":team_id,"document_id":document_id,"shared":True}
 
+@app.delete("/api/v1/teams/{team_id}/documents/{document_id}/share",status_code=204)
+def unshare_team_document(team_id:int,document_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ membership=active_team_membership(team_id,u.id,s)
+ if not membership: raise HTTPException(404,"Team not found.")
+ doc=s.get(Document,document_id)
+ access=s.scalar(select(TeamDocumentAccess).where(TeamDocumentAccess.team_id==team_id,TeamDocumentAccess.document_id==document_id))
+ if not doc or not access: raise HTTPException(404,"Shared document not found.")
+ if doc.user_id!=u.id and membership.role not in ("owner","admin"): raise HTTPException(403,"Only the document owner or team admin can revoke sharing.")
+ s.delete(access);s.commit()
+
 @app.get("/api/v1/teams/{team_id}/documents")
 def list_team_documents(team_id:int,u:User=Depends(current),s:Session=Depends(db)):
  membership=active_team_membership(team_id,u.id,s)
@@ -1422,6 +1432,17 @@ def share_session_with_team(team_id:int,session_id:int,role:str="viewer",u:User=
  else: s.add(TeamSessionAccess(team_id=team_id,session_id=session_id,granted_by_user_id=u.id,role=role))
  s.commit()
  return {"team_id":team_id,"session_id":session_id,"role":role,"shared":True}
+
+@app.delete("/api/v1/teams/{team_id}/sessions/{session_id}/share",status_code=204)
+def unshare_team_session(team_id:int,session_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ membership=active_team_membership(team_id,u.id,s)
+ if not membership: raise HTTPException(404,"Team not found.")
+ sess=s.get(CopilotSession,session_id)
+ access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
+ if not sess or not access: raise HTTPException(404,"Shared session not found.")
+ if sess.user_id!=u.id and membership.role not in ("owner","admin"): raise HTTPException(403,"Only the session owner or team admin can revoke sharing.")
+ s.query(TeamSessionEvent).filter(TeamSessionEvent.team_id==team_id,TeamSessionEvent.session_id==session_id).delete(synchronize_session=False)
+ s.delete(access);s.commit()
 
 @app.get("/api/v1/teams/{team_id}/sessions/{session_id}")
 def read_team_session(team_id:int,session_id:int,u:User=Depends(current),s:Session=Depends(db)):
