@@ -116,3 +116,69 @@ textarea{min-height:150px}
 .answer-source-list{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:12px 0 14px;padding-top:11px;border-top:1px solid rgba(126,150,194,.16)}
 .answer-source-list>span:first-child{font-size:9px;font-weight:800;letter-spacing:.12em;color:#91a4ce}
 .answer-source{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border-radius:7px;background:rgba(10,20,35,.6);border:1px solid rgba(126,150,194,.2);color:#c2d0ed;font-size:10px}
+
+
+/* Interview workspace refresh: quieter chrome, focused question/answer surfaces */
+:root{
+ --bg:#090f16;--panel:#111b25;--panel2:#172630;--border:#2a3b45;
+ --muted:#9aabb2;--text:#edf6f3;--accent:#9ce5cb;--accent2:#58c9a5;
+ --green:#78dfb8;--shadow:0 18px 48px rgba(0,0,0,.22);
+}
+body{
+ background:
+  radial-gradient(ellipse at 76% -8%,rgba(61,153,126,.15),transparent 36%),
+  radial-gradient(ellipse at 0% 90%,rgba(62,105,126,.10),transparent 30%),var(--bg);
+}
+.brand-mark{background:linear-gradient(135deg,#a5f0d5,#5bbf9d);color:#092018;box-shadow:0 8px 25px rgba(91,201,165,.2)}
+.sidebar{background:rgba(8,16,22,.94);border-right-color:rgba(151,190,180,.14)}
+.sidebar nav button.active{background:linear-gradient(100deg,rgba(71,146,120,.24),rgba(33,76,66,.22));border-color:rgba(116,207,174,.25);box-shadow:inset 3px 0 #8de0c0}
+.sidebar nav button.active svg{color:#9ce5cb}
+.eyebrow{color:#8bcdb5}
+.panel{background:linear-gradient(155deg,rgba(19,32,41,.98),rgba(14,24,32,.98));border-color:rgba(137,178,165,.17);box-shadow:0 12px 36px rgba(0,0,0,.15)}
+.primary{background:linear-gradient(135deg,#a5efd4,#65cba8);color:#082018;box-shadow:0 8px 22px rgba(82,196,155,.18)}
+.primary:hover{filter:brightness(1.05)}
+.secondary{background:rgba(35,56,60,.68);border-color:rgba(125,177,159,.22);color:#d9eee6}
+.secondary:hover,.icon-btn:hover{background:#294541;border-color:#4c8b77}
+input:focus,select:focus,textarea:focus{border-color:#80d7b5;box-shadow:0 0 0 3px rgba(128,215,181,.14)}
+.plan-pill{border-color:rgba(129,202,174,.25);background:rgba(44,91,75,.24);color:#b4efd8}
+.interview-room{grid-template-columns:minmax(0,1.7fr) minmax(265px,.72fr);gap:16px}
+.interview-room .chat-panel{padding:25px;min-height:650px}
+.interview-room .panel-head{padding-bottom:14px;border-bottom:1px solid rgba(137,178,165,.13)}
+.interview-room .panel-head h3{font-size:21px;letter-spacing:-.03em}
+.interview-room .controls-row{border-bottom:0;padding:4px 0 17px}
+.interview-room .controls-row label{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:#a2b8b0}
+.interview-room .controls-row select{margin-top:3px;background:#0b171d;border-color:#30464a}
+.interview-composer{padding:17px;border:1px solid rgba(137,178,165,.2);border-radius:16px;background:rgba(7,17,22,.55)}
+.interview-composer textarea{min-height:120px;resize:vertical;background:#0a151b;border-color:#35504d;border-radius:12px;padding:16px;font-size:14px;line-height:1.65}
+.interview-composer textarea::placeholder{color:#71877f}
+.interview-composer .prompt-tools{margin:13px 0}
+.interview-composer .prompt-tools>span{color:#8eb5a5}
+.interview-composer .doc-select{font-size:11px}
+.interview-composer .resume-select{min-width:190px}
+.answer-submit{min-width:205px}
+.answer-box{margin-top:18px;padding:20px;border-radius:16px;border-color:rgba(113,205,170,.34);background:linear-gradient(145deg,rgba(26,62,53,.52),rgba(15,31,34,.96));box-shadow:inset 0 1px rgba(255,255,255,.025)}
+.answer-label{color:#a8ecd0;font-size:10px;letter-spacing:.14em}
+.answer-hint{font-size:11px;color:#8eb5a5;margin:-5px 0 12px}
+.answer-content{font-size:15px;line-height:1.8;color:#f0f8f4;max-width:78ch}
+.answer-actions{padding-top:12px;border-top:1px solid rgba(137,178,165,.14)}
+.message-history{max-height:220px}
+.message{background:rgba(10,22,28,.8);border-color:rgba(137,178,165,.14)}
+.message.user{background:rgba(45,92,77,.18)}
+.quick-panel h3{font-size:16px;margin-top:7px}
+.quick-item{border-color:rgba(137,178,165,.12)}
+.quick-item:hover b{color:#a8ecd0}
+.recent-dot{background:#75d7b0}
+.file-icon{background:rgba(88,172,140,.15);color:#a8e8ce}
+.answer-source{background:rgba(8,22,24,.65);border-color:rgba(137,178,165,.2)}
+@media(max-width:1100px){.interview-room{grid-template-columns:1fr}.interview-room .chat-panel{min-height:0}}
+@media(max-width:760px){
+ .interview-room .chat-panel{padding:17px}
+ .interview-composer{padding:12px}
+ .answer-submit{min-width:0;width:100%}
+ .interview-composer .resume-select{width:100%}
+}
+
+
+.live-auto-toggle{display:inline-flex;align-items:center;gap:7px;color:#b8d9cb;font-size:11px;margin-left:10px}
+.live-auto-toggle input{accent-color:#80d7b5;width:14px;height:14px}
+@media(max-width:760px){.live-auto-toggle{margin:8px 0 0;display:flex}}

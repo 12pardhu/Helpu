@@ -17,10 +17,10 @@ Status meanings: Implemented = code exists and relevant automated/local tests pa
 | AI provider abstraction | Implemented (live untested) | OpenAI-compatible, Anthropic and Gemini chat plus OpenAI/Gemini embeddings; beta has no provider credentials |
 | AI streaming | Partial | OpenAI-compatible SSE endpoint consumed by web and desktop; provider scope is limited |
 | Question detection | Partial | Contextual follow-up classifier, categories and exact-chunk duplicate suppression; broader semantic intent detection remains |
-| Microphone capture | Partial | Explicit browser/Electron permission and chunk upload |
+| Microphone capture | Partial | Explicit browser/Electron permission; web now streams live audio chunks to the authenticated transcription WebSocket; browser/device validation pending |
 | System audio capture | Partial | Electron display-audio picker integration; Windows device validation pending |
 | Speech-to-text | Blocked | OpenAI-compatible Whisper or Deepgram adapter; no provider key configured |
-| Live audio WebSocket | Partial | Authenticated chunk transcription, contextual question events and duplicate suppression; latency/reconnect testing pending |
+| Live audio WebSocket | Partial | Authenticated chunk transcription, contextual question events, duplicate suppression and web auto-answer flow; latency/reconnect/provider/device testing pending |
 | Floating desktop assistant | Partial | Electron always-on-top window, hotkey and live auto-suggestion toggle; no third-party app overlay/injection |
 | Screen intelligence | Blocked | Explicit screenshot endpoint and desktop selection UI; vision key absent |
 | Session history | Partial | Create/list/read/delete/rename/export and title/type filters; duration/retention incomplete |

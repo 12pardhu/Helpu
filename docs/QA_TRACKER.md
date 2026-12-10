@@ -33,8 +33,8 @@ The repository currently contains 35 test functions across API, account security
 | Production Docker with React bundle | PENDING | New multi-stage Dockerfile not yet deployed or validated by a fresh run |
 | Electron main/preload syntax | PENDING | Added to later workflow revision |
 | Windows NSIS installer | PASS on tested commit | Latest custom-protocol and desktop changes need a new installer |
-| Live AI provider integration | BLOCKED | No provider credentials configured |
-| Live STT/WebSocket integration | BLOCKED | No STT provider credentials configured |
+| Live AI provider integration | PENDING REAL REQUEST | Gemini chat key is configured for the Render service; verify a real streamed response against the live deployment |
+| Live STT/WebSocket integration | BLOCKED / PENDING CONFIGURATION | Requires TRANSCRIPTION_API_KEY and a configured OpenAI-compatible or Deepgram provider; web live capture is now wired to the authenticated WebSocket |
 | Screen vision/OCR integration | BLOCKED | No vision provider credentials configured |
 | Persistent DB restart test | BLOCKED | Free Render service uses ephemeral SQLite |
 
