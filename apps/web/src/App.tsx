@@ -169,7 +169,7 @@ export default function App() {
       if(target==="analytics") setAnalytics(await api("/analytics/overview"));
       if(target==="settings") {
         const [s,p,m]=await Promise.all([api("/settings"),api("/ai/providers"),api("/auth/me")]);
-        setPrefs(s.preferences||{}); setProviders(p); setFullName(m.full_name||"");
+        setPrefs({theme:"light",language:"en",retention_days:90,save_transcripts:true,...(s.preferences||{})}); setProviders(p); setFullName(m.full_name||"");
       }
       if(target==="plans") {
         const [p,s,b,c,u]=await Promise.all([api("/subscription/plans"),api("/subscription/status"),api("/billing/overview"),api("/billing/credits"),api("/usage/summary")]);
@@ -186,7 +186,7 @@ export default function App() {
   useEffect(()=>{if(user&&tab==="teams"&&activeTeamId)loadTeamWorkspace(activeTeamId);},[activeTeamId,tab,user]);
   useEffect(()=>()=>{collabSocket.current?.close();if(collabPollTimer.current!==null)window.clearInterval(collabPollTimer.current);},[]);
   useEffect(()=>{
-    const theme=prefs.theme||"dark";
+    const theme=prefs.theme||"light";
     const resolved=theme==="system"?(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):theme;
     document.documentElement.dataset.theme=resolved;
     document.documentElement.lang=prefs.language==="te"?"te":prefs.language==="es"?"es":"en";
