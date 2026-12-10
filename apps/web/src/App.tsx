@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import LandingPage from "./LandingPage";
 import {
   Activity, AudioLines, BookOpen, BrainCircuit, Check, ChevronDown, CircleHelp, Users, Share2, MessageSquare,
   ClipboardList, FileText, Headphones, Pin, LayoutDashboard, LogOut, Menu, Mic,
@@ -87,6 +88,7 @@ export default function App() {
   const [password,setPassword]=useState("");
   const [fullName,setFullName]=useState("");
   const [register,setRegister]=useState(false);
+  const [showAuth,setShowAuth]=useState(false);
   const [sessions,setSessions]=useState<Session[]>([]);
   const [sessionId,setSessionId]=useState<number|null>(null);
   const [sessionType,setSessionType]=useState("interview");
@@ -109,7 +111,7 @@ export default function App() {
   const [resumes,setResumes]=useState<Resume[]>([]);
   const [resumeId,setResumeId]=useState<number|null>(null);
   const [analytics,setAnalytics]=useState<any>(null);
-  const [prefs,setPrefs]=useState<any>({theme:"dark",language:"en",retention_days:90,save_transcripts:true});
+  const [prefs,setPrefs]=useState<any>({theme:"light",language:"en",retention_days:90,save_transcripts:true});
   const [activeAssistant,setActiveAssistant]=useState("");
   const [assistantName,setAssistantName]=useState("");
   const [assistantDescription,setAssistantDescription]=useState("");
@@ -690,7 +692,7 @@ export default function App() {
     try{await api("/admin/users/"+id+"/plan",{method:"PATCH",body:JSON.stringify({plan:el.value})});setAdminUsers((await api("/admin/users")).users)}catch(e:any){setError(e.message)}
   }
 
-  if(!user) return <div className="auth-screen">
+  if(!user&&!showAuth) return <LandingPage onGetStarted={()=>{setRegister(true);setShowAuth(true)}} onSignIn={()=>{setRegister(false);setShowAuth(true)}} />;\n\n  if(!user) return <div className="auth-screen">
     <div className="auth-card">
       <div className="brand-mark"><BrainCircuit size={25}/></div>
       <div className="eyebrow">YOUR AI WORK COPILOT</div><h1>HELPU</h1>
@@ -701,7 +703,7 @@ export default function App() {
         <input value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="Password (10+ characters)" onKeyDown={e=>e.key==="Enter"&&authenticate()}/>
         <button className="primary full" disabled={busy||!email||!password||(register&&!fullName)} onClick={authenticate}>{busy?"Please wait…":register?"Create account":"Sign in"}</button>
       </div>
-      <div className="auth-actions"><button onClick={()=>setRegister(!register)}>{register?"Already have an account? Sign in":"Create an account"}</button><button onClick={forgotPassword}>Forgot password?</button><button onClick={resendVerification}>Resend verification</button></div>
+      <div className="auth-actions"><button onClick={()=>{setShowAuth(false);setRegister(false)}}>Back to HELPU home</button><button onClick={()=>setRegister(!register)}>{register?"Already have an account? Sign in":"Create an account"}</button><button onClick={forgotPassword}>Forgot password?</button><button onClick={resendVerification}>Resend verification</button></div>
       {error&&<div className="alert error">{error}</div>}{status&&<div className="alert success">{status}</div>}
       <div className="auth-foot">Free beta · No payment details required</div>
     </div>
