@@ -435,6 +435,7 @@ class NewSession(BaseModel):
 class MeetingSummaryIn(BaseModel):
  transcript:str=Field(min_length=20,max_length=50000)
  session_id:int|None=None
+ team_id:int|None=None
 class MeetingTranscriptUpdate(BaseModel):
  transcript:str=Field(min_length=20,max_length=50000)
 class MeetingActionUpdate(BaseModel):
