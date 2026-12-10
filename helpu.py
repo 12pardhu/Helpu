@@ -251,7 +251,11 @@ def enforce_session_retention(user:User,s:Session):
  cutoff=datetime.now(timezone.utc)-timedelta(days=days)
  expired=s.scalars(select(CopilotSession).where(CopilotSession.user_id==user.id,CopilotSession.created<cutoff)).all()
  if expired:
-  for row in expired: s.delete(row)
+  for row in expired:
+   for action in s.scalars(select(MeetingActionItem).where(MeetingActionItem.session_id==row.id,MeetingActionItem.user_id==user.id)).all(): s.delete(action)
+   insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==row.id,MeetingInsight.user_id==user.id))
+   if insight: s.delete(insight)
+   s.delete(row)
   s.commit()
 
 
@@ -387,6 +391,9 @@ def get_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
 def delete_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
  z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
  if not z: raise HTTPException(404,"Session not found")
+ for item in s.scalars(select(MeetingActionItem).where(MeetingActionItem.session_id==sid,MeetingActionItem.user_id==u.id)).all(): s.delete(item)
+ insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==sid,MeetingInsight.user_id==u.id))
+ if insight: s.delete(insight)
  s.delete(z); s.commit()
 @app.post("/api/v1/collections",status_code=201)
 def create_collection(payload:dict,u:User=Depends(current),s:Session=Depends(db)):
@@ -819,6 +826,8 @@ def delete_account(x:AccountDeleteConfirm,u:User=Depends(current),s:Session=Depe
  for row in s.scalars(select(EmailStatus).where(EmailStatus.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(UserPlan).where(UserPlan.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(RefreshToken).where(RefreshToken.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(MeetingActionItem).where(MeetingActionItem.user_id==u.id)).all(): s.delete(row)
+ for row in s.scalars(select(MeetingInsight).where(MeetingInsight.user_id==u.id)).all(): s.delete(row)
  for row in s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id)).all(): s.delete(row)
  s.delete(u); s.commit()
 
