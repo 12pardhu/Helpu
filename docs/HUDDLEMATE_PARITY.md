@@ -28,7 +28,7 @@ This is an implementation comparison against HuddleMate's publicly advertised pr
 | Team creation and invitations | Implemented in Phase 9 | Email-bound invitations; invitation email delivery provider is not yet wired |
 | Shared team documents | Implemented in Phase 10 | Explicit sharing; team membership checked on read; shared files remain out of personal library |
 | Shared team sessions | Implemented in Phase 10 | Viewer/editor permissions; owner/admin controls sharing |
-| Real-time collaborative session events | Implemented in Phase 10 | Authenticated WebSocket, durable event log, REST resync endpoint; in-memory push is single-process and needs shared pub/sub for multi-instance scale |
+| Real-time collaborative session events | Implemented in Phase 10 | Authenticated WebSocket, durable event log, REST resync endpoint, and 5-second client polling fallback for cross-instance updates; WebSocket push is process-local |
 | Shared organization credits | Implemented in Phase 10 | Team credit ledger and explicit team-credit selection for live audio |
 | Usage quota enforcement | Implemented in Phase 10 | Configurable monthly AI request limits and live-audio minute limits |
 | Free trial minutes | Implemented in Phase 10 | Default free live-audio allowance is 30 minutes per calendar month; configurable |
