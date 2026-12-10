@@ -12,6 +12,8 @@ type DocumentItem = { id:number; filename:string; characters:number; collection_
 type CollectionItem = { id:number; name:string; description:string; document_count:number };
 type Resume = { id:number; filename:string; extracted:Record<string,unknown> };
 type Message = { role:string; content:string };
+type MeetingAction = { id:number; task:string; owner:string; due_date:string; status:"pending"|"in_progress"|"completed"; source_quote:string };
+type MeetingIntelligence = { session_id:number; transcript:string; executive_summary:string; key_points:string[]; decisions:string[]; risks:string[]; open_questions:string[]; follow_ups:string[]; action_items:MeetingAction[] };
 type Tab = "copilot"|"knowledge"|"resumes"|"history"|"analytics"|"settings"|"plans"|"admin";
 const API = (import.meta as any).env?.VITE_API_BASE || "/api/v1";
 
@@ -84,6 +86,8 @@ export default function App() {
   const [sessionSearch,setSessionSearch]=useState("");
   const [sessionFilter,setSessionFilter]=useState("");
   const [messages,setMessages]=useState<Message[]>([]);
+  const [meetingInsight,setMeetingInsight]=useState<MeetingIntelligence|null>(null);
+  const [meetingTranscript,setMeetingTranscript]=useState("");
   const [prompt,setPrompt]=useState("");
   const [answer,setAnswer]=useState("");
   const [answerSources,setAnswerSources]=useState<any[]>([]);
@@ -176,10 +180,15 @@ export default function App() {
   }
   async function createSession(kind=sessionType) {
     const s=await api<Session>("/sessions",{method:"POST",body:JSON.stringify({title:"New "+kind+" session",session_type:kind})});
-    setSessionId(s.id);setSessionType(kind);setMode(kind);setMessages([]);setSessions(old=>[s,...old]);return s.id;
+    setSessionId(s.id);setSessionType(kind);setMode(kind);setMessages([]);setMeetingInsight(null);setMeetingTranscript("");setSessions(old=>[s,...old]);return s.id;
   }
   async function openSession(id:number) {
-    const s=await api<any>("/sessions/"+id);setSessionId(id);setSessionType(s.session_type||"interview");setMessages(s.messages||[]);setAnswer("");
+    const s=await api<any>("/sessions/"+id);setSessionId(id);setSessionType(s.session_type||"interview");setMode(s.session_type||"interview");setMessages(s.messages||[]);setAnswer("");
+    setMeetingInsight(null);setMeetingTranscript("");
+    if(s.session_type==="meeting") {
+      try { const insight=await api<MeetingIntelligence>("/meetings/"+id+"/intelligence");setMeetingInsight(insight);setMeetingTranscript(insight.transcript||""); }
+      catch(e:any) { if(!String(e.message).includes("not been analyzed")) setError(e.message); }
+    }
     setTab("copilot");
   }
   async function deleteSession(id:number) {
@@ -269,14 +278,22 @@ export default function App() {
     } catch(e:any){setError(e.message)}
   }
 
-  async function summarizeMeeting() {
-    if(prompt.trim().length<20){setError("Add at least 20 characters of meeting transcript.");return}
-    setBusy(true);setAnswer("");
+  async function summarizeMeeting(transcriptOverride?:string) {
+    const transcript=(transcriptOverride??prompt).trim();
+    if(transcript.length<20){setError("Add at least 20 characters of meeting transcript.");return}
+    setBusy(true);setAnswer("");setError("");
     try {
-      const id=await createSession("meeting");
-      const result=await api("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript:prompt,session_id:id})});
-      setAnswer(result.summary);setPrompt("");await refreshSessions();
+      const id=sessionId&&sessionType==="meeting"?sessionId:await createSession("meeting");
+      const result=await api<{summary:string;analysis:MeetingIntelligence}>("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript,session_id:id})});
+      setMeetingInsight(result.analysis);setMeetingTranscript(transcript);setAnswer(result.summary||"Meeting analysis saved.");setPrompt("");await refreshSessions();setStatus("Meeting intelligence saved. Review decisions and track follow-ups below.");
     } catch(e:any){setError(e.message)} finally{setBusy(false)}
+  }
+  async function updateMeetingAction(actionId:number,status:"pending"|"in_progress"|"completed") {
+    if(!sessionId)return;
+    try {
+      const updated=await api<MeetingAction>("/meetings/"+sessionId+"/actions/"+actionId,{method:"PATCH",body:JSON.stringify({status})});
+      setMeetingInsight(old=>old?{...old,action_items:old.action_items.map(item=>item.id===actionId?{...item,...updated}:item)}:old);
+    } catch(e:any){setError(e.message)}
   }
   async function uploadDocument(file?:File) {
     if(!file)return;setBusy(true);setError("");
