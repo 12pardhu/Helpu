@@ -52,10 +52,20 @@ class Message(Base):
  role:Mapped[str]=mapped_column(String(20))
  content:Mapped[str]=mapped_column(Text)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+class KnowledgeCollection(Base):
+ __tablename__="knowledge_collections"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ name:Mapped[str]=mapped_column(String(100))
+ description:Mapped[str]=mapped_column(String(300),default="")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+ updated:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
 class Document(Base):
  __tablename__="documents"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
  user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ collection_id:Mapped[int|None]=mapped_column(ForeignKey("knowledge_collections.id",ondelete="SET NULL"),nullable=True,index=True)
  filename:Mapped[str]=mapped_column(String(255))
  content:Mapped[str]=mapped_column(Text)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
@@ -342,8 +352,46 @@ def delete_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
  z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
  if not z: raise HTTPException(404,"Session not found")
  s.delete(z); s.commit()
+@app.post("/api/v1/collections",status_code=201)
+def create_collection(payload:dict,u:User=Depends(current),s:Session=Depends(db)):
+ name=str(payload.get("name","")).strip()
+ description=str(payload.get("description","")).strip()
+ if not name or len(name)>100: raise HTTPException(422,"Collection name must contain 1–100 characters.")
+ if len(description)>300: raise HTTPException(422,"Description must be 300 characters or fewer.")
+ if s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.user_id==u.id,func.lower(KnowledgeCollection.name)==name.lower())): raise HTTPException(409,"A collection with this name already exists.")
+ row=KnowledgeCollection(user_id=u.id,name=name,description=description); s.add(row); s.commit(); s.refresh(row)
+ return {"id":row.id,"name":row.name,"description":row.description,"document_count":0,"created_at":row.created.isoformat()}
+@app.get("/api/v1/collections")
+def list_collections(u:User=Depends(current),s:Session=Depends(db)):
+ rows=s.scalars(select(KnowledgeCollection).where(KnowledgeCollection.user_id==u.id).order_by(KnowledgeCollection.name)).all()
+ return [{"id":row.id,"name":row.name,"description":row.description,"document_count":s.scalar(select(func.count(Document.id)).where(Document.user_id==u.id,Document.collection_id==row.id)) or 0,"created_at":row.created.isoformat()} for row in rows]
+@app.patch("/api/v1/collections/{cid}")
+def rename_collection(cid:int,payload:dict,u:User=Depends(current),s:Session=Depends(db)):
+ row=s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==cid,KnowledgeCollection.user_id==u.id))
+ if not row: raise HTTPException(404,"Collection not found")
+ if "name" in payload:
+  name=str(payload.get("name","")).strip()
+  if not name or len(name)>100: raise HTTPException(422,"Collection name must contain 1–100 characters.")
+  duplicate=s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.user_id==u.id,func.lower(KnowledgeCollection.name)==name.lower(),KnowledgeCollection.id!=cid))
+  if duplicate: raise HTTPException(409,"A collection with this name already exists.")
+  row.name=name
+ if "description" in payload:
+  description=str(payload.get("description","")).strip()
+  if len(description)>300: raise HTTPException(422,"Description must be 300 characters or fewer.")
+  row.description=description
+ row.updated=datetime.now(timezone.utc); s.commit()
+ return {"id":row.id,"name":row.name,"description":row.description}
+@app.delete("/api/v1/collections/{cid}",status_code=204)
+def delete_collection(cid:int,u:User=Depends(current),s:Session=Depends(db)):
+ row=s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==cid,KnowledgeCollection.user_id==u.id))
+ if not row: raise HTTPException(404,"Collection not found")
+ # Documents are retained in the general knowledge library when a collection is removed.
+ for doc in s.scalars(select(Document).where(Document.user_id==u.id,Document.collection_id==cid)).all(): doc.collection_id=None
+ s.delete(row); s.commit()
+
 @app.post("/api/v1/documents",status_code=201)
-async def upload(file:UploadFile=File(...),u:User=Depends(current),s:Session=Depends(db)):
+async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),u:User=Depends(current),s:Session=Depends(db)):
+ if collection_id is not None and not s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==collection_id,KnowledgeCollection.user_id==u.id)): raise HTTPException(404,"Collection not found")
  raw=await file.read()
  if not raw or len(raw)>15*1024*1024: raise HTTPException(413,"File is empty or exceeds 15 MB")
  name=Path(file.filename or "document").name
@@ -358,7 +406,7 @@ async def upload(file:UploadFile=File(...),u:User=Depends(current),s:Session=Dep
   content="\n".join(p.text for p in Doc(io.BytesIO(raw)).paragraphs)
  else: raise HTTPException(415,"Upload PDF, DOCX, TXT or MD")
  if not content.strip(): raise HTTPException(422,"No readable text found")
- d=Document(user_id=u.id,filename=name[:255],content=content[:500000]); s.add(d); s.commit(); s.refresh(d)
+ d=Document(user_id=u.id,collection_id=collection_id,filename=name[:255],content=content[:500000]); s.add(d); s.commit(); s.refresh(d)
  from helpu_services.intelligence import split_text
  pieces=split_text(d.content,size=1100,overlap=140)[:500]
  rows=[DocumentChunk(document_id=d.id,user_id=u.id,filename=d.filename,chunk_index=i,content=piece) for i,piece in enumerate(pieces)]
@@ -375,7 +423,7 @@ async def upload(file:UploadFile=File(...),u:User=Depends(current),s:Session=Dep
  return {"id":d.id,"filename":d.filename,"characters":len(d.content),"chunks":len(rows),"retrieval":embedding_status}
 @app.get("/api/v1/documents")
 def documents(u:User=Depends(current),s:Session=Depends(db)):
- return [{"id":d.id,"filename":d.filename,"characters":len(d.content)} for d in s.scalars(select(Document).where(Document.user_id==u.id)).all()]
+ return [{"id":d.id,"filename":d.filename,"characters":len(d.content),"collection_id":d.collection_id} for d in s.scalars(select(Document).where(Document.user_id==u.id)).all()]
 @app.delete("/api/v1/documents/{did}",status_code=204)
 def delete_doc(did:int,u:User=Depends(current),s:Session=Depends(db)):
  d=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
