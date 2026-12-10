@@ -716,7 +716,8 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  if sess and save_transcripts_enabled(u,s):
   s.add(Message(session_id=sess.id,role="user",content=x.prompt)); s.add(Message(session_id=sess.id,role="assistant",content=answer))
  team_event=None
- if sess and x.team_id is not None:
+ team_access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==x.team_id,TeamSessionAccess.session_id==sess.id)) if sess and x.team_id is not None else None
+ if sess and team_access:
   team_event=TeamSessionEvent(team_id=x.team_id,session_id=sess.id,actor_user_id=u.id,event_type="ai_answer",payload=json.dumps({"prompt":x.prompt,"answer":answer}))
   s.add(team_event)
  s.commit()
@@ -830,7 +831,8 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
     s.add(Message(session_id=sess.id,role="user",content=x.prompt))
     s.add(Message(session_id=sess.id,role="assistant",content=answer))
    team_event=None
-   if sess and x.team_id is not None:
+   team_access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==x.team_id,TeamSessionAccess.session_id==sess.id)) if sess and x.team_id is not None else None
+   if sess and team_access:
     team_event=TeamSessionEvent(team_id=x.team_id,session_id=sess.id,actor_user_id=u.id,event_type="ai_answer",payload=json.dumps({"prompt":x.prompt,"answer":answer}))
     s.add(team_event)
    s.add(UsageRecord(user_id=u.id,category=x.mode,model=model,input_tokens=int(usage.get("prompt_tokens",0) or 0),output_tokens=int(usage.get("completion_tokens",0) or 0)))
