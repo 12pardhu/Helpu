@@ -727,6 +727,20 @@ async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session
  s.commit()
  return {"summary":result["answer"],"provider":provider,"model":model,"saved_to_session":bool(sess)}
 
+@app.get("/api/v1/meetings/{session_id}/export")
+def export_meeting_minutes(session_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+ if not sess: raise HTTPException(404,"Meeting session not found")
+ messages=s.scalars(select(Message).where(Message.session_id==sess.id).order_by(Message.id.asc())).all()
+ if not messages: raise HTTPException(409,"No saved meeting transcript or summary is available to export. Enable transcript saving and summarize a meeting first.")
+ lines=["# "+sess.title,"",f"- Created: {sess.created.isoformat()}","- Exported from HELPU","", "## Meeting record",""]
+ for item in messages:
+  label="Transcript / notes" if item.role=="user" else "HELPU summary"
+  lines.extend([f"### {label}","",item.content.strip(),""])
+ markdown="\\n".join(lines).strip()+"\\n"
+ safe_name="".join(ch.lower() if ch.isalnum() else "-" for ch in sess.title).strip("-")[:60] or "meeting"
+ return {"filename":safe_name+"-minutes.md","markdown":markdown,"message_count":len(messages)}
+
 class ResumeEdit(BaseModel):
  extracted:dict
 class ResumeAIAnalyzeIn(BaseModel):
