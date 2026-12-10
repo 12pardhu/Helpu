@@ -395,7 +395,7 @@ def test_meeting_intelligence_persists_review_decisions_and_action_status(monkey
         return {"answer": json.dumps(structured), "usage": {"prompt_tokens": 10, "completion_tokens": 20}, "model": "test-model", "provider": "openai"}
     monkeypatch.setattr(helpu, "complete_chat", fake_complete)
     import helpu
-    helpu._rate_buckets.clear()
+    helpu.rate_limit_store.clear()
     owner = auth()
     created = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Release planning", "session_type": "meeting"}))
     sid = created.json()["id"]
@@ -430,7 +430,7 @@ def test_meeting_intelligence_is_private_and_action_updates_are_validated(monkey
         return {"answer": json.dumps(data), "usage": {}, "model": "test-model", "provider": "openai"}
     monkeypatch.setattr(helpu, "complete_chat", fake_complete)
     import helpu
-    helpu._rate_buckets.clear()
+    helpu.rate_limit_store.clear()
     owner, other = auth(), auth()
     created = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Private meeting", "session_type": "meeting"}))
     sid = created.json()["id"]
@@ -453,7 +453,7 @@ def test_meeting_intelligence_respects_transcript_saving_preference(monkeypatch)
         return {"answer": json.dumps(data), "usage": {}, "model": "test-model", "provider": "openai"}
     monkeypatch.setattr(helpu, "complete_chat", fake_complete)
     import helpu
-    helpu._rate_buckets.clear()
+    helpu.rate_limit_store.clear()
     owner = auth()
     saved = asyncio.run(req("PUT", "/api/v1/settings", headers=owner, json={"preferences": {"save_transcripts": False}}))
     assert saved.status_code == 200
