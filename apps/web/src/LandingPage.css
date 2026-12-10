@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@tailwind base;\n@tailwind components;\n@tailwind utilities;\n@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 .landing{--ink:#0f172a;--body:#475569;--mint:#d1fae5;--emerald:#10b981;--emerald-dark:#059669;position:relative;isolation:isolate;overflow:hidden;background:#f8faf9;color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh}
 .landing *{box-sizing:border-box}.landing a{color:inherit;text-decoration:none}.landing button{font:inherit;cursor:pointer}.ambient{position:absolute;z-index:-1;pointer-events:none;filter:blur(70px);border-radius:50%;opacity:.68}.ambient-one{width:520px;height:520px;background:#d1fae5;top:110px;left:-190px}.ambient-two{width:620px;height:500px;background:#ecfdf5;top:520px;right:-250px}
 .glass-surface{background:rgba(255,255,255,.76);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:1px solid rgba(255,255,255,.94);box-shadow:0 8px 30px rgba(15,23,42,.045),inset 0 1px rgba(255,255,255,.8)}
