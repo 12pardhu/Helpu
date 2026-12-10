@@ -85,6 +85,7 @@ export default function App() {
   const [messages,setMessages]=useState<Message[]>([]);
   const [prompt,setPrompt]=useState("");
   const [answer,setAnswer]=useState("");
+  const [answerSources,setAnswerSources]=useState<any[]>([]);
   const [mode,setMode]=useState("interview");
   const [style,setStyle]=useState("interview-ready");
   const [documents,setDocuments]=useState<DocumentItem[]>([]);
@@ -181,6 +182,7 @@ export default function App() {
     const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="helpu-sessions.json";a.click();URL.revokeObjectURL(url);
   }
   async function streamAnswer(payload:any) {
+    setAnswerSources([]);
     const headers=new Headers({"Content-Type":"application/json","Authorization":"Bearer "+accessToken});
     let r=await fetch(API+"/ai/stream",{method:"POST",headers,body:JSON.stringify(payload)});
     if(r.status===401 && refreshToken){
@@ -201,6 +203,7 @@ export default function App() {
         const line=event.split("\n").find(x=>x.startsWith("data:"));if(!line)continue;
         const value=line.slice(5).trim();if(value==="[DONE]")continue;
         const item=JSON.parse(value);if(item.error)throw new Error(readableError(item.error));
+        if(item.sources)setAnswerSources(item.sources);
         if(item.delta){full+=item.delta;setAnswer(full)}
       }
     }
@@ -378,7 +381,7 @@ export default function App() {
             </div>
             <div className="submit-row"><button className="secondary" onClick={summarizeMeeting} disabled={busy||prompt.trim().length<20}>Summarize meeting</button><button className="primary" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Generating…":"Generate answer"}</button></div>
           </div>
-          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> HELPU RESPONSE</div><div className="answer-content">{answer}</div><div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy response</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button></div></div>}
+          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> HELPU RESPONSE</div><div className="answer-content">{answer}</div>{answerSources.length>0&&<div className="answer-source-list"><span>GROUNDED IN</span>{answerSources.map((source:any,index:number)=><span className="answer-source" key={source.filename+index}><FileText size={12}/>{source.filename}{source.chunk? " · chunk "+source.chunk:""}</span>)}</div>}<div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy response</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button></div></div>}
           <div ref={answerEnd}/>
         </section>
         <aside className="side-stack">
