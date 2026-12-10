@@ -424,6 +424,20 @@ async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),u:U
 @app.get("/api/v1/documents")
 def documents(u:User=Depends(current),s:Session=Depends(db)):
  return [{"id":d.id,"filename":d.filename,"characters":len(d.content),"collection_id":d.collection_id} for d in s.scalars(select(Document).where(Document.user_id==u.id)).all()]
+@app.patch("/api/v1/documents/{did}")
+def move_document(did:int,payload:dict,u:User=Depends(current),s:Session=Depends(db)):
+ d=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
+ if not d: raise HTTPException(404,"Document not found")
+ raw=payload.get("collection_id")
+ if raw in (None,""): d.collection_id=None
+ else:
+  try: cid=int(raw)
+  except (TypeError,ValueError): raise HTTPException(422,"Invalid collection id")
+  if not s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==cid,KnowledgeCollection.user_id==u.id)): raise HTTPException(404,"Collection not found")
+  d.collection_id=cid
+ s.commit()
+ return {"id":d.id,"collection_id":d.collection_id}
+
 @app.delete("/api/v1/documents/{did}",status_code=204)
 def delete_doc(did:int,u:User=Depends(current),s:Session=Depends(db)):
  d=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
