@@ -78,3 +78,28 @@ These items are not automatically considered production-complete: each must have
 - A capability is **Verified** only when automated tests pass and required live/platform acceptance evidence exists.
 - External provider credentials, payment merchant onboarding, Apple signing/notarization, and physical-device checks must be called out as configuration or manual release gates, never fabricated.
 - Merge and deploy only after the Phase 10 release candidate passes all quality gates.
+
+## Current implementation progress
+
+### Implemented on the Phase 10 branch
+- Added a visible, opt-in continuous screen-sharing mode to web and desktop Copilot. It samples a reduced frame every eight seconds and stops on user action or capture-track termination.
+- Added a structured coding-interview response contract and unit tests.
+- Added macOS DMG/ZIP packaging targets and a macOS CI package job. Packages are unsigned unless release credentials are configured.
+- Added configurable monthly AI request allowances and live-audio minute allowances. The live transcription WebSocket checks remaining allowance, records usage, and can debit purchased credit seconds beyond the plan allowance.
+- Added Stripe Checkout creation, webhook signature/timestamp validation, duplicate-event protection, a credit ledger, personal/team balances, and a billing/usage UI.
+- Added team document sharing, team-shared session access, viewer/editor enforcement, team session event persistence, authenticated collaboration WebSockets, and a Teams UI.
+- Connected shared team documents and shared team session context to Copilot and meeting analysis.
+- Added automated tests for allowance calculations, Stripe webhook idempotency, team document access, session roles, and collaboration event persistence.
+- Updated the parity inventory to distinguish already-existing Phase 1–9 code from new Phase 10 work.
+
+### Remaining implementation / release work
+- Run and fix the latest full CI workflow on the final branch head; earlier intermediate runs exposed and then received fixes for a WebSocket indentation error, a frontend regex syntax error, and missing meeting team_id schema support.
+- Verify the full Alembic upgrade chain from production revision 0007 through Phase 10 revisions 0008–0010.
+- Add/finish end-to-end tests for the continuous screen sampling lifecycle, live audio quota exhaustion, team credit debit, and shared session WebSocket reconnect/resync.
+- Validate Stripe test-mode checkout with configured credentials; production payments remain disabled until the owner supplies merchant credentials and a configured Stripe price.
+- Validate actual AI, speech and vision provider requests with real credentials.
+- Perform authenticated web user-journey testing and Windows/macOS runtime device acceptance.
+- For multi-instance collaboration, replace process-local WebSocket fan-out with shared pub/sub or add a polling fallback in the client. Durable event history already exists.
+- Confirm production database backups/persistence and release configuration before deploying.
+
+No production deployment has been triggered from this feature branch.
