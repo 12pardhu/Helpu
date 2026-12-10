@@ -1397,6 +1397,12 @@ def read_team_session(team_id:int,session_id:int,u:User=Depends(current),s:Sessi
  messages=s.scalars(select(Message).where(Message.session_id==session_id).order_by(Message.id)).all()
  return {"team_id":team_id,"session_id":session_id,"title":sess.title,"session_type":sess.kind,"role":access.role,"messages":[{"id":m.id,"role":m.role,"content":m.content,"created_at":m.created.isoformat()} for m in messages],"read_only":access.role=="viewer"}
 
+@app.get("/api/v1/teams/{team_id}/sessions")
+def list_team_sessions(team_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
+ rows=s.execute(select(CopilotSession,TeamSessionAccess).join(TeamSessionAccess,TeamSessionAccess.session_id==CopilotSession.id).where(TeamSessionAccess.team_id==team_id).order_by(CopilotSession.created.desc())).all()
+ return [{"id":sess.id,"title":sess.title,"session_type":sess.kind,"role":access.role,"created_at":sess.created.isoformat()} for sess,access in rows]
+
 @app.get("/api/v1/teams/{team_id}/sessions/{session_id}/events")
 def list_team_session_events(team_id:int,session_id:int,after_id:int=0,u:User=Depends(current),s:Session=Depends(db)):
  if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
