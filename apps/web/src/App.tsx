@@ -8,7 +8,8 @@ import {
 
 type User = { id:number; email:string; full_name:string; role:string; plan:string };
 type Session = { id:number; title:string; session_type:string; created_at:string; message_count?:number };
-type DocumentItem = { id:number; filename:string; characters:number };
+type DocumentItem = { id:number; filename:string; characters:number; collection_id:number|null };
+type CollectionItem = { id:number; name:string; description:string; document_count:number };
 type Resume = { id:number; filename:string; extracted:Record<string,unknown> };
 type Message = { role:string; content:string };
 type Tab = "copilot"|"knowledge"|"resumes"|"history"|"analytics"|"settings"|"plans"|"admin";
@@ -89,6 +90,8 @@ export default function App() {
   const [mode,setMode]=useState("interview");
   const [style,setStyle]=useState("interview-ready");
   const [documents,setDocuments]=useState<DocumentItem[]>([]);
+  const [collections,setCollections]=useState<CollectionItem[]>([]);
+  const [activeCollectionId,setActiveCollectionId]=useState("");
   const [selectedDocs,setSelectedDocs]=useState<number[]>([]);
   const [resumes,setResumes]=useState<Resume[]>([]);
   const [resumeId,setResumeId]=useState<number|null>(null);
@@ -119,10 +122,10 @@ export default function App() {
 
   async function loadCore() {
     const me=await api<User>("/auth/me"); setUser(me);
-    const [sess,docs,res]=await Promise.all([
-      api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes")
+    const [sess,docs,res,groups]=await Promise.all([
+      api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes"),api<CollectionItem[]>("/collections")
     ]);
-    setSessions(sess); setDocuments(docs); setResumes(res);
+    setSessions(sess); setDocuments(docs); setResumes(res); setCollections(groups);
   }
   async function loadTab(target:Tab) {
     try {
@@ -225,7 +228,7 @@ export default function App() {
     setBusy(true);setAnswer("");setError("");
     try {
       const active=sessionId&&sessionType===mode?sessionId:await createSession(mode);
-      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:selectedDocs,resume_id:resumeId,assistant_id:activeAssistant||undefined});
+      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined});
       setAnswer(result||"No response returned.");setPrompt("");
       if(prefs.save_transcripts!==false) await openSession(active);
       await refreshSessions();
@@ -277,7 +280,7 @@ export default function App() {
   }
   async function uploadDocument(file?:File) {
     if(!file)return;setBusy(true);setError("");
-    try{const form=new FormData();form.append("file",file);const result=await api("/documents",{method:"POST",body:form});setStatus(file.name+" uploaded · "+result.chunks+" chunks · "+result.retrieval+" retrieval");setDocuments(await api("/documents"))}
+    try{const form=new FormData();form.append("file",file);if(activeCollectionId&&activeCollectionId!=="__unassigned__")form.append("collection_id",activeCollectionId);const result=await api("/documents",{method:"POST",body:form});setStatus(file.name+" uploaded · "+result.chunks+" chunks · "+result.retrieval+" retrieval");const docs=await api<DocumentItem[]>("/documents");setDocuments(docs);setCollections(await api("/collections"));if(activeCollectionId)setSelectedDocs(docs.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:d.collection_id===Number(activeCollectionId)).map(d=>d.id))}
     catch(e:any){setError(e.message)}finally{setBusy(false)}
   }
   async function uploadResume(file?:File) {
@@ -285,10 +288,15 @@ export default function App() {
     try{const form=new FormData();form.append("file",file);await api("/resumes",{method:"POST",body:form});setResumes(await api("/resumes"));setStatus(file.name+" uploaded and analyzed")}
     catch(e:any){setError(e.message)}finally{setBusy(false)}
   }
-  async function deleteDocument(id:number) {await api("/documents/"+id,{method:"DELETE"});setDocuments(await api("/documents"))}
+  async function deleteDocument(id:number) {await api("/documents/"+id,{method:"DELETE"});setDocuments(await api("/documents"));setCollections(await api("/collections"));setSelectedDocs(v=>v.filter(x=>x!==id))}
   async function reindexDocument(id:number) {try{const x=await api("/documents/"+id+"/reindex",{method:"POST"});setStatus("Indexed "+x.chunks_indexed+" chunks")}catch(e:any){setError(e.message)}}
   async function deleteResume(id:number) {await api("/resumes/"+id,{method:"DELETE"});setResumes(await api("/resumes"))}
   function toggleDoc(id:number) {setSelectedDocs(v=>v.includes(id)?v.filter(x=>x!==id):[...v,id])}
+  async function createCollection(){const name=window.prompt("Collection name:");if(!name?.trim())return;try{const created=await api<CollectionItem>("/collections",{method:"POST",body:JSON.stringify({name:name.trim()})});setCollections(await api("/collections"));chooseCollection(String(created.id));setStatus("Knowledge collection created.")}catch(e:any){setError(e.message)}}
+  async function renameCollection(id:number,currentName:string){const name=window.prompt("Rename collection:",currentName);if(!name?.trim())return;try{await api("/collections/"+id,{method:"PATCH",body:JSON.stringify({name:name.trim()})});setCollections(await api("/collections"));setStatus("Collection renamed.")}catch(e:any){setError(e.message)}}
+  async function deleteCollection(id:number){if(!window.confirm("Delete this collection? Its documents will remain in your knowledge library."))return;try{await api("/collections/"+id,{method:"DELETE"});setCollections(await api("/collections"));setDocuments(await api("/documents"));if(activeCollectionId===String(id)){setActiveCollectionId("");setSelectedDocs([])}setStatus("Collection deleted. Documents were kept in your library.")}catch(e:any){setError(e.message)}}
+  async function moveDocument(id:number,value:string){try{await api("/documents/"+id,{method:"PATCH",body:JSON.stringify({collection_id:value||null})});const docs=await api<DocumentItem[]>("/documents");setDocuments(docs);setCollections(await api("/collections"));if(activeCollectionId)setSelectedDocs(docs.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:d.collection_id===Number(activeCollectionId)).map(d=>d.id))}catch(e:any){setError(e.message)}}
+  function chooseCollection(value:string){setActiveCollectionId(value);setSelectedDocs(value==="__unassigned__"?documents.filter(d=>!d.collection_id).map(d=>d.id):value?documents.filter(d=>d.collection_id===Number(value)).map(d=>d.id):[])}
   async function startAudio(system=false) {
     try{
       const stream=system?await navigator.mediaDevices.getDisplayMedia({video:true,audio:true}):await navigator.mediaDevices.getUserMedia({audio:true});
@@ -359,7 +367,7 @@ export default function App() {
                   const context=liveTranscript.current.slice(-6).join("\n");
                   await streamAnswer({
                     prompt:"Answer this detected interviewer question using the recent conversation context. Answer only the question and do not invent personal experience.\nQuestion: "+item.text+"\nRecent conversation:\n"+context,
-                    mode,style,session_id:activeId,document_ids:selectedDocs,resume_id:resumeId,assistant_id:activeAssistant||undefined
+                    mode,style,session_id:activeId,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined
                   });
                   setStatus("Interview answer ready · continue when the next question is asked.");
                   await refreshSessions();
@@ -508,7 +516,7 @@ export default function App() {
       {tab==="copilot"&&<div className="copilot-grid interview-room">
         <section className="panel chat-panel">
           <div className="panel-head"><div><span className="eyebrow">LIVE INTERVIEW COACH</span><h3>Interview answer desk</h3></div><button className="icon-btn" onClick={()=>createSession(mode)} title="New session"><Plus size={17}/></button></div>
-          <div className="controls-row">
+          <div className="controls-row"><label>Knowledge collection<select value={activeCollectionId} onChange={e=>chooseCollection(e.target.value)}><option value="">No collection selected</option><option value="__unassigned__">Unassigned documents</option>{collections.map(group=><option key={group.id} value={group.id}>{group.name} ({group.document_count})</option>)}</select></label>
             <label>Mode<select value={mode} onChange={e=>setMode(e.target.value)}><option value="interview">Interview copilot</option><option value="meeting">Meeting copilot</option><option value="coding">Coding assistant</option><option value="document">Document assistant</option><option value="general">General assistant</option></select></label>
             <label>Delivery style<select value={style} onChange={e=>setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="star">STAR method</option><option value="detailed">Detailed</option><option value="step-by-step">Step by step</option><option value="technical">Technical deep dive</option></select></label>
             <label>Custom assistant<select value={activeAssistant} onChange={e=>setActiveAssistant(e.target.value)}><option value="">Default HELPU</option>{(prefs.custom_assistants||[]).map((item:any)=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
@@ -521,7 +529,7 @@ export default function App() {
               <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
             </div>
             <div className="prompt-tools">
-              <div className="doc-select"><span>Use as interview context:</span>{documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
+              <div className="doc-select"><span>Use as interview context:</span>{activeCollectionId?<label><input type="checkbox" checked readOnly/>{activeCollectionId==="__unassigned__"?"All unassigned documents":collections.find(x=>String(x.id)===activeCollectionId)?.name+" · all documents"}</label>:documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
               <label className="resume-select">Resume<select value={resumeId||""} onChange={e=>setResumeId(e.target.value?Number(e.target.value):null)}><option value="">None selected</option>{resumes.map(r=><option key={r.id} value={r.id}>{r.filename}</option>)}</select></label>
             </div>
             <div className="submit-row"><button className="secondary" onClick={summarizeMeeting} disabled={busy||prompt.trim().length<20}>Summarize meeting</button>{mode==="meeting"&&sessionId&&<button className="secondary" onClick={exportMeetingMinutes} disabled={busy}>Export minutes</button>}<button className="primary answer-submit" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Preparing answer…":"Prepare interview answer"}</button></div>
@@ -542,7 +550,7 @@ export default function App() {
         </aside>
       </div>}
 
-      {tab==="knowledge"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR KNOWLEDGE</span><h3>Documents</h3><p className="muted">Upload PDFs, Word documents or text files. HELPU chunks your files and can use semantic embeddings when configured.</p></div><label className="primary upload-btn"><Upload size={16}/> Upload document<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadDocument(e.target.files?.[0])}/></label></div><div className="resource-list">{documents.map(d=><div className="resource-row" key={d.id}><div className="file-icon"><FileText size={18}/></div><div className="resource-meta"><b>{d.filename}</b><small>{d.characters.toLocaleString()} characters · Document ID {d.id}</small></div><button className="secondary" onClick={()=>reindexDocument(d.id)}><RefreshCw size={14}/> Reindex</button><button className="icon-btn danger-icon" onClick={()=>deleteDocument(d.id)}><Trash2 size={16}/></button></div>)}{!documents.length&&<div className="empty-state"><BookOpen size={30}/><b>Your knowledge base is empty</b><span>Upload a document to start grounding AI responses in your own material.</span></div>}</div></section>}
+      {tab==="knowledge"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR KNOWLEDGE</span><h3>Knowledge collections</h3><p className="muted">Group resumes, job descriptions, technical notes and reference files. Documents are private to your account and searchable by the Copilot.</p></div><button className="primary" onClick={createCollection}><Plus size={16}/> New collection</button></div><div className="collection-grid">{collections.map(group=><div className={activeCollectionId===String(group.id)?"collection-card selected":"collection-card"} key={group.id}><button className="collection-select" onClick={()=>chooseCollection(String(group.id))}><BookOpen size={18}/><b>{group.name}</b><small>{group.document_count} documents</small>{group.description&&<span>{group.description}</span>}</button><div className="collection-actions"><button className="text-btn" onClick={()=>renameCollection(group.id,group.name)}>Rename</button><button className="text-btn danger-text" onClick={()=>deleteCollection(group.id)}>Delete</button></div></div>)}<button className={activeCollectionId==="__unassigned__"?"collection-card selected":"collection-card"} onClick={()=>chooseCollection("__unassigned__")}><BookOpen size={18}/><b>Unassigned documents</b><small>{documents.filter(d=>!d.collection_id).length} documents</small></button></div><div className="knowledge-toolbar"><div><b>{activeCollectionId==="__unassigned__"?"Unassigned documents":activeCollectionId?collections.find(x=>String(x.id)===activeCollectionId)?.name:"All knowledge"}</b><small>Upload into the selected collection. Move existing files using the collection selector.</small></div><label className="primary upload-btn"><Upload size={16}/> Upload document<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadDocument(e.target.files?.[0])}/></label></div><div className="resource-list">{documents.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:!activeCollectionId||d.collection_id===Number(activeCollectionId)).map(d=><div className="resource-row" key={d.id}><div className="file-icon"><FileText size={18}/></div><div className="resource-meta"><b>{d.filename}</b><small>{d.characters.toLocaleString()} characters · Document ID {d.id}</small></div><select aria-label={"Collection for "+d.filename} value={d.collection_id?String(d.collection_id):""} onChange={e=>moveDocument(d.id,e.target.value)}><option value="">Unassigned</option>{collections.map(group=><option key={group.id} value={group.id}>{group.name}</option>)}</select><button className="secondary" onClick={()=>reindexDocument(d.id)}><RefreshCw size={14}/> Reindex</button><button className="icon-btn danger-icon" onClick={()=>deleteDocument(d.id)}><Trash2 size={16}/></button></div>)}{documents.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:!activeCollectionId||d.collection_id===Number(activeCollectionId)).length===0&&<div className="empty-state"><BookOpen size={30}/><b>No documents in this view yet</b><span>Create a collection and upload a document to start grounding AI responses in your own material.</span></div>}</div></section>}
 
       {tab==="resumes"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">RESUME INTELLIGENCE</span><h3>Candidate and personal resumes</h3><p className="muted">Extract experience, skills and projects. Always review extracted information before relying on it.</p></div><label className="primary upload-btn"><Upload size={16}/> Upload resume<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadResume(e.target.files?.[0])}/></label></div><div className="resource-list">{resumes.map(r=><div className="resume-card" key={r.id}><div className="resource-row"><div className="file-icon"><UserRound size={18}/></div><div className="resource-meta"><b>{r.filename}</b><small>{Object.keys(r.extracted||{}).length} extracted fields</small></div><button className="icon-btn danger-icon" onClick={()=>deleteResume(r.id)}><Trash2 size={16}/></button></div><div className="tag-list">{Object.entries(r.extracted||{}).slice(0,12).map(([k,v])=><span key={k}>{k}: {String(v).slice(0,90)}</span>)}</div></div>)}{!resumes.length&&<div className="empty-state"><FileText size={30}/><b>No resumes uploaded</b><span>Upload a resume to analyze skills, experience and projects.</span></div>}</div></section>}
 
