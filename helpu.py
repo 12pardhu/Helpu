@@ -1,4 +1,5 @@
 import os,json,hashlib,hmac,secrets,base64,re,asyncio
+from collections import deque
 from math import ceil
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
@@ -19,7 +20,7 @@ from helpu_services.email import send_email
 from helpu_services.embeddings import embed_texts
 from helpu_services.retrieval import rank_embedded
 from helpu_services.coding import coding_interview_guidance
-from helpu_services.usage import audio_allowance_seconds, remaining_allowance_seconds
+from helpu_services.usage import audio_allowance_seconds, remaining_allowance_seconds, ai_request_allowance, remaining_requests
 
 DB=os.getenv("DATABASE_URL","sqlite:///./helpu.db")
 if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+psycopg://",1)
@@ -289,6 +290,18 @@ def audio_quota_snapshot(user:User,s:Session)->dict:
  limit=audio_allowance_seconds(plan.plan)
  used=current_month_audio_usage(user,s)
  return {"plan":plan.plan,"used_seconds":used,"limit_seconds":limit,"remaining_seconds":remaining_allowance_seconds(limit,used),"period":"calendar_month"}
+
+def ai_quota_snapshot(user:User,s:Session)->dict:
+ plan=ensure_user_plan(user,s)
+ now=datetime.now(timezone.utc); start=now.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+ used=int(s.scalar(select(func.count(UsageRecord.id)).where(UsageRecord.user_id==user.id,UsageRecord.created>=start)) or 0)
+ limit=ai_request_allowance(plan.plan)
+ return {"plan":plan.plan,"used_requests":used,"limit_requests":limit,"remaining_requests":remaining_requests(limit,used),"period":"calendar_month"}
+
+def enforce_ai_quota(user:User,s:Session):
+ quota=ai_quota_snapshot(user,s)
+ if quota["remaining_requests"]<=0:
+  raise HTTPException(429,"Your monthly AI request allowance has been used. Review your plan or billing settings to continue.")
 
 def is_super_admin(u:User)->bool:
  return u.email.lower() in {x.strip().lower() for x in os.getenv("SUPER_ADMIN_EMAILS","").split(",") if x.strip()}
@@ -567,6 +580,7 @@ async def reindex_document(did:int,u:User=Depends(current),s:Session=Depends(db)
 PROMPTS={"interview":"Give accurate, natural interview suggestions. Never invent the user's work history. Explain technical concepts with examples.","meeting":"Extract key points, decisions, risks and action items. Separate facts from assumptions.","coding":"Explain or debug code with readable examples and edge cases.","document":"Answer from supplied documents, cite filenames, and say when the documents do not support an answer.","general":"Be accurate, practical and honest about uncertainty."}
 @app.post("/api/v1/ai/ask")
 async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
+ enforce_ai_quota(u,s)
  provider=os.getenv("AI_PROVIDER","openai").lower()
  key=os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if provider=="anthropic" else os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY"))
  if not key: raise HTTPException(503,"AI provider is not configured. Set the provider-specific API key in the server environment.")
@@ -624,6 +638,7 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
 
 @app.post("/api/v1/ai/stream")
 async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
+ enforce_ai_quota(u,s)
  provider=os.getenv("AI_PROVIDER","openai").lower()
  if provider not in ("openai","openai-compatible","gemini"): raise HTTPException(422,"Streaming is supported for OpenAI-compatible and Gemini providers.")
  key=os.getenv("AI_API_KEY") or (os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY"))
@@ -721,6 +736,7 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
 
 @app.post("/api/v1/ai/follow-ups")
 async def suggest_interview_follow_ups(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
+ enforce_ai_quota(u,s)
  if x.mode!="interview": raise HTTPException(422,"Follow-up suggestions are available in Interview Copilot mode.")
  if not x.session_id: raise HTTPException(422,"Open an interview session before generating follow-up questions.")
  sess=s.scalar(select(CopilotSession).where(CopilotSession.id==x.session_id,CopilotSession.user_id==u.id))
@@ -981,6 +997,7 @@ def parse_meeting_analysis(answer:str)->dict:
 
 @app.post("/api/v1/meetings/summarize")
 async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session=Depends(db)):
+ enforce_ai_quota(u,s)
  provider=os.getenv("AI_PROVIDER","openai").lower()
  key=os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if provider=="anthropic" else os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY"))
  if not key: raise HTTPException(503,"AI provider is not configured.")
@@ -1123,6 +1140,7 @@ async def create_resume(file:UploadFile=File(...),u:User=Depends(current),s:Sess
  return {"id":obj.id,"filename":obj.filename,"extracted":extracted,"created_at":obj.created.isoformat()}
 @app.post("/api/v1/resumes/{rid}/analyze")
 async def analyze_resume_with_ai(rid:int,x:ResumeAIAnalyzeIn,u:User=Depends(current),s:Session=Depends(db)):
+ enforce_ai_quota(u,s)
  obj=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
  if not obj: raise HTTPException(404,"Resume not found")
  provider=os.getenv("AI_PROVIDER","openai").lower()
@@ -1236,7 +1254,7 @@ def usage_summary(u:User=Depends(current),s:Session=Depends(db)):
  rows=s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id,UsageRecord.created>=start).order_by(UsageRecord.created.desc())).all()
  plan=ensure_user_plan(u,s)
  audio=audio_quota_snapshot(u,s)
- return {"period_start":start.isoformat(),"period_end":now.isoformat(),"plan":plan.plan,"request_count":len(rows),"input_tokens":sum(x.input_tokens for x in rows),"output_tokens":sum(x.output_tokens for x in rows),"by_category":{k:sum(1 for x in rows if x.category==k) for k in sorted({x.category for x in rows})},"quota_enforced":True,"audio_quota":audio}
+ return {"period_start":start.isoformat(),"period_end":now.isoformat(),"plan":plan.plan,"request_count":len(rows),"input_tokens":sum(x.input_tokens for x in rows),"output_tokens":sum(x.output_tokens for x in rows),"by_category":{k:sum(1 for x in rows if x.category==k) for k in sorted({x.category for x in rows})},"quota_enforced":True,"ai_quota":ai_quota_snapshot(u,s),"audio_quota":audio}
 
 @app.get("/api/v1/billing/overview")
 def billing_overview(u:User=Depends(current),s:Session=Depends(db)):
