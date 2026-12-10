@@ -62,9 +62,9 @@ def classify_question(text: str, previous_context: str = "") -> dict:
     behavioral = any(x in low for x in ("tell me about a time","give me an example","conflict","leadership","strength","weakness","challenging situation"))
     technical = coding or any(x in low for x in ("architecture","microservices","database","api","python","java","cloud","kubernetes","machine learning","system design"))
     if not direct and not follow_up:
-        return {"is_question": False, "kind": "discussion", "confidence": 0.65, "reason": "no direct question or contextual follow-up detected"}
+        return {"is_question": False, "is_follow_up": False, "kind": "discussion", "confidence": 0.65, "reason": "no direct question or contextual follow-up detected"}
     kind = "coding" if coding else "behavioral" if behavioral else "technical" if technical or (follow_up and any(x in context for x in ("code","api","database","architecture","python","java"))) else "general"
-    return {"is_question": True, "kind": kind, "confidence": 0.88 if "?" in s else 0.82 if follow_up else 0.76, "reason": "direct question" if direct else "contextual follow-up"}
+    return {"is_question": True, "is_follow_up": follow_up, "kind": kind, "confidence": 0.88 if "?" in s else 0.82 if follow_up else 0.76, "reason": "contextual follow-up" if follow_up else "direct question"}
 
 def extract_resume_fields(text: str) -> dict:
     """Conservative heading-based extraction; only returns evidence present in text."""
@@ -118,6 +118,34 @@ RESPONSE_STYLE_GUIDANCE = {
 }
 
 def response_style_guidance(style: str) -> str:
-    """Return explicit behavior for supported answer styles, with a safe fallback."""
-    key = (style or "interview-ready").strip().lower()
+    """Return explicit behavior for supported answer styles, including UI aliases."""
+    raw = re.sub(r"[^a-z0-9]+", " ", (style or "interview-ready").strip().lower()).strip()
+    aliases = {
+        "star": "star",
+        "star method": "star",
+        "star format": "star",
+        "situation task action result": "star",
+        "interview ready": "interview-ready",
+        "interview ready answer": "interview-ready",
+        "step by step": "step-by-step",
+    }
+    key = aliases.get(raw, raw.replace(" ", "-"))
     return RESPONSE_STYLE_GUIDANCE.get(key, RESPONSE_STYLE_GUIDANCE["interview-ready"])
+
+
+def interview_continuation_guidance(prompt: str, history: list[dict]) -> str:
+    """Keep short follow-up prompts anchored to the current interview conversation."""
+    context = "\n".join(str(item.get("content", "")) for item in history[-8:])
+    detection = classify_question(prompt, context)
+    if detection.get("is_follow_up"):
+        return (
+            "\\n\\nINTERVIEW CONTINUATION: This is a follow-up to the immediately preceding exchange. "
+            "Resolve references such as 'that', 'it', 'why', and 'what about' from the conversation. "
+            "Answer only the new follow-up, add new information rather than repeating the previous answer, "
+            "and preserve the selected response style and evidence limits."
+        )
+    return (
+        "\\n\\nINTERVIEW WORKFLOW: Treat each prompt as the next interviewer turn. "
+        "Answer the exact question directly, keep continuity with prior turns, and do not restart "
+        "the interview or repeat previous answers unless asked."
+    )
