@@ -217,3 +217,34 @@ def test_screen_analysis_requires_real_vision_provider(monkeypatch):
     image=bytes([137,80,78,71,13,10,26,10])+b"x"*40
     response=asyncio.run(req("POST","/api/v1/screen/analyze",headers=h,files={"file":("screen.png",image,"image/png")},data={"question":"Read the error message"}))
     assert response.status_code==503
+
+
+def test_meeting_minutes_export_is_saved_and_account_scoped():
+    from helpu import Message, SessionDB
+    owner=auth()
+    created=asyncio.run(req("POST","/api/v1/sessions",headers=owner,json={"title":"Sprint planning","session_type":"meeting"}))
+    assert created.status_code==201
+    session_id=created.json()["id"]
+    db=SessionDB()
+    try:
+        db.add(Message(session_id=session_id,role="user",content="[Meeting transcript]\\nWe will ship the API on Friday."))
+        db.add(Message(session_id=session_id,role="assistant",content="## Decisions\\n- Ship the API on Friday.\\n\\n## Action Items\\n- Owner: Unassigned; due: Friday."))
+        db.commit()
+    finally:
+        db.close()
+    exported=asyncio.run(req("GET",f"/api/v1/meetings/{session_id}/export",headers=owner))
+    assert exported.status_code==200
+    payload=exported.json()
+    assert payload["filename"]=="sprint-planning-minutes.md"
+    assert "We will ship the API on Friday." in payload["markdown"]
+    assert "Action Items" in payload["markdown"]
+    other=auth()
+    assert asyncio.run(req("GET",f"/api/v1/meetings/{session_id}/export",headers=other)).status_code==404
+
+
+def test_meeting_minutes_export_rejects_empty_session():
+    h=auth()
+    created=asyncio.run(req("POST","/api/v1/sessions",headers=h,json={"title":"Empty meeting","session_type":"meeting"}))
+    response=asyncio.run(req("GET",f"/api/v1/meetings/{created.json()['id']}/export",headers=h))
+    assert response.status_code==409
+
