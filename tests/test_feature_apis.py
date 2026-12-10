@@ -338,3 +338,36 @@ def test_collection_scoped_ai_request_rejects_another_users_collection(monkeypat
         "collection_id":collection.json()["id"]
     }))
     assert response.status_code==404
+
+
+def test_ai_retrieval_uses_only_the_selected_knowledge_collection(monkeypatch):
+    import helpu
+    owner=auth()
+    monkeypatch.setenv("OPENAI_API_KEY","test-key")
+    monkeypatch.setenv("AI_PROVIDER","openai")
+
+    async def no_embeddings(texts):
+        return []
+    captured={}
+    async def fake_complete(provider,key,model,messages,base=None):
+        captured["system"]=messages[0]["content"]
+        return {"answer":"Orchid used Python and FastAPI.","usage":{},"model":"test-model","provider":"openai"}
+    monkeypatch.setattr(helpu,"embed_texts",no_embeddings)
+    monkeypatch.setattr(helpu,"complete_chat",fake_complete)
+
+    orchid=asyncio.run(req("POST","/api/v1/collections",headers=owner,json={"name":"Orchid"}))
+    cedar=asyncio.run(req("POST","/api/v1/collections",headers=owner,json={"name":"Cedar"}))
+    for collection,filename,body in [
+        (orchid.json()["id"],"orchid.txt",b"Orchid project technology stack: Python and FastAPI."),
+        (cedar.json()["id"],"cedar.txt",b"Cedar project technology stack: Java and Spring Boot.")
+    ]:
+        uploaded=asyncio.run(req("POST","/api/v1/documents",headers=owner,data={"collection_id":str(collection)},files={"file":(filename,body,"text/plain")}))
+        assert uploaded.status_code==201
+
+    answer=asyncio.run(req("POST","/api/v1/ai/ask",headers=owner,json={
+        "prompt":"What technologies did the Orchid project use?",
+        "mode":"interview","style":"interview-ready","collection_id":orchid.json()["id"]
+    }))
+    assert answer.status_code==200
+    assert "orchid.txt" in captured["system"]
+    assert "cedar.txt" not in captured["system"]
