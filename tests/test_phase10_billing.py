@@ -70,3 +70,25 @@ def test_stripe_webhook_rejects_invalid_signature(monkeypatch):
     payload=b'{"id":"evt_invalid","type":"checkout.session.completed","data":{"object":{}}}'
     response=asyncio.run(req("POST","/api/v1/webhooks/stripe",content=payload,headers={"Stripe-Signature":"t=1,v1=bad","Content-Type":"application/json"}))
     assert response.status_code == 400
+
+
+def test_verified_webhook_grants_organization_credits(monkeypatch):
+    secret = "phase10-team-webhook-secret"
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", secret)
+    headers = auth()
+    user = asyncio.run(req("GET", "/api/v1/auth/me", headers=headers)).json()
+    team = asyncio.run(req("POST", "/api/v1/teams", headers=headers, json={"name": "Credit Pool"}))
+    event = {
+        "id": "evt_team_" + uuid.uuid4().hex,
+        "type": "checkout.session.completed",
+        "data": {"object": {
+            "id": "cs_team_test", "payment_status": "paid", "payment_intent": "pi_team_test",
+            "metadata": {"user_id": str(user["id"]), "team_id": str(team.json()["id"]), "credit_seconds": "2400"}
+        }}
+    }
+    payload = json.dumps(event,separators=(",",":")).encode()
+    timestamp = int(time.time())
+    response = asyncio.run(req("POST","/api/v1/webhooks/stripe",content=payload,headers={"Stripe-Signature":stripe_signature(payload,secret,timestamp),"Content-Type":"application/json"}))
+    credits = asyncio.run(req("GET","/api/v1/billing/credits",headers=headers)).json()
+    assert response.status_code == 200
+    assert next(row for row in credits["teams"] if row["team_id"] == team.json()["id"])["credit_seconds"] == 2400
