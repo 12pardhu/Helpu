@@ -217,7 +217,7 @@ export default function App() {
       headers.set("Authorization","Bearer "+accessToken);
       r=await fetch(API+"/ai/stream",{method:"POST",headers,body:JSON.stringify(payload)});
     }
-    if(r.status===422) return (await api("/ai/ask",{method:"POST",body:JSON.stringify(payload)})).answer as string;
+    if(r.status===422) { const fallback=await api<{answer:string;sources:any[]}>("/ai/ask",{method:"POST",body:JSON.stringify(payload)});setAnswerSources(fallback.sources||[]);return fallback.answer; }
     if(!r.ok||!r.body){const d=await r.json().catch(()=>({}));throw new Error(readableError(d.detail??d.message,"AI stream failed ("+r.status+")"))}
     const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="",full="";
     while(true){
