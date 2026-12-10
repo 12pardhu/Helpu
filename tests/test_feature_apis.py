@@ -247,3 +247,35 @@ def test_meeting_minutes_export_rejects_empty_session():
     created=asyncio.run(req("POST","/api/v1/sessions",headers=h,json={"title":"Empty meeting","session_type":"meeting"}))
     response=asyncio.run(req("GET",f"/api/v1/meetings/{created.json()['id']}/export",headers=h))
     assert response.status_code==409
+
+
+def test_custom_assistant_is_account_scoped_and_applied_to_ai(monkeypatch):
+    import helpu
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    captured = {}
+    async def fake_complete(provider, key, model, messages, base):
+        captured["system"] = messages[0]["content"]
+        return {"answer": "Use a structured coaching response.", "usage": {}, "model": "test-model", "provider": "openai"}
+    monkeypatch.setattr(helpu, "complete_chat", fake_complete)
+    owner = auth()
+    profile = {"id": "java-coach", "name": "Java Interview Coach", "description": "Practical Java interview help", "instructions": "Ask one clarifying question when project context is missing. Use concise Java examples."}
+    saved = asyncio.run(req("PUT", "/api/v1/settings", headers=owner, json={"preferences": {"custom_assistants": [profile]}}))
+    assert saved.status_code == 200
+    response = asyncio.run(req("POST", "/api/v1/ai/ask", headers=owner, json={"prompt": "Explain dependency injection", "mode": "interview", "assistant_id": "java-coach"}))
+    assert response.status_code == 200
+    assert "Java Interview Coach" in captured["system"]
+    assert "concise Java examples" in captured["system"]
+    other = auth()
+    denied = asyncio.run(req("POST", "/api/v1/ai/ask", headers=other, json={"prompt": "Explain dependency injection", "mode": "interview", "assistant_id": "java-coach"}))
+    assert denied.status_code == 404
+
+
+def test_custom_assistant_settings_validate_limits():
+    h = auth()
+    too_many = [{"id": str(i), "name": "Assistant " + str(i), "instructions": "Be useful."} for i in range(11)]
+    response = asyncio.run(req("PUT", "/api/v1/settings", headers=h, json={"preferences": {"custom_assistants": too_many}}))
+    assert response.status_code == 422
+    invalid = [{"id": "x", "name": "Missing instructions", "instructions": ""}]
+    response = asyncio.run(req("PUT", "/api/v1/settings", headers=h, json={"preferences": {"custom_assistants": invalid}}))
+    assert response.status_code == 422
