@@ -101,3 +101,27 @@ def test_follow_up_api_requires_an_existing_answer():
         "prompt": "Suggest next questions", "mode": "interview", "session_id": created.json()["id"]
     }))
     assert response.status_code == 409
+
+
+def test_non_stream_ai_response_returns_resume_source_reference(monkeypatch):
+    import helpu
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+
+    async def fake_complete(*args, **kwargs):
+        return {"answer": "I have used Python in backend development.", "usage": {}, "model": "test-model", "provider": "openai"}
+
+    monkeypatch.setattr(helpu, "complete_chat", fake_complete)
+    owner = auth()
+    uploaded = asyncio.run(req("POST", "/api/v1/resumes", headers=owner, files={
+        "file": ("candidate-resume.txt", b"Alex Example\\nTECHNICAL SKILLS\\nPython", "text/plain")
+    }))
+    assert uploaded.status_code == 201
+    result = asyncio.run(req("POST", "/api/v1/ai/ask", headers=owner, json={
+        "prompt": "What backend skill is listed in my resume?",
+        "mode": "interview",
+        "style": "interview-ready",
+        "resume_id": uploaded.json()["id"]
+    }))
+    assert result.status_code == 200
+    assert any(source["filename"] == "candidate-resume.txt" and source["type"] == "resume" for source in result.json()["sources"])
