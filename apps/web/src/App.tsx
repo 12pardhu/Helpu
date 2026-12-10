@@ -99,12 +99,17 @@ export default function App() {
   const [subscription,setSubscription]=useState<any>(null);
   const [adminUsers,setAdminUsers]=useState<any[]>([]);
   const [recording,setRecording]=useState(false);
+  const [autoAnswer,setAutoAnswer]=useState(true);
   const [screenBusy,setScreenBusy]=useState(false);
   const [pinnedAnswer,setPinnedAnswer]=useState(()=>localStorage.getItem("helpu_pinned_answer")||"");
   const [showSetup,setShowSetup]=useState(()=>localStorage.getItem("helpu_setup_dismissed")!=="1");
   const recorder=useRef<MediaRecorder|null>(null);
   const mediaStream=useRef<MediaStream|null>(null);
   const audioParts=useRef<Blob[]>([]);
+  const liveSocket=useRef<WebSocket|null>(null);
+  const liveTranscript=useRef<string[]>([]);
+  const lastLiveQuestion=useRef("");
+  const liveAnswerBusy=useRef(false);
   const answerEnd=useRef<HTMLDivElement|null>(null);
 
   async function loadCore() {
@@ -283,6 +288,112 @@ export default function App() {
       try{const blob=new Blob(audioParts.current,{type:mr.mimeType||"audio/webm"});const form=new FormData();form.append("file",blob,"meeting.webm");const x=await api("/transcription/transcribe",{method:"POST",body:form});setPrompt(p=>[p,x.text].filter(Boolean).join("\n"));setStatus("Audio transcribed.");}catch(e:any){setError(e.message)}resolve();
     };mr.stop()});
   }
+  async function startLiveAudio(system=false) {
+    if(liveSocket.current) return;
+    try {
+      const source=system
+        ? await navigator.mediaDevices.getDisplayMedia({video:true,audio:true})
+        : await navigator.mediaDevices.getUserMedia({audio:true});
+      if(!source.getAudioTracks().length) {
+        source.getTracks().forEach(t=>t.stop());
+        throw new Error("No audio track was shared. Choose a tab/window with audio or use your microphone.");
+      }
+      const endpoint=new URL(API,window.location.origin);
+      endpoint.pathname=endpoint.pathname.replace(/\/+$/,"")+"/ws/transcription";
+      endpoint.protocol=endpoint.protocol==="https:"?"wss:":"ws:";
+      const socket=new WebSocket(endpoint.toString());
+      liveSocket.current=socket;
+      mediaStream.current=source;
+      liveTranscript.current=[];
+      lastLiveQuestion.current="";
+      const audioOnly=new MediaStream(source.getAudioTracks());
+      const media=new MediaRecorder(audioOnly);
+      recorder.current=media;
+      media.ondataavailable=async event=>{
+        if(event.data.size&&socket.readyState===WebSocket.OPEN) {
+          try { socket.send(await event.data.arrayBuffer()); }
+          catch { setError("Could not send an audio segment. Check your connection."); }
+        }
+      };
+      socket.onopen=()=>socket.send(JSON.stringify({token:accessToken}));
+      socket.onmessage=event=>{
+        try {
+          const item=JSON.parse(event.data);
+          if(item.type==="ready") {
+            media.start(2500);
+            setRecording(true);
+            setStatus("Live transcription is active. HELPU is listening only while capture is on.");
+          } else if(item.type==="transcript"&&item.text) {
+            liveTranscript.current=[...liveTranscript.current,item.text].slice(-12);
+            setPrompt(current=>[current,item.text].filter(Boolean).join("\n"));
+            const detection=item.question_detection||{};
+            setStatus(detection.is_question
+              ? "Question detected · "+(detection.kind||"general")
+              : "Live transcript updated.");
+            const normalized=item.text.trim().toLowerCase();
+            if(detection.is_question&&autoAnswer&&!liveAnswerBusy.current&&normalized!==lastLiveQuestion.current) {
+              lastLiveQuestion.current=normalized;
+              liveAnswerBusy.current=true;
+              void (async()=>{
+                try {
+                  const activeId=sessionId??await createSession(mode);
+                  const context=liveTranscript.current.slice(-6).join("\n");
+                  await streamAnswer({
+                    prompt:"Answer this detected interviewer question using the recent conversation context. Answer only the question and do not invent personal experience.\nQuestion: "+item.text+"\nRecent conversation:\n"+context,
+                    mode,style,session_id:activeId,document_ids:selectedDocs,resume_id:resumeId
+                  });
+                  setStatus("Interview answer ready · continue when the next question is asked.");
+                  await refreshSessions();
+                } catch(error:any) {
+                  setError("Automatic answer: "+readableError(error?.message??error));
+                } finally { liveAnswerBusy.current=false; }
+              })();
+            }
+          } else if(item.type==="error") {
+            setError(item.message||"Live transcription failed.");
+          }
+        } catch { setError("HELPU received an unreadable transcription event."); }
+      };
+      socket.onerror=()=>setError("Live transcription connection failed. Check the speech provider configuration.");
+      socket.onclose=()=>{
+        source.getTracks().forEach(t=>t.stop());
+        if(liveSocket.current===socket) liveSocket.current=null;
+        if(recorder.current===media) recorder.current=null;
+        mediaStream.current=null;
+        setRecording(false);
+      };
+    } catch(error:any) {
+      setError(readableError(error?.message??error));
+      liveSocket.current?.close();
+      liveSocket.current=null;
+      mediaStream.current?.getTracks().forEach(t=>t.stop());
+      mediaStream.current=null;
+    }
+  }
+  async function stopLiveAudio() {
+    const socket=liveSocket.current;
+    const media=recorder.current;
+    if(media&&media.state==="recording") {
+      await new Promise<void>(resolve=>{
+        media.onstop=()=>{
+          if(socket?.readyState===WebSocket.OPEN) socket.send(JSON.stringify({type:"stop"}));
+          socket?.close();
+          resolve();
+        };
+        media.stop();
+      });
+    } else {
+      if(socket?.readyState===WebSocket.OPEN) socket.send(JSON.stringify({type:"stop"}));
+      socket?.close();
+    }
+    mediaStream.current?.getTracks().forEach(t=>t.stop());
+    mediaStream.current=null;
+    recorder.current=null;
+    liveSocket.current=null;
+    setRecording(false);
+    setStatus("Live capture stopped. Your transcript remains in the question box.");
+  }
+
   async function analyzeScreen() {
     setScreenBusy(true);setError("");
     try{
@@ -372,8 +483,8 @@ export default function App() {
           <div className="prompt-area interview-composer">
             <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"/>
             <div className="prompt-tools">
-              <span><Check size={13}/> User-controlled capture · Private sessions</span>
-              <div><button className="secondary" onClick={()=>startAudio(false)} disabled={recording}><Mic size={15}/> Mic</button><button className="secondary" onClick={()=>startAudio(true)} disabled={recording}><Headphones size={15}/> System audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{recording&&<button className="danger" onClick={stopAudio}>Stop capture</button>}</div>
+              <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>setAutoAnswer(e.target.checked)}/> Auto-answer detected questions</label>
+              <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
             </div>
             <div className="prompt-tools">
               <div className="doc-select"><span>Use as interview context:</span>{documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
