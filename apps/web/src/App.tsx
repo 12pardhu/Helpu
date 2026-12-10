@@ -422,7 +422,7 @@ export default function App() {
     setBusy(true);setAnswer("");setError("");
     try {
       const id=sessionId&&sessionType==="meeting"?sessionId:await createSession("meeting");
-      const result=await api<{summary:string;analysis:MeetingIntelligence}>("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript,session_id:id})});
+      const result=await api<{summary:string;analysis:MeetingIntelligence}>("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript,session_id:id,team_id:activeTeamId||undefined})});
       setMeetingInsight(result.analysis);setMeetingTranscript(transcript);setAnswer("");setPrompt("");await refreshSessions();setStatus("Meeting intelligence saved. Review decisions and track follow-ups below.");
     } catch(e:any){setError(e.message)} finally{setBusy(false)}
   }
