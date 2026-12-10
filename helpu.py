@@ -237,6 +237,35 @@ class TeamInvite(Base):
  accepted_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
+class TeamDocumentAccess(Base):
+ __tablename__="team_document_access"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ team_id:Mapped[int]=mapped_column(ForeignKey("teams.id",ondelete="CASCADE"),index=True)
+ document_id:Mapped[int]=mapped_column(ForeignKey("documents.id",ondelete="CASCADE"),index=True)
+ granted_by_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"))
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class TeamSessionAccess(Base):
+ __tablename__="team_session_access"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ team_id:Mapped[int]=mapped_column(ForeignKey("teams.id",ondelete="CASCADE"),index=True)
+ session_id:Mapped[int]=mapped_column(ForeignKey("copilot_sessions.id",ondelete="CASCADE"),index=True)
+ granted_by_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"))
+ role:Mapped[str]=mapped_column(String(20),default="viewer")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class TeamSessionEvent(Base):
+ __tablename__="team_session_events"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ team_id:Mapped[int]=mapped_column(ForeignKey("teams.id",ondelete="CASCADE"),index=True)
+ session_id:Mapped[int]=mapped_column(ForeignKey("copilot_sessions.id",ondelete="CASCADE"),index=True)
+ actor_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"))
+ event_type:Mapped[str]=mapped_column(String(30))
+ payload:Mapped[str]=mapped_column(Text)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+TEAM_COLLAB_CONNECTIONS={}
+
 if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": Base.metadata.create_all(engine)
 app=FastAPI(title="HELPU API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000,http://127.0.0.1:5173,helpu://app").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
@@ -412,6 +441,7 @@ class Ask(BaseModel):
  resume_id:int|None=None
  model:str|None=Field(default=None,max_length=120)
  assistant_id:str|None=Field(default=None,max_length=80)
+ team_id:int|None=None
 def userview(u):
  plan=getattr(u,"plan","free")
  super_admin=u.email.lower() in {x.strip().lower() for x in os.getenv("SUPER_ADMIN_EMAILS","").split(",") if x.strip()}
@@ -1153,6 +1183,10 @@ class TeamInviteAccept(BaseModel):
 
 class CheckoutCreate(BaseModel):
  team_id:int|None=None
+
+class TeamSessionEventCreate(BaseModel):
+ event_type:str=Field(default="message",pattern="^(message|note)$")
+ content:str=Field(min_length=1,max_length=10000)
 class SessionRename(BaseModel):
  title:str=Field(min_length=1,max_length=200)
 
@@ -1288,6 +1322,115 @@ def accept_team_invite(x:TeamInviteAccept,u:User=Depends(current),s:Session=Depe
  else: s.add(TeamMember(team_id=invite.team_id,user_id=u.id,role=invite.role,status="active"))
  invite.accepted_at=datetime.now(timezone.utc); s.commit()
  return {"team_id":invite.team_id,"role":invite.role,"status":"active"}
+
+def active_team_membership(team_id:int,user_id:int,s:Session):
+ return s.scalar(select(TeamMember).where(TeamMember.team_id==team_id,TeamMember.user_id==user_id,TeamMember.status=="active"))
+
+@app.post("/api/v1/teams/{team_id}/documents/{document_id}/share",status_code=201)
+def share_document_with_team(team_id:int,document_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ membership=active_team_membership(team_id,u.id,s)
+ if not membership or membership.role not in ("owner","admin"): raise HTTPException(403,"Team owner or admin access required.")
+ doc=s.scalar(select(Document).where(Document.id==document_id,Document.user_id==u.id))
+ if not doc: raise HTTPException(404,"Document not found in your personal library.")
+ access=s.scalar(select(TeamDocumentAccess).where(TeamDocumentAccess.team_id==team_id,TeamDocumentAccess.document_id==document_id))
+ if not access:
+  access=TeamDocumentAccess(team_id=team_id,document_id=document_id,granted_by_user_id=u.id);s.add(access);s.commit()
+ return {"team_id":team_id,"document_id":document_id,"shared":True}
+
+@app.get("/api/v1/teams/{team_id}/documents")
+def list_team_documents(team_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ membership=active_team_membership(team_id,u.id,s)
+ if not membership: raise HTTPException(404,"Team not found.")
+ rows=s.execute(select(Document,TeamDocumentAccess).join(TeamDocumentAccess,TeamDocumentAccess.document_id==Document.id).where(TeamDocumentAccess.team_id==team_id)).all()
+ return [{"id":doc.id,"filename":doc.filename,"owner_user_id":doc.user_id,"collection_id":doc.collection_id,"shared_at":access.created.isoformat()} for doc,access in rows]
+
+@app.post("/api/v1/teams/{team_id}/sessions/{session_id}/share",status_code=201)
+def share_session_with_team(team_id:int,session_id:int,role:str=Form("viewer"),u:User=Depends(current),s:Session=Depends(db)):
+ membership=active_team_membership(team_id,u.id,s)
+ if not membership or membership.role not in ("owner","admin"): raise HTTPException(403,"Team owner or admin access required.")
+ if role not in ("viewer","editor"): raise HTTPException(422,"Role must be viewer or editor.")
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id))
+ if not sess: raise HTTPException(404,"Session not found in your personal workspace.")
+ access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
+ if access: access.role=role
+ else: s.add(TeamSessionAccess(team_id=team_id,session_id=session_id,granted_by_user_id=u.id,role=role))
+ s.commit()
+ return {"team_id":team_id,"session_id":session_id,"role":role,"shared":True}
+
+@app.get("/api/v1/teams/{team_id}/sessions/{session_id}")
+def read_team_session(team_id:int,session_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
+ access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
+ if not access: raise HTTPException(404,"Shared team session not found.")
+ sess=s.get(CopilotSession,session_id)
+ if not sess: raise HTTPException(404,"Session not found.")
+ messages=s.scalars(select(Message).where(Message.session_id==session_id).order_by(Message.id)).all()
+ return {"team_id":team_id,"session_id":session_id,"title":sess.title,"session_type":sess.kind,"role":access.role,"messages":[{"id":m.id,"role":m.role,"content":m.content,"created_at":m.created.isoformat()} for m in messages],"read_only":access.role=="viewer"}
+
+@app.get("/api/v1/teams/{team_id}/sessions/{session_id}/events")
+def list_team_session_events(team_id:int,session_id:int,after_id:int=0,u:User=Depends(current),s:Session=Depends(db)):
+ if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
+ access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
+ if not access: raise HTTPException(404,"Shared team session not found.")
+ rows=s.scalars(select(TeamSessionEvent).where(TeamSessionEvent.team_id==team_id,TeamSessionEvent.session_id==session_id,TeamSessionEvent.id>after_id).order_by(TeamSessionEvent.id).limit(100)).all()
+ return [{"id":row.id,"type":row.event_type,"actor_user_id":row.actor_user_id,"payload":json.loads(row.payload),"created_at":row.created.isoformat()} for row in rows]
+
+@app.post("/api/v1/teams/{team_id}/sessions/{session_id}/events",status_code=201)
+def create_team_session_event(team_id:int,session_id:int,x:TeamSessionEventCreate,u:User=Depends(current),s:Session=Depends(db)):
+ if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
+ access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
+ if not access: raise HTTPException(404,"Shared team session not found.")
+ if access.role!="editor": raise HTTPException(403,"This shared session is read-only.")
+ row=TeamSessionEvent(team_id=team_id,session_id=session_id,actor_user_id=u.id,event_type=x.event_type,payload=json.dumps({"content":x.content}))
+ s.add(row);s.commit();s.refresh(row)
+ return {"id":row.id,"type":row.event_type,"actor_user_id":u.id,"payload":{"content":x.content},"created_at":row.created.isoformat()}
+
+@app.websocket("/api/v1/ws/teams/{team_id}/sessions/{session_id}")
+async def team_session_socket(ws:WebSocket,team_id:int,session_id:int):
+ await ws.accept(); dbs=SessionDB(); user=None; room=(team_id,session_id)
+ try:
+  hello=await ws.receive_json()
+  raw=hello.get("token","") if isinstance(hello,dict) else ""
+  try:
+   h,p,sig=raw.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),(h+"."+p).encode(),hashlib.sha256).digest()); claims=json.loads(unb64(p))
+   if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
+   user=dbs.get(User,int(claims["sub"]))
+   if not user or int(claims.get("ver",0))!=int(user.token_version or 0): raise ValueError()
+  except Exception:
+   await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
+  membership=active_team_membership(team_id,user.id,dbs)
+  access=dbs.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
+  if not membership or not access:
+   await ws.send_json({"type":"error","message":"Shared team session not found"}); await ws.close(code=4404); return
+  TEAM_COLLAB_CONNECTIONS.setdefault(room,set()).add(ws)
+  await ws.send_json({"type":"ready","role":access.role,"message":"Connected to shared team session."})
+  last_id=int(hello.get("after_id",0) or 0)
+  while True:
+   item=await ws.receive_json()
+   kind=item.get("type","message")
+   if kind=="ping":
+    await ws.send_json({"type":"pong"}); continue
+   if kind not in ("message","note","typing"): continue
+   if kind in ("message","note") and access.role!="editor":
+    await ws.send_json({"type":"error","message":"This shared session is read-only."}); continue
+   content=str(item.get("content",""))[:10000]
+   if kind in ("message","note") and not content.strip(): continue
+   event_payload={"content":content} if kind in ("message","note") else {"active":bool(item.get("active",False))}
+   if kind in ("message","note"):
+    row=TeamSessionEvent(team_id=team_id,session_id=session_id,actor_user_id=user.id,event_type=kind,payload=json.dumps(event_payload));dbs.add(row);dbs.commit();dbs.refresh(row)
+    outgoing={"type":kind,"id":row.id,"actor_user_id":user.id,"payload":event_payload,"created_at":row.created.isoformat()}
+   else:
+    outgoing={"type":"typing","actor_user_id":user.id,"payload":event_payload}
+   for peer in list(TEAM_COLLAB_CONNECTIONS.get(room,set())):
+    try: await peer.send_json(outgoing)
+    except Exception: TEAM_COLLAB_CONNECTIONS.get(room,set()).discard(peer)
+ finally:
+  if room in TEAM_COLLAB_CONNECTIONS:
+   TEAM_COLLAB_CONNECTIONS[room].discard(ws)
+   if not TEAM_COLLAB_CONNECTIONS[room]: TEAM_COLLAB_CONNECTIONS.pop(room,None)
+  dbs.close()
+  try: await ws.close()
+  except Exception: pass
 
 @app.get("/api/v1/usage/summary")
 def usage_summary(u:User=Depends(current),s:Session=Depends(db)):
