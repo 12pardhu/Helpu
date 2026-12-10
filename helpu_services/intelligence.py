@@ -113,6 +113,7 @@ RESPONSE_STYLE_GUIDANCE = {
     "star": "Use STAR structure: Situation, Task, Action, Result. Use only evidence from the supplied resume and conversation. If a Result or metric is missing, say what detail the candidate should add rather than inventing it.",
     "concise": "Give the direct answer first in 2 to 5 short sentences. Avoid filler. Preserve important caveats and do not invent personal experience.",
     "detailed": "Explain step by step with practical examples. Separate general technical explanation from claims about the candidate's own experience. Never invent resume facts.",
+    "step-by-step": "Break the answer into numbered, actionable steps. Explain the reasoning and practical example for each step. Do not invent candidate experience.",
     "technical": "Give a technically precise answer: explain the approach, trade-offs, implementation details and likely follow-up questions. Use candidate-specific experience only when the supplied evidence supports it.",
 }
 
