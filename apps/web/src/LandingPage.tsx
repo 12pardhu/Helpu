@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import "./LandingPage.css";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowRight, AudioLines, BrainCircuit, Check, ChevronDown, Code2, Eye,
