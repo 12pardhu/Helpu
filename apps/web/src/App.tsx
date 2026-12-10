@@ -280,7 +280,7 @@ export default function App() {
   }
   async function uploadDocument(file?:File) {
     if(!file)return;setBusy(true);setError("");
-    try{const form=new FormData();form.append("file",file);if(activeCollectionId)form.append("collection_id",activeCollectionId);const result=await api("/documents",{method:"POST",body:form});setStatus(file.name+" uploaded · "+result.chunks+" chunks · "+result.retrieval+" retrieval");setDocuments(await api("/documents"));setCollections(await api("/collections"))}
+    try{const form=new FormData();form.append("file",file);if(activeCollectionId)form.append("collection_id",activeCollectionId);const result=await api("/documents",{method:"POST",body:form});setStatus(file.name+" uploaded · "+result.chunks+" chunks · "+result.retrieval+" retrieval");const docs=await api<DocumentItem[]>("/documents");setDocuments(docs);setCollections(await api("/collections"));if(activeCollectionId)setSelectedDocs(docs.filter(d=>d.collection_id===Number(activeCollectionId)).map(d=>d.id))}
     catch(e:any){setError(e.message)}finally{setBusy(false)}
   }
   async function uploadResume(file?:File) {
@@ -292,7 +292,7 @@ export default function App() {
   async function reindexDocument(id:number) {try{const x=await api("/documents/"+id+"/reindex",{method:"POST"});setStatus("Indexed "+x.chunks_indexed+" chunks")}catch(e:any){setError(e.message)}}
   async function deleteResume(id:number) {await api("/resumes/"+id,{method:"DELETE"});setResumes(await api("/resumes"))}
   function toggleDoc(id:number) {setSelectedDocs(v=>v.includes(id)?v.filter(x=>x!==id):[...v,id])}
-  async function createCollection(){const name=window.prompt("Collection name:");if(!name?.trim())return;try{await api("/collections",{method:"POST",body:JSON.stringify({name:name.trim()})});setCollections(await api("/collections"));setStatus("Knowledge collection created.")}catch(e:any){setError(e.message)}}
+  async function createCollection(){const name=window.prompt("Collection name:");if(!name?.trim())return;try{const created=await api<CollectionItem>("/collections",{method:"POST",body:JSON.stringify({name:name.trim()})});setCollections(await api("/collections"));chooseCollection(String(created.id));setStatus("Knowledge collection created.")}catch(e:any){setError(e.message)}}
   async function renameCollection(id:number,currentName:string){const name=window.prompt("Rename collection:",currentName);if(!name?.trim())return;try{await api("/collections/"+id,{method:"PATCH",body:JSON.stringify({name:name.trim()})});setCollections(await api("/collections"));setStatus("Collection renamed.")}catch(e:any){setError(e.message)}}
   async function deleteCollection(id:number){if(!window.confirm("Delete this collection? Its documents will remain in your knowledge library."))return;try{await api("/collections/"+id,{method:"DELETE"});setCollections(await api("/collections"));setDocuments(await api("/documents"));if(activeCollectionId===String(id)){setActiveCollectionId("");setSelectedDocs([])}setStatus("Collection deleted. Documents were kept in your library.")}catch(e:any){setError(e.message)}}
   async function moveDocument(id:number,value:string){try{await api("/documents/"+id,{method:"PATCH",body:JSON.stringify({collection_id:value||null})});const docs=await api<DocumentItem[]>("/documents");setDocuments(docs);setCollections(await api("/collections"));if(activeCollectionId)setSelectedDocs(docs.filter(d=>d.collection_id===Number(activeCollectionId)).map(d=>d.id))}catch(e:any){setError(e.message)}}
