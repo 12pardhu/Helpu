@@ -2,8 +2,7 @@ import os,json,hashlib,hmac,secrets,base64
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from urllib.parse import quote
-from collections import defaultdict, deque
-from time import monotonic
+from helpu_services.reliability import RateLimitStore, rate_limit_settings
 import httpx
 from fastapi import FastAPI,Depends,HTTPException,UploadFile,File,Form,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -174,18 +173,22 @@ if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": Base.metadata.create_
 app=FastAPI(title="HELPU API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000,http://127.0.0.1:5173,helpu://app").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
 
-_rate_buckets=defaultdict(deque)
+rate_limit_store=RateLimitStore()
 @app.middleware("http")
 async def best_effort_rate_limit(request,call_next):
  path=request.url.path
- if path.startswith("/api/v1/"):
-  ip=request.client.host if request.client else "unknown"
-  group="auth" if "/auth/" in path else "ai" if "/ai/" in path or "/screen/" in path or "/meetings/summarize" in path or "/resumes/" in path or "/transcription/" in path else "general"
-  limit={"auth":60,"ai":45,"general":240}[group]
-  bucket=_rate_buckets[ip+":"+group]; now=monotonic()
-  while bucket and now-bucket[0]>60: bucket.popleft()
-  if len(bucket)>=limit: return JSONResponse(status_code=429,content={"detail":"Too many requests. Please wait and retry."})
-  bucket.append(now)
+ if path.startswith("/api/v1/") and request.method!="OPTIONS":
+  if path not in {"/api/v1/health","/api/v1/system/status"}:
+   group="auth" if "/auth/" in path else "ai" if "/ai/" in path or "/screen/" in path or "/meetings/summarize" in path or "/resumes/" in path or "/transcription/" in path else "general"
+   limit=rate_limit_settings()[group]
+   ip=request.client.host if request.client else "unknown"
+   allowed,retry_after,remaining=rate_limit_store.check(ip+":"+group,limit)
+   if not allowed:
+    return JSONResponse(status_code=429,content={"detail":"Too many requests. Please wait and retry."},headers={"Retry-After":str(retry_after),"X-RateLimit-Limit":str(limit),"X-RateLimit-Remaining":"0"})
+   response=await call_next(request)
+   response.headers["X-RateLimit-Limit"]=str(limit)
+   response.headers["X-RateLimit-Remaining"]=str(remaining)
+   return response
  return await call_next(request)
 
 @app.middleware("http")
