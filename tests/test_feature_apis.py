@@ -279,3 +279,62 @@ def test_custom_assistant_settings_validate_limits():
     invalid = [{"id": "x", "name": "Missing instructions", "instructions": ""}]
     response = asyncio.run(req("PUT", "/api/v1/settings", headers=h, json={"preferences": {"custom_assistants": invalid}}))
     assert response.status_code == 422
+
+
+def test_knowledge_collections_crud_document_membership_and_account_isolation():
+    owner=auth()
+    other=auth()
+
+    created=asyncio.run(req("POST","/api/v1/collections",headers=owner,json={"name":"Interview Notes","description":"Role and interview reference"}))
+    assert created.status_code==201
+    collection_id=created.json()["id"]
+
+    listed=asyncio.run(req("GET","/api/v1/collections",headers=owner))
+    assert len(listed.json())==1
+    assert listed.json()[0]["document_count"]==0
+
+    duplicate=asyncio.run(req("POST","/api/v1/collections",headers=owner,json={"name":" interview notes "}))
+    assert duplicate.status_code==409
+
+    renamed=asyncio.run(req("PATCH",f"/api/v1/collections/{collection_id}",headers=owner,json={"name":"Backend Interview","description":"Updated reference"}))
+    assert renamed.status_code==200
+    assert renamed.json()["name"]=="Backend Interview"
+
+    hidden=asyncio.run(req("GET","/api/v1/collections",headers=other))
+    assert hidden.status_code==200 and hidden.json()==[]
+    assert asyncio.run(req("PATCH",f"/api/v1/collections/{collection_id}",headers=other,json={"name":"Stolen"})).status_code==404
+    assert asyncio.run(req("DELETE",f"/api/v1/collections/{collection_id}",headers=other)).status_code==404
+    assert asyncio.run(req("POST","/api/v1/documents",headers=other,data={"collection_id":str(collection_id)},files={"file":("private.txt",b"private content","text/plain")})).status_code==404
+
+    uploaded=asyncio.run(req("POST","/api/v1/documents",headers=owner,data={"collection_id":str(collection_id)},files={"file":("interview.txt",b"FastAPI PostgreSQL system design interview notes","text/plain")}))
+    assert uploaded.status_code==201
+    document_id=uploaded.json()["id"]
+
+    docs=asyncio.run(req("GET","/api/v1/documents",headers=owner))
+    assert next(row for row in docs.json() if row["id"]==document_id)["collection_id"]==collection_id
+    listed=asyncio.run(req("GET","/api/v1/collections",headers=owner))
+    assert listed.json()[0]["document_count"]==1
+
+    moved=asyncio.run(req("PATCH",f"/api/v1/documents/{document_id}",headers=owner,json={"collection_id":None}))
+    assert moved.status_code==200 and moved.json()["collection_id"] is None
+    assert asyncio.run(req("PATCH",f"/api/v1/documents/{document_id}",headers=other,json={"collection_id":None})).status_code==404
+
+    # Deleting a collection must not delete the user's source documents.
+    await_delete=asyncio.run(req("DELETE",f"/api/v1/collections/{collection_id}",headers=owner))
+    assert await_delete.status_code==204
+    still_exists=asyncio.run(req("GET","/api/v1/documents",headers=owner))
+    assert any(row["id"]==document_id for row in still_exists.json())
+
+
+def test_collection_scoped_ai_request_rejects_another_users_collection(monkeypatch):
+    owner=auth()
+    other=auth()
+    collection=asyncio.run(req("POST","/api/v1/collections",headers=owner,json={"name":"Private context"}))
+    assert collection.status_code==201
+    monkeypatch.setenv("OPENAI_API_KEY","test-key")
+    monkeypatch.setenv("AI_PROVIDER","openai")
+    response=asyncio.run(req("POST","/api/v1/ai/ask",headers=other,json={
+        "prompt":"Summarize the collection","mode":"interview","style":"interview-ready",
+        "collection_id":collection.json()["id"]
+    }))
+    assert response.status_code==404
