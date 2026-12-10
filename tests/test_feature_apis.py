@@ -436,3 +436,28 @@ def test_meeting_intelligence_is_private_and_action_updates_are_validated(monkey
     assert asyncio.run(req("PATCH", f"/api/v1/meetings/{sid}/actions/{action_id}", headers=other, json={"status": "completed"})).status_code == 404
     invalid = asyncio.run(req("PATCH", f"/api/v1/meetings/{sid}/actions/{action_id}", headers=owner, json={"status": "cancelled"}))
     assert invalid.status_code == 422
+
+
+
+def test_meeting_intelligence_respects_transcript_saving_preference(monkeypatch):
+    import json
+    import helpu
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    async def fake_complete(provider, key, model, messages, base=None):
+        data = {"executive_summary": "The team reviewed the launch.", "key_points": [], "decisions": [], "action_items": [], "risks": [], "open_questions": [], "follow_ups": []}
+        return {"answer": json.dumps(data), "usage": {}, "model": "test-model", "provider": "openai"}
+    monkeypatch.setattr(helpu, "complete_chat", fake_complete)
+    owner = auth()
+    saved = asyncio.run(req("PUT", "/api/v1/settings", headers=owner, json={"preferences": {"save_transcripts": False}}))
+    assert saved.status_code == 200
+    created = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Private transcript", "session_type": "meeting"}))
+    sid = created.json()["id"]
+    analyzed = asyncio.run(req("POST", "/api/v1/meetings/summarize", headers=owner, json={"transcript": "The team reviewed the launch plan and agreed to meet next week.", "session_id": sid}))
+    assert analyzed.status_code == 200
+    loaded = asyncio.run(req("GET", f"/api/v1/meetings/{sid}/intelligence", headers=owner))
+    assert loaded.status_code == 200
+    assert loaded.json()["transcript"] == ""
+    exported = asyncio.run(req("GET", f"/api/v1/meetings/{sid}/export", headers=owner))
+    assert exported.status_code == 200
+    assert "Reviewed Transcript" not in exported.json()["markdown"]
