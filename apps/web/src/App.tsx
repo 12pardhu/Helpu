@@ -288,9 +288,9 @@ export default function App() {
     try {
       const [snapshot,events]=await Promise.all([api<any>("/teams/"+teamId+"/sessions/"+sessionId),api<any[]>("/teams/"+teamId+"/sessions/"+sessionId+"/events")]);
       collabSocket.current?.close();setCollabSession({...snapshot,team_id:teamId});setCollabEvents(events);
-      const endpoint=new URL(API,window.location.origin);endpoint.pathname=endpoint.pathname.replace(/\\/+$/,"")+"/ws/teams/"+teamId+"/sessions/"+sessionId;endpoint.protocol=endpoint.protocol==="https:"?"wss:":"ws:";
+      const endpoint=new URL(API,window.location.origin);endpoint.pathname=endpoint.pathname.replace(/\/+$/,"")+"/ws/teams/"+teamId+"/sessions/"+sessionId;endpoint.protocol=endpoint.protocol==="https:"?"wss:":"ws:";
       const socket=new WebSocket(endpoint.toString());collabSocket.current=socket;
-      socket.onopen=()=>socket.send(JSON.stringify({token:accessToken,after_id:events.at(-1)?.id||0}));
+      socket.onopen=()=>socket.send(JSON.stringify({token:accessToken,after_id:events.length?events[events.length-1].id:0}));
       socket.onmessage=event=>{try{const item=JSON.parse(event.data);if(item.type==="ready"){setStatus("Connected to shared team session.");return;}if(item.id)setCollabEvents(old=>old.some(row=>row.id===item.id)?old:[...old,item]);else if(item.type==="error")setError(item.message);}catch{setError("Unreadable collaboration event.");}};
       socket.onerror=()=>setError("Team collaboration connection failed. Refresh the session to reconnect.");
       socket.onclose=()=>{if(collabSocket.current===socket)collabSocket.current=null;};
