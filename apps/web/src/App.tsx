@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity, AudioLines, BookOpen, BrainCircuit, Check, ChevronDown, CircleHelp,
+  Activity, AudioLines, BookOpen, BrainCircuit, Check, ChevronDown, CircleHelp, Users, Share2, MessageSquare,
   ClipboardList, FileText, Headphones, Pin, LayoutDashboard, LogOut, Menu, Mic,
   Monitor, Plus, RefreshCw, Search, Send, Settings, Shield, Sparkles, Trash2,
   Upload, UserRound, WandSparkles, X
@@ -14,7 +14,9 @@ type Resume = { id:number; filename:string; extracted:Record<string,unknown> };
 type Message = { role:string; content:string };
 type MeetingAction = { id:number; task:string; owner:string; due_date:string; status:"pending"|"in_progress"|"completed"; source_quote:string };
 type MeetingIntelligence = { session_id:number; transcript:string; executive_summary:string; key_points:string[]; decisions:string[]; risks:string[]; open_questions:string[]; follow_ups:string[]; action_items:MeetingAction[] };
-type Tab = "copilot"|"knowledge"|"resumes"|"history"|"analytics"|"settings"|"plans"|"admin";
+type TeamItem = {id:number;name:string;role:string;member_count:number};
+type TeamResource = {id:number;filename?:string;title?:string;session_type?:string;role?:string;owner_user_id?:number};
+type Tab = "copilot"|"knowledge"|"resumes"|"history"|"teams"|"analytics"|"settings"|"plans"|"admin";
 const API = (import.meta as any).env?.VITE_API_BASE || "/api/v1";
 const NAV_TRANSLATIONS:Record<string,Record<string,string>>={
   te:{"Copilot":"కోపైలట్","Knowledge base":"జ్ఞాన భాండారం","Resumes":"రెజ్యూమ్‌లు","Session history":"సెషన్ చరిత్ర","Analytics":"విశ్లేషణలు","Settings":"సెట్టింగ్‌లు","Plans":"ప్లాన్‌లు","Admin":"అడ్మిన్"},
@@ -113,6 +115,14 @@ export default function App() {
   const [assistantDescription,setAssistantDescription]=useState("");
   const [assistantInstructions,setAssistantInstructions]=useState("");
   const [providers,setProviders]=useState<any>(null);
+  const [teams,setTeams]=useState<TeamItem[]>([]);
+  const [activeTeamId,setActiveTeamId]=useState<number|null>(null);
+  const [teamDocuments,setTeamDocuments]=useState<TeamResource[]>([]);
+  const [teamSessions,setTeamSessions]=useState<TeamResource[]>([]);
+  const [collabSession,setCollabSession]=useState<any>(null);
+  const [collabEvents,setCollabEvents]=useState<any[]>([]);
+  const [collabDraft,setCollabDraft]=useState("");
+  const collabSocket=useRef<WebSocket|null>(null);
   const [plans,setPlans]=useState<any[]>([]);
   const [subscription,setSubscription]=useState<any>(null);
   const [adminUsers,setAdminUsers]=useState<any[]>([]);
@@ -137,13 +147,18 @@ export default function App() {
 
   async function loadCore() {
     const me=await api<User>("/auth/me"); setUser(me);
-    const [sess,docs,res,groups]=await Promise.all([
-      api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes"),api<CollectionItem[]>("/collections")
+    const [sess,docs,res,groups,teamRows]=await Promise.all([
+      api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes"),api<CollectionItem[]>("/collections"),api<TeamItem[]>("/teams")
     ]);
-    setSessions(sess); setDocuments(docs); setResumes(res); setCollections(groups);
+    setSessions(sess); setDocuments(docs); setResumes(res); setCollections(groups); setTeams(teamRows);
+    if(!activeTeamId&&teamRows.length)setActiveTeamId(teamRows[0].id);
   }
   async function loadTab(target:Tab) {
     try {
+      if(target==="teams") {
+        const rows=await api<TeamItem[]>("/teams");setTeams(rows);
+        if(!activeTeamId&&rows.length)setActiveTeamId(rows[0].id);
+      }
       if(target==="analytics") setAnalytics(await api("/analytics/overview"));
       if(target==="settings") {
         const [s,p,m]=await Promise.all([api("/settings"),api("/ai/providers"),api("/auth/me")]);
@@ -161,6 +176,8 @@ export default function App() {
   }
   useEffect(()=>{ if(accessToken) loadCore().catch(()=>{accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh")}); },[]);
   useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
+  useEffect(()=>{if(user&&tab==="teams"&&activeTeamId)loadTeamWorkspace(activeTeamId);},[activeTeamId,tab,user]);
+  useEffect(()=>()=>{collabSocket.current?.close();},[]);
   useEffect(()=>{
     const theme=prefs.theme||"dark";
     const resolved=theme==="system"?(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):theme;
@@ -223,6 +240,65 @@ export default function App() {
       catch { window.prompt("Copy this read-only share link (expires in 7 days):",result.url); }
     } catch(e:any) { setError(e.message); }
   }
+  async function loadTeamWorkspace(teamId:number) {
+    try {
+      const [docs,shared]=await Promise.all([api<TeamResource[]>("/teams/"+teamId+"/documents"),api<TeamResource[]>("/teams/"+teamId+"/sessions")]);
+      setTeamDocuments(docs);setTeamSessions(shared);
+    } catch(e:any){setError(e.message)}
+  }
+  async function createTeam() {
+    const name=window.prompt("Team or organization name:");if(!name?.trim())return;
+    try{const row=await api<TeamItem>("/teams",{method:"POST",body:JSON.stringify({name:name.trim()})});setTeams(await api<TeamItem[]>("/teams"));setActiveTeamId(row.id);setStatus("Team workspace created.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function inviteTeamMember() {
+    if(!activeTeamId)return;
+    const email=window.prompt("Invite member email:");if(!email?.trim())return;
+    const role=window.prompt("Role: member or viewer","member")||"member";
+    try {
+      const result=await api<any>("/teams/"+activeTeamId+"/invites",{method:"POST",body:JSON.stringify({email:email.trim(),role})});
+      try{await navigator.clipboard.writeText(result.token);setStatus("Invite token copied. Email delivery is not configured; share this token with the invited account.");}
+      catch{window.prompt("Share this one-time invitation token securely:",result.token);}
+    }catch(e:any){setError(e.message)}
+  }
+  async function shareTeamDocument() {
+    if(!activeTeamId)return;
+    const raw=window.prompt("Enter the ID of a document from your personal Knowledge base:");if(!raw)return;
+    try{await api("/teams/"+activeTeamId+"/documents/"+Number(raw)+"/share",{method:"POST"});await loadTeamWorkspace(activeTeamId);setStatus("Document shared with the team.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function shareTeamSession() {
+    if(!activeTeamId)return;
+    const raw=window.prompt("Enter the ID of a session from your Session history:");if(!raw)return;
+    const role=window.prompt("Team session access: viewer or editor","viewer")||"viewer";
+    try{await api("/teams/"+activeTeamId+"/sessions/"+Number(raw)+"/share?role="+encodeURIComponent(role),{method:"POST"});await loadTeamWorkspace(activeTeamId);setStatus("Session shared with the team.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function openTeamCollaboration(teamId:number,sessionId:number) {
+    try {
+      const [snapshot,events]=await Promise.all([api<any>("/teams/"+teamId+"/sessions/"+sessionId),api<any[]>("/teams/"+teamId+"/sessions/"+sessionId+"/events")]);
+      collabSocket.current?.close();setCollabSession({...snapshot,team_id:teamId});setCollabEvents(events);
+      const endpoint=new URL(API,window.location.origin);endpoint.pathname=endpoint.pathname.replace(/\\/+$/,"")+"/ws/teams/"+teamId+"/sessions/"+sessionId;endpoint.protocol=endpoint.protocol==="https:"?"wss:":"ws:";
+      const socket=new WebSocket(endpoint.toString());collabSocket.current=socket;
+      socket.onopen=()=>socket.send(JSON.stringify({token:accessToken,after_id:events.at(-1)?.id||0}));
+      socket.onmessage=event=>{try{const item=JSON.parse(event.data);if(item.type==="ready"){setStatus("Connected to shared team session.");return;}if(item.id)setCollabEvents(old=>old.some(row=>row.id===item.id)?old:[...old,item]);else if(item.type==="error")setError(item.message);}catch{setError("Unreadable collaboration event.");}};
+      socket.onerror=()=>setError("Team collaboration connection failed. Refresh the session to reconnect.");
+      socket.onclose=()=>{if(collabSocket.current===socket)collabSocket.current=null;};
+    }catch(e:any){setError(e.message)}
+  }
+  async function sendCollaborationMessage() {
+    if(!collabSession||!collabDraft.trim())return;
+    const content=collabDraft.trim();
+    try {
+      if(collabSocket.current?.readyState===WebSocket.OPEN)collabSocket.current.send(JSON.stringify({type:"message",content}));
+      else {
+        const result=await api<any>("/teams/"+collabSession.team_id+"/sessions/"+collabSession.session_id+"/events",{method:"POST",body:JSON.stringify({event_type:"message",content})});
+        setCollabEvents(old=>[...old,result]);
+      }
+      setCollabDraft("");
+    }catch(e:any){setError(e.message)}
+  }
+
   async function exportSessions() {
     const data=await api("/export/sessions");
     const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
@@ -591,7 +667,7 @@ export default function App() {
   const nav:{id:Tab;label:string;icon:any}[]=[
     {id:"copilot",label:"Copilot",icon:Sparkles},{id:"knowledge",label:"Knowledge base",icon:BookOpen},
     {id:"resumes",label:"Resumes",icon:FileText},{id:"history",label:"Session history",icon:ClipboardList},
-    {id:"analytics",label:"Analytics",icon:Activity},{id:"settings",label:"Settings",icon:Settings},
+    {id:"teams",label:"Teams & collaboration",icon:Users},{id:"analytics",label:"Analytics",icon:Activity},{id:"settings",label:"Settings",icon:Settings},
     {id:"plans",label:"Plans",icon:Shield}
   ];
   if(user.role==="admin"||user.role==="super_admin")nav.push({id:"admin",label:"Admin",icon:Shield});
@@ -669,6 +745,15 @@ export default function App() {
       {tab==="resumes"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">RESUME INTELLIGENCE</span><h3>Candidate and personal resumes</h3><p className="muted">Extract experience, skills and projects. Always review extracted information before relying on it.</p></div><label className="primary upload-btn"><Upload size={16}/> Upload resume<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadResume(e.target.files?.[0])}/></label></div><div className="resource-list">{resumes.map(r=><div className="resume-card" key={r.id}><div className="resource-row"><div className="file-icon"><UserRound size={18}/></div><div className="resource-meta"><b>{r.filename}</b><small>{Object.keys(r.extracted||{}).length} extracted fields</small></div><button className="icon-btn danger-icon" onClick={()=>deleteResume(r.id)}><Trash2 size={16}/></button></div><div className="tag-list">{Object.entries(r.extracted||{}).slice(0,12).map(([k,v])=><span key={k}>{k}: {String(v).slice(0,90)}</span>)}</div></div>)}{!resumes.length&&<div className="empty-state"><FileText size={30}/><b>No resumes uploaded</b><span>Upload a resume to analyze skills, experience and projects.</span></div>}</div></section>}
 
       {tab==="history"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR WORK</span><h3>Session history</h3></div><button className="secondary" onClick={exportSessions}>Export sessions</button></div><div className="filter-row"><div className="search-input"><Search size={16}/><input value={sessionSearch} onChange={e=>setSessionSearch(e.target.value)} placeholder="Search session titles"/></div><select value={sessionFilter} onChange={e=>setSessionFilter(e.target.value)}><option value="">All types</option><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select><button className="secondary" onClick={refreshSessions}>Search</button></div><div className="resource-list">{sessions.map(s=><div className="resource-row" key={s.id}><div className="file-icon"><ClipboardList size={18}/></div><div className="resource-meta"><b>{s.title}</b><small>{s.session_type} · {new Date(s.created_at).toLocaleString()}</small></div><button className="secondary" onClick={()=>openSession(s.id)}>Open</button><button className="secondary" onClick={()=>shareSession(s.id)}>Share</button><button className="icon-btn" onClick={()=>renameSession(s.id)}>Rename</button><button className="icon-btn danger-icon" onClick={()=>deleteSession(s.id)}><Trash2 size={16}/></button></div>)}</div></section>}
+
+      {tab==="teams"&&<section className="panel page-panel">
+        <div className="panel-head"><div><span className="eyebrow">SHARED WORKSPACE</span><h3>Teams & collaboration</h3><p className="muted">Share selected documents and sessions with team members. Access is controlled by team membership and session role.</p></div><button className="primary" onClick={createTeam}><Plus size={16}/> Create team</button></div>
+        <div className="controls-row"><label>Team workspace<select value={activeTeamId||""} onChange={e=>setActiveTeamId(e.target.value?Number(e.target.value):null)}><option value="">Select a team</option>{teams.map(team=><option key={team.id} value={team.id}>{team.name} · {team.role}</option>)}</select></label>{activeTeamId&&<><button className="secondary" onClick={inviteTeamMember}>Invite member</button><button className="secondary" onClick={shareTeamDocument}><Share2 size={14}/> Share document</button><button className="secondary" onClick={shareTeamSession}><Share2 size={14}/> Share session</button></>}</div>
+        {activeTeamId?<>
+          <div className="collection-grid"><div className="collection-card"><b>Shared documents</b><small>{teamDocuments.length} resources</small>{teamDocuments.map(doc=><span key={doc.id}>{doc.filename} · ID {doc.id}</span>)}</div><div className="collection-card"><b>Shared sessions</b><small>{teamSessions.length} sessions</small>{teamSessions.map(sess=><button className="quick-item" key={sess.id} onClick={()=>openTeamCollaboration(activeTeamId,sess.id)}><span><b>{sess.title}</b><small>{sess.session_type} · {sess.role} · #{sess.id}</small></span><MessageSquare size={14}/></button>)}</div></div>
+          {collabSession&&collabSession.team_id===activeTeamId&&<div className="panel assistant-manager"><div className="panel-head"><div><span className="eyebrow">LIVE COLLABORATION</span><h3>{collabSession.title}</h3></div><span className="plan-pill">{collabSession.role}</span></div><div className="message-history">{collabEvents.map((event:any)=><div className="message user" key={event.id||event.created_at}><b>Member {event.actor_user_id||"Activity"}</b><p>{event.payload?.content||event.type}</p></div>)}{!collabEvents.length&&<p className="muted">No collaboration messages yet.</p>}</div><div className="prompt-area"><textarea value={collabDraft} onChange={e=>setCollabDraft(e.target.value)} placeholder={collabSession.read_only?"This shared session is read-only.":"Write a message to the team…"} disabled={collabSession.read_only}/><button className="primary" onClick={sendCollaborationMessage} disabled={collabSession.read_only||!collabDraft.trim()}>Send to team</button></div></div>}
+        </>:<div className="empty-state"><Users size={30}/><b>No team selected</b><span>Create a team workspace to share documents and collaborate on sessions.</span></div>}
+      </section>}
 
       {tab==="analytics"&&<section className="page-panel"><div className="stats-grid">{[
         ["Sessions",analytics?.total_sessions??"—"],["AI requests",analytics?.ai_requests??"—"],["Input tokens",analytics?.input_tokens??"—"],["Output tokens",analytics?.output_tokens??"—"]
