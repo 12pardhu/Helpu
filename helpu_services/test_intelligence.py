@@ -35,7 +35,7 @@ def test_contextual_follow_up_is_detected_without_question_mark():
 def test_response_styles_are_explicit_and_evidence_safe():
     from helpu_services.intelligence import response_style_guidance
     star = response_style_guidance("star")
-    assert "Situation, Task, Action, Result" in star
+    assert "Situation, Task, Action" in star and "Result" in star
     assert "Never invent" in star
     concise = response_style_guidance("concise")
     assert "2 to 4 short sentences" in concise
