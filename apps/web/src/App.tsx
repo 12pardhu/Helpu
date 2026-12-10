@@ -125,6 +125,7 @@ export default function App() {
   const [collabEvents,setCollabEvents]=useState<any[]>([]);
   const [collabDraft,setCollabDraft]=useState("");
   const collabSocket=useRef<WebSocket|null>(null);
+  const collabPollTimer=useRef<number|null>(null);
   const [plans,setPlans]=useState<any[]>([]);
   const [subscription,setSubscription]=useState<any>(null);
   const [billingOverview,setBillingOverview]=useState<any>(null);
@@ -181,7 +182,7 @@ export default function App() {
   useEffect(()=>{ if(accessToken) loadCore().catch(()=>{accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh")}); },[]);
   useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
   useEffect(()=>{if(user&&tab==="teams"&&activeTeamId)loadTeamWorkspace(activeTeamId);},[activeTeamId,tab,user]);
-  useEffect(()=>()=>{collabSocket.current?.close();},[]);
+  useEffect(()=>()=>{collabSocket.current?.close();if(collabPollTimer.current!==null)window.clearInterval(collabPollTimer.current);},[]);
   useEffect(()=>{
     const theme=prefs.theme||"dark";
     const resolved=theme==="system"?(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):theme;
@@ -288,13 +289,20 @@ export default function App() {
   async function openTeamCollaboration(teamId:number,sessionId:number) {
     try {
       const [snapshot,events]=await Promise.all([api<any>("/teams/"+teamId+"/sessions/"+sessionId),api<any[]>("/teams/"+teamId+"/sessions/"+sessionId+"/events")]);
-      collabSocket.current?.close();setCollabSession({...snapshot,team_id:teamId});setCollabEvents(events);
+      collabSocket.current?.close();if(collabPollTimer.current!==null)window.clearInterval(collabPollTimer.current);setCollabSession({...snapshot,team_id:teamId});setCollabEvents(events);
       const endpoint=new URL(API,window.location.origin);endpoint.pathname=endpoint.pathname.replace(/\/+$/,"")+"/ws/teams/"+teamId+"/sessions/"+sessionId;endpoint.protocol=endpoint.protocol==="https:"?"wss:":"ws:";
       const socket=new WebSocket(endpoint.toString());collabSocket.current=socket;
       socket.onopen=()=>socket.send(JSON.stringify({token:accessToken,after_id:events.length?events[events.length-1].id:0}));
       socket.onmessage=event=>{try{const item=JSON.parse(event.data);if(item.type==="ready"){setStatus("Connected to shared team session.");return;}if(item.id)setCollabEvents(old=>old.some(row=>row.id===item.id)?old:[...old,item]);else if(item.type==="error")setError(item.message);}catch{setError("Unreadable collaboration event.");}};
       socket.onerror=()=>setError("Team collaboration connection failed. Refresh the session to reconnect.");
       socket.onclose=()=>{if(collabSocket.current===socket)collabSocket.current=null;};
+      let cursor=events.length?events[events.length-1].id:0;
+      collabPollTimer.current=window.setInterval(async()=>{
+        try {
+          const newer=await api<any[]>("/teams/"+teamId+"/sessions/"+sessionId+"/events?after_id="+cursor);
+          if(newer.length){cursor=newer[newer.length-1].id;setCollabEvents(old=>{const known=new Set(old.map(row=>row.id));return [...old,...newer.filter(row=>!known.has(row.id))];});}
+        }catch{/* websocket remains available; retry on the next poll */}
+      },5000);
     }catch(e:any){setError(e.message)}
   }
   async function useTeamSession(teamId:number,sessionId:number) {
