@@ -31,7 +31,7 @@ function loadAppWindow(win, floating) {
 }
 function toggleFloating() {
   if (floatingWindow && !floatingWindow.isDestroyed()) { if (floatingWindow.isVisible()) floatingWindow.hide(); else floatingWindow.show(); return; }
-  floatingWindow = new BrowserWindow(options(true)); loadAppWindow(floatingWindow, true); floatingWindow.on("closed", () => { floatingWindow = null; });
+  floatingWindow = new BrowserWindow(options(true)); applyOverlayOptions(overlayOptions); loadAppWindow(floatingWindow, true); floatingWindow.on("closed", () => { floatingWindow = null; });
 }
 function createMainWindow() { mainWindow = new BrowserWindow(options(false)); loadAppWindow(mainWindow, false); mainWindow.on("closed", () => { mainWindow = null; }); }
 function sendToWindows(channel, payload) {
