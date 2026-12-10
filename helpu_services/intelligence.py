@@ -110,7 +110,7 @@ def extract_resume_fields(text: str) -> dict:
 
 RESPONSE_STYLE_GUIDANCE = {
     "interview-ready": "Answer naturally in first person only when supported by the supplied resume or prior user statements. Keep it spoken, confident and concise. Never fabricate employers, projects, metrics, dates or responsibilities.",
-    "star": "Use STAR structure: Situation, Task, Action, Result. Use only evidence from the supplied resume and conversation. If a Result or metric is missing, say what detail the candidate should add rather than inventing it.",
+    "star": "Use STAR structure: Situation, Task, Action, Result. Never invent candidate experience, achievements, metrics, or outcomes. Use only evidence from the supplied resume and conversation. If a Result or metric is missing, say what detail the candidate should add.",
     "concise": "Give the direct answer first in 2 to 5 short sentences. Avoid filler. Preserve important caveats and do not invent personal experience.",
     "detailed": "Explain step by step with practical examples. Separate general technical explanation from claims about the candidate's own experience. Never invent resume facts.",
     "step-by-step": "Break the answer into numbered, actionable steps. Explain the reasoning and practical example for each step. Do not invent candidate experience.",
