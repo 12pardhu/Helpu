@@ -737,7 +737,7 @@ def export_meeting_minutes(session_id:int,u:User=Depends(current),s:Session=Depe
  for item in messages:
   label="Transcript / notes" if item.role=="user" else "HELPU summary"
   lines.extend([f"### {label}","",item.content.strip(),""])
- markdown="\\n".join(lines).strip()+"\\n"
+ markdown="\n".join(lines).strip()+"\n"
  safe_name="".join(ch.lower() if ch.isalnum() else "-" for ch in sess.title).strip("-")[:60] or "meeting"
  return {"filename":safe_name+"-minutes.md","markdown":markdown,"message_count":len(messages)}
 
