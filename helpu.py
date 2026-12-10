@@ -871,13 +871,16 @@ async def websocket_transcription(ws:WebSocket):
    if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
    user=dbs.get(User,int(claims["sub"]))
    if not user: raise ValueError()
-  if requested_team is not None:
-   credit_team_id=int(requested_team)
-   membership=dbs.scalar(select(TeamMember).where(TeamMember.team_id==credit_team_id,TeamMember.user_id==user.id,TeamMember.status=="active"))
-   if not membership or membership.role=="viewer":
-    await ws.send_json({"type":"error","message":"You do not have permission to use this team's audio credits."}); await ws.close(code=4403); return
   except Exception:
    await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
+  if requested_team is not None:
+   try:
+    credit_team_id=int(requested_team)
+    membership=dbs.scalar(select(TeamMember).where(TeamMember.team_id==credit_team_id,TeamMember.user_id==user.id,TeamMember.status=="active"))
+    if not membership or membership.role=="viewer":
+     await ws.send_json({"type":"error","message":"You do not have permission to use this team's audio credits."}); await ws.close(code=4403); return
+   except Exception:
+    await ws.send_json({"type":"error","message":"Invalid team credit selection"}); await ws.close(code=4403); return
   provider=os.getenv("TRANSCRIPTION_PROVIDER","openai").lower()
   key=os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY")
   if not key:
