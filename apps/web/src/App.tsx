@@ -286,6 +286,13 @@ export default function App() {
       socket.onclose=()=>{if(collabSocket.current===socket)collabSocket.current=null;};
     }catch(e:any){setError(e.message)}
   }
+  async function useTeamSession(teamId:number,sessionId:number) {
+    try {
+      const snapshot=await api<any>("/teams/"+teamId+"/sessions/"+sessionId);
+      if(snapshot.role!=="editor"){setError("This shared session is read-only. Ask a team owner for editor access.");return;}
+      setSessionId(sessionId);setSessionType(snapshot.session_type||"interview");setMode(snapshot.session_type||"interview");setMessages(snapshot.messages||[]);setActiveTeamId(teamId);setTab("copilot");setStatus("Shared team session opened in Copilot. Team-shared documents are available as context.");
+    }catch(e:any){setError(e.message)}
+  }
   async function sendCollaborationMessage() {
     if(!collabSession||!collabDraft.trim())return;
     const content=collabDraft.trim();
@@ -337,7 +344,7 @@ export default function App() {
     setBusy(true);setAnswer("");setError("");
     try {
       const active=sessionId&&sessionType===mode?sessionId:await createSession(mode);
-      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined});
+      const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",team_id:activeTeamId||undefined,resume_id:resumeId,assistant_id:activeAssistant||undefined});
       setAnswer(result||"No response returned.");setPrompt("");setFollowUpQuestions([]);
       if(prefs.save_transcripts!==false) {
         const saved=await api<any>("/sessions/"+active);
@@ -505,7 +512,7 @@ export default function App() {
                   const context=liveTranscript.current.slice(-6).join("\n");
                   await streamAnswer({
                     prompt:"Answer this detected interviewer question using the recent conversation context. Answer only the question and do not invent personal experience.\nQuestion: "+item.text+"\nRecent conversation:\n"+context,
-                    mode,style,session_id:activeId,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined
+                    mode,style,session_id:activeId,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",team_id:activeTeamId||undefined,resume_id:resumeId,assistant_id:activeAssistant||undefined
                   });
                   setStatus("Interview answer ready · continue when the next question is asked.");
                   await refreshSessions();
@@ -750,7 +757,7 @@ export default function App() {
         <div className="panel-head"><div><span className="eyebrow">SHARED WORKSPACE</span><h3>Teams & collaboration</h3><p className="muted">Share selected documents and sessions with team members. Access is controlled by team membership and session role.</p></div><button className="primary" onClick={createTeam}><Plus size={16}/> Create team</button></div>
         <div className="controls-row"><label>Team workspace<select value={activeTeamId||""} onChange={e=>setActiveTeamId(e.target.value?Number(e.target.value):null)}><option value="">Select a team</option>{teams.map(team=><option key={team.id} value={team.id}>{team.name} · {team.role}</option>)}</select></label>{activeTeamId&&<><button className="secondary" onClick={inviteTeamMember}>Invite member</button><button className="secondary" onClick={shareTeamDocument}><Share2 size={14}/> Share document</button><button className="secondary" onClick={shareTeamSession}><Share2 size={14}/> Share session</button></>}</div>
         {activeTeamId?<>
-          <div className="collection-grid"><div className="collection-card"><b>Shared documents</b><small>{teamDocuments.length} resources</small>{teamDocuments.map(doc=><span key={doc.id}>{doc.filename} · ID {doc.id}</span>)}</div><div className="collection-card"><b>Shared sessions</b><small>{teamSessions.length} sessions</small>{teamSessions.map(sess=><button className="quick-item" key={sess.id} onClick={()=>openTeamCollaboration(activeTeamId,sess.id)}><span><b>{sess.title}</b><small>{sess.session_type} · {sess.role} · #{sess.id}</small></span><MessageSquare size={14}/></button>)}</div></div>
+          <div className="collection-grid"><div className="collection-card"><b>Shared documents</b><small>{teamDocuments.length} resources</small>{teamDocuments.map(doc=><span key={doc.id}>{doc.filename} · ID {doc.id}</span>)}</div><div className="collection-card"><b>Shared sessions</b><small>{teamSessions.length} sessions</small>{teamSessions.map(sess=><div className="quick-item" key={sess.id}><span><b>{sess.title}</b><small>{sess.session_type} · {sess.role} · #{sess.id}</small></span><div><button className="text-btn" onClick={()=>openTeamCollaboration(activeTeamId,sess.id)}>Collaborate</button>{sess.role==="editor"&&<button className="text-btn" onClick={()=>useTeamSession(activeTeamId,sess.id)}>Use in Copilot</button>}</div></div>)}</div></div>
           {collabSession&&collabSession.team_id===activeTeamId&&<div className="panel assistant-manager"><div className="panel-head"><div><span className="eyebrow">LIVE COLLABORATION</span><h3>{collabSession.title}</h3></div><span className="plan-pill">{collabSession.role}</span></div><div className="message-history">{collabEvents.map((event:any)=><div className="message user" key={event.id||event.created_at}><b>Member {event.actor_user_id||"Activity"}</b><p>{event.payload?.content||event.type}</p></div>)}{!collabEvents.length&&<p className="muted">No collaboration messages yet.</p>}</div><div className="prompt-area"><textarea value={collabDraft} onChange={e=>setCollabDraft(e.target.value)} placeholder={collabSession.read_only?"This shared session is read-only.":"Write a message to the team…"} disabled={collabSession.read_only}/><button className="primary" onClick={sendCollaborationMessage} disabled={collabSession.read_only||!collabDraft.trim()}>Send to team</button></div></div>}
         </>:<div className="empty-state"><Users size={30}/><b>No team selected</b><span>Create a team workspace to share documents and collaborate on sessions.</span></div>}
       </section>}
