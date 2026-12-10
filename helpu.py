@@ -1,4 +1,5 @@
-import os,json,hashlib,hmac,secrets,base64,re
+import os,json,hashlib,hmac,secrets,base64,re,asyncio
+from math import ceil
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -18,6 +19,7 @@ from helpu_services.email import send_email
 from helpu_services.embeddings import embed_texts
 from helpu_services.retrieval import rank_embedded
 from helpu_services.coding import coding_interview_guidance
+from helpu_services.usage import audio_allowance_seconds, remaining_allowance_seconds
 
 DB=os.getenv("DATABASE_URL","sqlite:///./helpu.db")
 if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+psycopg://",1)
@@ -121,6 +123,13 @@ class UsageRecord(Base):
  output_tokens:Mapped[int]=mapped_column(Integer,default=0)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
+
+class AudioUsageRecord(Base):
+ __tablename__="audio_usage_records"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ duration_seconds:Mapped[int]=mapped_column(Integer,default=0)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc),index=True)
 
 class AccountToken(Base):
  __tablename__="account_tokens"
@@ -270,6 +279,17 @@ def ensure_user_plan(user:User,s:Session)->UserPlan:
   row=UserPlan(user_id=user.id,plan="free",status="active"); s.add(row); s.commit()
  user.plan=row.plan; user.plan_status=row.status
  return row
+def current_month_audio_usage(user:User,s:Session)->int:
+ now=datetime.now(timezone.utc); start=now.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+ value=s.scalar(select(func.coalesce(func.sum(AudioUsageRecord.duration_seconds),0)).where(AudioUsageRecord.user_id==user.id,AudioUsageRecord.created>=start))
+ return int(value or 0)
+
+def audio_quota_snapshot(user:User,s:Session)->dict:
+ plan=ensure_user_plan(user,s)
+ limit=audio_allowance_seconds(plan.plan)
+ used=current_month_audio_usage(user,s)
+ return {"plan":plan.plan,"used_seconds":used,"limit_seconds":limit,"remaining_seconds":remaining_allowance_seconds(limit,used),"period":"calendar_month"}
+
 def is_super_admin(u:User)->bool:
  return u.email.lower() in {x.strip().lower() for x in os.getenv("SUPER_ADMIN_EMAILS","").split(",") if x.strip()}
 
@@ -741,6 +761,8 @@ async def suggest_interview_follow_ups(x:Ask,u:User=Depends(current),s:Session=D
 async def websocket_transcription(ws:WebSocket):
  await ws.accept()
  dbs=SessionDB()
+ user=None
+ started_at=None
  try:
   hello=await ws.receive_json()
   raw_token=hello.get("token","") if isinstance(hello,dict) else ""
@@ -755,10 +777,20 @@ async def websocket_transcription(ws:WebSocket):
   key=os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY")
   if not key:
    await ws.send_json({"type":"error","message":"Speech-to-text provider is not configured"}); await ws.close(code=1011); return
-  await ws.send_json({"type":"ready","provider":provider,"message":"Send short audio chunks. Audio is processed in memory and not persisted."})
+  quota=audio_quota_snapshot(user,dbs)
+  remaining_seconds=quota["remaining_seconds"]
+  if remaining_seconds<=0:
+   await ws.send_json({"type":"error","code":"AUDIO_TRIAL_EXHAUSTED","message":"Your monthly audio allowance is used. Review your plan or billing settings to continue."}); await ws.close(code=4429); return
+  started_at=datetime.now(timezone.utc)
+  await ws.send_json({"type":"ready","provider":provider,"remaining_seconds":remaining_seconds,"message":"Live audio is active. Audio is processed in memory and not persisted."})
   recent_segments=[]; seen_segments=deque(maxlen=32)
   while True:
-   packet=await ws.receive()
+   try:
+    packet=await asyncio.wait_for(ws.receive(),timeout=remaining_seconds)
+   except asyncio.TimeoutError:
+    await ws.send_json({"type":"error","code":"AUDIO_TRIAL_EXHAUSTED","message":"Your monthly audio allowance has ended. Stop capture and review your plan."})
+    await ws.close(code=4429)
+    break
    if packet.get("type")=="websocket.disconnect": break
    if packet.get("text"):
     control=json.loads(packet["text"])
@@ -793,6 +825,10 @@ async def websocket_transcription(ws:WebSocket):
    except Exception:
     await ws.send_json({"type":"error","message":"Audio chunk transcription failed"})
  finally:
+  if user is not None and started_at is not None:
+   elapsed=max(1,ceil((datetime.now(timezone.utc)-started_at).total_seconds()))
+   dbs.add(AudioUsageRecord(user_id=user.id,duration_seconds=elapsed))
+   dbs.commit()
   dbs.close()
   try: await ws.close()
   except Exception: pass
@@ -1199,7 +1235,8 @@ def usage_summary(u:User=Depends(current),s:Session=Depends(db)):
  now=datetime.now(timezone.utc); start=now.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
  rows=s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id,UsageRecord.created>=start).order_by(UsageRecord.created.desc())).all()
  plan=ensure_user_plan(u,s)
- return {"period_start":start.isoformat(),"period_end":now.isoformat(),"plan":plan.plan,"request_count":len(rows),"input_tokens":sum(x.input_tokens for x in rows),"output_tokens":sum(x.output_tokens for x in rows),"by_category":{k:sum(1 for x in rows if x.category==k) for k in sorted({x.category for x in rows})},"quota_enforced":False,"quota_limit":None}
+ audio=audio_quota_snapshot(u,s)
+ return {"period_start":start.isoformat(),"period_end":now.isoformat(),"plan":plan.plan,"request_count":len(rows),"input_tokens":sum(x.input_tokens for x in rows),"output_tokens":sum(x.output_tokens for x in rows),"by_category":{k:sum(1 for x in rows if x.category==k) for k in sorted({x.category for x in rows})},"quota_enforced":True,"audio_quota":audio}
 
 @app.get("/api/v1/billing/overview")
 def billing_overview(u:User=Depends(current),s:Session=Depends(db)):
