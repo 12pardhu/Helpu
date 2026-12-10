@@ -38,7 +38,7 @@ def test_response_styles_are_explicit_and_evidence_safe():
     assert "Situation, Task, Action, Result" in star
     assert "Never invent" in star
     concise = response_style_guidance("concise")
-    assert "2 to 5 short sentences" in concise
+    assert "2 to 4 short sentences" in concise
     assert "step by step" in response_style_guidance("detailed")
 
 def test_unknown_response_style_uses_safe_interview_default():
