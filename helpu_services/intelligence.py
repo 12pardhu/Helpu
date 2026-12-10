@@ -55,8 +55,9 @@ def classify_question(text: str, previous_context: str = "") -> dict:
     context = (previous_context or "").lower()
     if not s:
         return {"is_question": False, "kind": "none", "confidence": 0.0, "reason": "empty transcript"}
-    direct = "?" in s or bool(re.match(r"^(can|could|would|will|do|does|did|is|are|was|were|what|why|how|when|where|who|which|tell me|explain|describe|walk me through)\b", low))
+    # "What about ..." is a contextual continuation, not a standalone direct question.
     follow_up = bool(context) and bool(re.match(r"^(and |also |what about|how about|why is that|what if|could you elaborate|can you elaborate|say more|go deeper|then how|in that case)\b", low))
+    direct = "?" in s or (not re.match(r"^what about\b", low) and bool(re.match(r"^(can|could|would|will|do|does|did|is|are|was|were|what|why|how|when|where|who|which|tell me|explain|describe|walk me through)\b", low)))
     coding = any(x in low for x in ("write code","implement","debug","time complexity","space complexity","sql query","algorithm","compile error","stack trace"))
     behavioral = any(x in low for x in ("tell me about a time","give me an example","conflict","leadership","strength","weakness","challenging situation"))
     technical = coding or any(x in low for x in ("architecture","microservices","database","api","python","java","cloud","kubernetes","machine learning","system design"))
