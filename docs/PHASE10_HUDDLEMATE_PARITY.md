@@ -99,7 +99,7 @@ These items are not automatically considered production-complete: each must have
 - Validate Stripe test-mode checkout with configured credentials; production payments remain disabled until the owner supplies merchant credentials and a configured Stripe price.
 - Validate actual AI, speech and vision provider requests with real credentials.
 - Perform authenticated web user-journey testing and Windows/macOS runtime device acceptance.
-- For multi-instance collaboration, replace process-local WebSocket fan-out with shared pub/sub or add a polling fallback in the client. Durable event history already exists.
+- For lower-latency multi-instance collaboration, consider shared pub/sub; durable REST polling fallback now resynchronizes events every five seconds.
 - Confirm production database backups/persistence and release configuration before deploying.
 
 No production deployment has been triggered from this feature branch.
