@@ -106,3 +106,17 @@ def extract_resume_fields(text: str) -> dict:
         "extraction_method": "conservative_heading_and_pattern_extraction",
         "needs_review": True,
     }
+
+
+RESPONSE_STYLE_GUIDANCE = {
+    "interview-ready": "Answer naturally in first person only when supported by the supplied resume or prior user statements. Keep it spoken, confident and concise. Never fabricate employers, projects, metrics, dates or responsibilities.",
+    "star": "Use STAR structure: Situation, Task, Action, Result. Use only evidence from the supplied resume and conversation. If a Result or metric is missing, say what detail the candidate should add rather than inventing it.",
+    "concise": "Give the direct answer first in 2 to 5 short sentences. Avoid filler. Preserve important caveats and do not invent personal experience.",
+    "detailed": "Explain step by step with practical examples. Separate general technical explanation from claims about the candidate's own experience. Never invent resume facts.",
+    "technical": "Give a technically precise answer: explain the approach, trade-offs, implementation details and likely follow-up questions. Use candidate-specific experience only when the supplied evidence supports it.",
+}
+
+def response_style_guidance(style: str) -> str:
+    """Return explicit behavior for supported answer styles, with a safe fallback."""
+    key = (style or "interview-ready").strip().lower()
+    return RESPONSE_STYLE_GUIDANCE.get(key, RESPONSE_STYLE_GUIDANCE["interview-ready"])
