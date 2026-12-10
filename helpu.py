@@ -799,14 +799,23 @@ async def websocket_transcription(ws:WebSocket):
  dbs=SessionDB()
  user=None
  started_at=None
+ plan_remaining_seconds=0
+ credit_available_seconds=0
+ credit_team_id=None
  try:
   hello=await ws.receive_json()
+  requested_team=hello.get("team_id") if isinstance(hello,dict) else None
   raw_token=hello.get("token","") if isinstance(hello,dict) else ""
   try:
    h,p,sig=raw_token.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),(h+"."+p).encode(),hashlib.sha256).digest()); claims=json.loads(unb64(p))
    if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
    user=dbs.get(User,int(claims["sub"]))
    if not user: raise ValueError()
+  if requested_team is not None:
+   credit_team_id=int(requested_team)
+   membership=dbs.scalar(select(TeamMember).where(TeamMember.team_id==credit_team_id,TeamMember.user_id==user.id,TeamMember.status=="active"))
+   if not membership or membership.role=="viewer":
+    await ws.send_json({"type":"error","message":"You do not have permission to use this team's audio credits."}); await ws.close(code=4403); return
   except Exception:
    await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
   provider=os.getenv("TRANSCRIPTION_PROVIDER","openai").lower()
@@ -814,7 +823,9 @@ async def websocket_transcription(ws:WebSocket):
   if not key:
    await ws.send_json({"type":"error","message":"Speech-to-text provider is not configured"}); await ws.close(code=1011); return
   quota=audio_quota_snapshot(user,dbs)
-  remaining_seconds=quota["remaining_seconds"]
+  plan_remaining_seconds=quota["remaining_seconds"]
+  credit_available_seconds=credit_balance(dbs,user.id,credit_team_id)
+  remaining_seconds=plan_remaining_seconds+credit_available_seconds
   if remaining_seconds<=0:
    await ws.send_json({"type":"error","code":"AUDIO_TRIAL_EXHAUSTED","message":"Your monthly audio allowance is used. Review your plan or billing settings to continue."}); await ws.close(code=4429); return
   started_at=datetime.now(timezone.utc)
@@ -864,6 +875,12 @@ async def websocket_transcription(ws:WebSocket):
   if user is not None and started_at is not None:
    elapsed=max(1,ceil((datetime.now(timezone.utc)-started_at).total_seconds()))
    dbs.add(AudioUsageRecord(user_id=user.id,duration_seconds=elapsed))
+   billable=max(0,elapsed-plan_remaining_seconds)
+   if billable:
+    available=credit_balance(dbs,user.id,credit_team_id)
+    charged=min(billable,available)
+    if charged:
+     dbs.add(CreditLedger(user_id=user.id,team_id=credit_team_id,delta_seconds=-charged,entry_type="audio_usage",idempotency_key="audio-"+secrets.token_urlsafe(24),external_reference="live-transcription"))
    dbs.commit()
   dbs.close()
   try: await ws.close()
@@ -1282,7 +1299,8 @@ def usage_summary(u:User=Depends(current),s:Session=Depends(db)):
 @app.get("/api/v1/billing/overview")
 def billing_overview(u:User=Depends(current),s:Session=Depends(db)):
  plan=ensure_user_plan(u,s)
- return {"plan":plan.plan,"status":plan.status,"billing_provider_configured":False,"checkout_enabled":False,"payment_methods":[],"invoices":[],"message":"Billing foundations are ready; checkout and payment webhooks are disabled until a provider is configured."}
+ configured=bool(os.getenv("STRIPE_SECRET_KEY") and os.getenv("STRIPE_AUDIO_CREDIT_PRICE_ID") and os.getenv("STRIPE_WEBHOOK_SECRET"))
+ return {"plan":plan.plan,"status":plan.status,"billing_provider":"stripe" if configured else None,"billing_provider_configured":configured,"checkout_enabled":configured,"payment_methods":[],"invoices":[],"message":"Stripe checkout is enabled; credits are granted only after verified webhooks." if configured else "Checkout is disabled until Stripe secret, credit price, and webhook signing secret are configured."}
 
 def credit_balance(s:Session,user_id:int,team_id:int|None=None)->int:
  query=select(func.coalesce(func.sum(CreditLedger.delta_seconds),0))
