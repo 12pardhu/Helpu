@@ -119,6 +119,10 @@ export default function App() {
   const [recording,setRecording]=useState(false);
   const [autoAnswer,setAutoAnswer]=useState(true);
   const [screenBusy,setScreenBusy]=useState(false);
+  const [continuousScreen,setContinuousScreen]=useState(false);
+  const screenStreamRef=useRef<MediaStream|null>(null);
+  const screenTimerRef=useRef<number|null>(null);
+  const screenFrameBusy=useRef(false);
   const [pinnedAnswer,setPinnedAnswer]=useState(()=>localStorage.getItem("helpu_pinned_answer")||"");
   const [showSetup,setShowSetup]=useState(()=>localStorage.getItem("helpu_setup_dismissed")!=="1");
   const recorder=useRef<MediaRecorder|null>(null);
@@ -491,6 +495,48 @@ export default function App() {
       const result=await api("/screen/analyze",{method:"POST",body:form});setAnswer(result.analysis);setStatus("Screenshot analyzed.");
     }catch(e:any){setError(e.message)}finally{setScreenBusy(false)}
   }
+  async function stopContinuousScreen() {
+    if(screenTimerRef.current!==null){window.clearInterval(screenTimerRef.current);screenTimerRef.current=null;}
+    const active=screenStreamRef.current;screenStreamRef.current=null;
+    active?.getTracks().forEach(track=>track.stop());
+    setContinuousScreen(false);
+    setStatus("Continuous screen understanding stopped. No more frames will be sent.");
+  }
+  async function startContinuousScreen() {
+    if(continuousScreen||screenStreamRef.current)return;
+    let active:MediaStream|null=null;
+    try {
+      active=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:2,max:5}},audio:false});
+      const track=active.getVideoTracks()[0];
+      if(!track)throw new Error("The selected screen/window did not provide a video track.");
+      const video=document.createElement("video");video.muted=true;video.playsInline=true;video.srcObject=active;
+      await video.play();
+      screenStreamRef.current=active;
+      track.addEventListener("ended",()=>{if(screenStreamRef.current===active)void stopContinuousScreen();},{once:true});
+      setContinuousScreen(true);
+      setStatus("Continuous screen understanding is ON. HELPU sends a reduced screenshot every 8 seconds while this visible session is active.");
+      const captureFrame=async()=>{
+        if(screenFrameBusy.current||screenStreamRef.current!==active||video.readyState<2)return;
+        screenFrameBusy.current=true;
+        try {
+          const scale=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));
+          const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+          canvas.getContext("2d")?.drawImage(video,0,0,canvas.width,canvas.height);
+          const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error("Could not capture a screen frame.")),"image/jpeg",0.62));
+          const form=new FormData();form.append("file",blob,"screen-frame.jpg");form.append("question","Review this newly selected screen frame. Identify visible changes, active questions, errors, or code relevant to the current Copilot session. Report only what is visible.");
+          const result=await api("/screen/analyze",{method:"POST",body:form});
+          if(screenStreamRef.current===active){setAnswer(result.analysis);setStatus("Continuous screen updated · next frame in 8 seconds. Select Stop screen to end sharing.");}
+        } catch(error:any) {
+          if(screenStreamRef.current===active){setError("Continuous screen: "+readableError(error?.message??error));void stopContinuousScreen();}
+        } finally {screenFrameBusy.current=false;}
+      };
+      await captureFrame();
+      if(screenStreamRef.current===active)screenTimerRef.current=window.setInterval(()=>{void captureFrame();},8000);
+    } catch(error:any) {
+      active?.getTracks().forEach(track=>track.stop());
+      screenStreamRef.current=null;setContinuousScreen(false);setError(readableError(error?.message??error));
+    }
+  }
   function addCustomAssistant() {
     const name=assistantName.trim(),instructions=assistantInstructions.trim();
     if(!name||!instructions){setError("Add an assistant name and instructions first.");return}
@@ -584,7 +630,7 @@ export default function App() {
             <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={mode==="meeting"?"Paste or review the meeting transcript. HELPU will extract decisions, risks and trackable actions…":"Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"}/>
             <div className="prompt-tools">
               <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>
-              <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
+              <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{continuousScreen?<button className="danger" onClick={stopContinuousScreen}><Monitor size={15}/> Stop screen</button>:<button className="secondary" onClick={startContinuousScreen} disabled={recording||screenBusy}><Monitor size={15}/> Continuous screen</button>}{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
             </div>
             <div className="prompt-tools">
               <div className="doc-select"><span>Use as interview context:</span>{activeCollectionId?<label><input type="checkbox" checked readOnly/>{activeCollectionId==="__unassigned__"?"All unassigned documents":collections.find(x=>String(x.id)===activeCollectionId)?.name+" · all documents"}</label>:documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
