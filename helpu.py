@@ -275,6 +275,8 @@ class Ask(BaseModel):
  style:str="interview-ready"
  session_id:int|None=None
  document_ids:list[int]=Field(default_factory=list,max_length=10)
+ collection_id:int|None=None
+ include_unassigned:bool=False
  resume_id:int|None=None
  model:str|None=Field(default=None,max_length=120)
  assistant_id:str|None=Field(default=None,max_length=80)
@@ -470,9 +472,16 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  model=selected_ai_model(u,s,x.model)
  base=os.getenv("AI_BASE_URL") or (os.getenv("ANTHROPIC_BASE_URL") if provider=="anthropic" else os.getenv("GEMINI_BASE_URL") if provider=="gemini" else os.getenv("OPENAI_BASE_URL"))
  ctx=""; docs=[]; sources=[]
- if x.document_ids:
-  docs=s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(x.document_ids))).all()
-  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.user_id==u.id,DocumentChunk.document_id.in_(x.document_ids))).all()
+ document_ids=list(x.document_ids)
+ if x.collection_id is not None:
+  collection=s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==x.collection_id,KnowledgeCollection.user_id==u.id))
+  if not collection: raise HTTPException(404,"Knowledge collection not found")
+  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id==collection.id)).all())
+ elif x.include_unassigned:
+  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id.is_(None))).all())
+ if document_ids:
+  docs=s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(document_ids))).all()
+  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.user_id==u.id,DocumentChunk.document_id.in_(document_ids))).all()
   ranked=[]
   if chunks and any(row.embedding for row in chunks):
    try:
@@ -517,9 +526,16 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  base=(os.getenv("GEMINI_BASE_URL") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/") if provider=="gemini" else (os.getenv("AI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
  model=selected_ai_model(u,s,x.model)
  ctx=""; history=[]; sess=None; sources=[]
- if x.document_ids:
-  docs=s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(x.document_ids))).all()
-  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.user_id==u.id,DocumentChunk.document_id.in_(x.document_ids))).all()
+ document_ids=list(x.document_ids)
+ if x.collection_id is not None:
+  collection=s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==x.collection_id,KnowledgeCollection.user_id==u.id))
+  if not collection: raise HTTPException(404,"Knowledge collection not found")
+  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id==collection.id)).all())
+ elif x.include_unassigned:
+  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id.is_(None))).all())
+ if document_ids:
+  docs=s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(document_ids))).all()
+  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.user_id==u.id,DocumentChunk.document_id.in_(document_ids))).all()
   ranked=[]
   if chunks and any(row.embedding for row in chunks):
    try:
