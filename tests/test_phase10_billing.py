@@ -1,0 +1,72 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import time
+import uuid
+import httpx
+
+from helpu import app
+
+
+async def req(method, path, **kwargs):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.request(method, path, **kwargs)
+
+
+def auth():
+    email = f"billing-{uuid.uuid4().hex}@example.com"
+    created = asyncio.run(req("POST", "/api/v1/auth/register", json={
+        "email": email, "full_name": "Billing QA", "password": "correct-horse-battery"
+    }))
+    assert created.status_code == 201
+    return {"Authorization": "Bearer " + created.json()["access_token"]}
+
+
+def stripe_signature(payload: bytes, secret: str, timestamp: int) -> str:
+    signed = str(timestamp).encode() + b"." + payload
+    digest = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    return f"t={timestamp},v1={digest}"
+
+
+def test_checkout_fails_closed_without_stripe_configuration(monkeypatch):
+    for key in ("STRIPE_SECRET_KEY", "STRIPE_AUDIO_CREDIT_PRICE_ID", "STRIPE_WEBHOOK_SECRET"):
+        monkeypatch.delenv(key, raising=False)
+    headers = auth()
+    response = asyncio.run(req("POST", "/api/v1/billing/checkout", headers=headers, json={}))
+    assert response.status_code == 503
+    assert "not configured" in response.json()["detail"]
+
+
+def test_verified_stripe_webhook_grants_credits_once(monkeypatch):
+    secret = "phase10-test-webhook-secret"
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", secret)
+    headers = auth()
+    user = asyncio.run(req("GET", "/api/v1/auth/me", headers=headers)).json()
+    event = {
+        "id": "evt_phase10_" + uuid.uuid4().hex,
+        "type": "checkout.session.completed",
+        "data": {"object": {
+            "id": "cs_phase10_test",
+            "payment_status": "paid",
+            "payment_intent": "pi_phase10_test",
+            "metadata": {"user_id": str(user["id"]), "credit_seconds": "1800"}
+        }}
+    }
+    payload = json.dumps(event,separators=(",",":")).encode()
+    timestamp = int(time.time())
+    signature = stripe_signature(payload,secret,timestamp)
+    first = asyncio.run(req("POST","/api/v1/webhooks/stripe",content=payload,headers={"Stripe-Signature":signature,"Content-Type":"application/json"}))
+    second = asyncio.run(req("POST","/api/v1/webhooks/stripe",content=payload,headers={"Stripe-Signature":signature,"Content-Type":"application/json"}))
+    balance = asyncio.run(req("GET","/api/v1/billing/credits",headers=headers))
+    assert first.status_code == 200 and first.json()["processed"] is True
+    assert second.status_code == 200 and second.json()["duplicate"] is True
+    assert balance.json()["personal_credit_seconds"] == 1800
+
+
+def test_stripe_webhook_rejects_invalid_signature(monkeypatch):
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET","phase10-secret")
+    payload=b'{"id":"evt_invalid","type":"checkout.session.completed","data":{"object":{}}}'
+    response=asyncio.run(req("POST","/api/v1/webhooks/stripe",content=payload,headers={"Stripe-Signature":"t=1,v1=bad","Content-Type":"application/json"}))
+    assert response.status_code == 400
