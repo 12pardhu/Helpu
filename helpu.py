@@ -1423,19 +1423,22 @@ def share_session_with_team(team_id:int,session_id:int,role:str="viewer",u:User=
 
 @app.get("/api/v1/teams/{team_id}/sessions/{session_id}")
 def read_team_session(team_id:int,session_id:int,u:User=Depends(current),s:Session=Depends(db)):
- if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
+ membership=active_team_membership(team_id,u.id,s)
+ if not membership: raise HTTPException(404,"Team not found.")
  access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
  if not access: raise HTTPException(404,"Shared team session not found.")
  sess=s.get(CopilotSession,session_id)
  if not sess: raise HTTPException(404,"Session not found.")
  messages=s.scalars(select(Message).where(Message.session_id==session_id).order_by(Message.id)).all()
- return {"team_id":team_id,"session_id":session_id,"title":sess.title,"session_type":sess.kind,"role":access.role,"messages":[{"id":m.id,"role":m.role,"content":m.content,"created_at":m.created.isoformat()} for m in messages],"read_only":access.role=="viewer"}
+ effective_role="viewer" if membership.role=="viewer" else access.role
+ return {"team_id":team_id,"session_id":session_id,"title":sess.title,"session_type":sess.kind,"role":effective_role,"messages":[{"id":m.id,"role":m.role,"content":m.content,"created_at":m.created.isoformat()} for m in messages],"read_only":effective_role=="viewer"}
 
 @app.get("/api/v1/teams/{team_id}/sessions")
 def list_team_sessions(team_id:int,u:User=Depends(current),s:Session=Depends(db)):
- if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
+ membership=active_team_membership(team_id,u.id,s)
+ if not membership: raise HTTPException(404,"Team not found.")
  rows=s.execute(select(CopilotSession,TeamSessionAccess).join(TeamSessionAccess,TeamSessionAccess.session_id==CopilotSession.id).where(TeamSessionAccess.team_id==team_id).order_by(CopilotSession.created.desc())).all()
- return [{"id":sess.id,"title":sess.title,"session_type":sess.kind,"role":access.role,"created_at":sess.created.isoformat()} for sess,access in rows]
+ return [{"id":sess.id,"title":sess.title,"session_type":sess.kind,"role":"viewer" if membership.role=="viewer" else access.role,"created_at":sess.created.isoformat()} for sess,access in rows]
 
 @app.get("/api/v1/teams/{team_id}/sessions/{session_id}/events")
 def list_team_session_events(team_id:int,session_id:int,after_id:int=0,u:User=Depends(current),s:Session=Depends(db)):
