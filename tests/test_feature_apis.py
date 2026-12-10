@@ -371,3 +371,99 @@ def test_ai_retrieval_uses_only_the_selected_knowledge_collection(monkeypatch):
     assert answer.status_code==200
     assert "orchid.txt" in captured["system"]
     assert "cedar.txt" not in captured["system"]
+
+
+
+def test_meeting_intelligence_persists_review_decisions_and_action_status(monkeypatch):
+    import json
+    import helpu
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    structured = {
+        "executive_summary": "The team agreed to release the API on Friday.",
+        "key_points": ["API release is planned for Friday."],
+        "decisions": ["Release the API on Friday."],
+        "action_items": [
+            {"task": "Prepare the release checklist", "owner": "Maya", "due_date": "Thursday", "source_quote": "Maya will prepare the release checklist by Thursday."},
+            {"task": "Confirm production monitoring", "owner": "Unassigned", "due_date": "Not specified", "source_quote": "We still need to confirm production monitoring."}
+        ],
+        "risks": ["Production monitoring is not yet confirmed."],
+        "open_questions": ["Who will own production monitoring?"],
+        "follow_ups": ["Review monitoring coverage before release."]
+    }
+    async def fake_complete(provider, key, model, messages, base=None):
+        return {"answer": json.dumps(structured), "usage": {"prompt_tokens": 10, "completion_tokens": 20}, "model": "test-model", "provider": "openai"}
+    monkeypatch.setattr(helpu, "complete_chat", fake_complete)
+    import helpu
+    helpu._rate_buckets.clear()
+    owner = auth()
+    created = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Release planning", "session_type": "meeting"}))
+    sid = created.json()["id"]
+    transcript = "Maya will prepare the release checklist by Thursday. We agreed to release the API on Friday. We still need to confirm production monitoring."
+    analyzed = asyncio.run(req("POST", "/api/v1/meetings/summarize", headers=owner, json={"transcript": transcript, "session_id": sid}))
+    assert analyzed.status_code == 200
+    payload = analyzed.json()["analysis"]
+    assert payload["decisions"] == ["Release the API on Friday."]
+    assert len(payload["action_items"]) == 2
+    assert payload["action_items"][1]["owner"] == "Unassigned"
+    assert payload["action_items"][1]["due_date"] == "Not specified"
+
+    action_id = payload["action_items"][0]["id"]
+    updated = asyncio.run(req("PATCH", f"/api/v1/meetings/{sid}/actions/{action_id}", headers=owner, json={"status": "completed"}))
+    assert updated.status_code == 200 and updated.json()["status"] == "completed"
+    loaded = asyncio.run(req("GET", f"/api/v1/meetings/{sid}/intelligence", headers=owner))
+    assert loaded.status_code == 200
+    assert loaded.json()["action_items"][0]["status"] == "completed"
+
+    revised = asyncio.run(req("PATCH", f"/api/v1/meetings/{sid}/transcript", headers=owner, json={"transcript": transcript + " The team will review the checklist."}))
+    assert revised.status_code == 200
+    assert "review the checklist" in revised.json()["transcript"]
+
+
+def test_meeting_intelligence_is_private_and_action_updates_are_validated(monkeypatch):
+    import json
+    import helpu
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    async def fake_complete(provider, key, model, messages, base=None):
+        data = {"executive_summary": "Planning discussion.", "key_points": [], "decisions": [], "action_items": [{"task": "Send the agenda", "owner": "Sam", "due_date": "Monday", "source_quote": "Sam will send the agenda Monday."}], "risks": [], "open_questions": [], "follow_ups": []}
+        return {"answer": json.dumps(data), "usage": {}, "model": "test-model", "provider": "openai"}
+    monkeypatch.setattr(helpu, "complete_chat", fake_complete)
+    import helpu
+    helpu._rate_buckets.clear()
+    owner, other = auth(), auth()
+    created = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Private meeting", "session_type": "meeting"}))
+    sid = created.json()["id"]
+    analyzed = asyncio.run(req("POST", "/api/v1/meetings/summarize", headers=owner, json={"transcript": "Sam will send the agenda Monday. We will meet again.", "session_id": sid}))
+    action_id = analyzed.json()["analysis"]["action_items"][0]["id"]
+    assert asyncio.run(req("GET", f"/api/v1/meetings/{sid}/intelligence", headers=other)).status_code == 404
+    assert asyncio.run(req("PATCH", f"/api/v1/meetings/{sid}/actions/{action_id}", headers=other, json={"status": "completed"})).status_code == 404
+    invalid = asyncio.run(req("PATCH", f"/api/v1/meetings/{sid}/actions/{action_id}", headers=owner, json={"status": "cancelled"}))
+    assert invalid.status_code == 422
+
+
+
+def test_meeting_intelligence_respects_transcript_saving_preference(monkeypatch):
+    import json
+    import helpu
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    async def fake_complete(provider, key, model, messages, base=None):
+        data = {"executive_summary": "The team reviewed the launch.", "key_points": [], "decisions": [], "action_items": [], "risks": [], "open_questions": [], "follow_ups": []}
+        return {"answer": json.dumps(data), "usage": {}, "model": "test-model", "provider": "openai"}
+    monkeypatch.setattr(helpu, "complete_chat", fake_complete)
+    import helpu
+    helpu._rate_buckets.clear()
+    owner = auth()
+    saved = asyncio.run(req("PUT", "/api/v1/settings", headers=owner, json={"preferences": {"save_transcripts": False}}))
+    assert saved.status_code == 200
+    created = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Private transcript", "session_type": "meeting"}))
+    sid = created.json()["id"]
+    analyzed = asyncio.run(req("POST", "/api/v1/meetings/summarize", headers=owner, json={"transcript": "The team reviewed the launch plan and agreed to meet next week.", "session_id": sid}))
+    assert analyzed.status_code == 200
+    loaded = asyncio.run(req("GET", f"/api/v1/meetings/{sid}/intelligence", headers=owner))
+    assert loaded.status_code == 200
+    assert loaded.json()["transcript"] == ""
+    exported = asyncio.run(req("GET", f"/api/v1/meetings/{sid}/export", headers=owner))
+    assert exported.status_code == 200
+    assert "Reviewed Transcript" not in exported.json()["markdown"]

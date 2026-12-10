@@ -12,6 +12,8 @@ type DocumentItem = { id:number; filename:string; characters:number; collection_
 type CollectionItem = { id:number; name:string; description:string; document_count:number };
 type Resume = { id:number; filename:string; extracted:Record<string,unknown> };
 type Message = { role:string; content:string };
+type MeetingAction = { id:number; task:string; owner:string; due_date:string; status:"pending"|"in_progress"|"completed"; source_quote:string };
+type MeetingIntelligence = { session_id:number; transcript:string; executive_summary:string; key_points:string[]; decisions:string[]; risks:string[]; open_questions:string[]; follow_ups:string[]; action_items:MeetingAction[] };
 type Tab = "copilot"|"knowledge"|"resumes"|"history"|"analytics"|"settings"|"plans"|"admin";
 const API = (import.meta as any).env?.VITE_API_BASE || "/api/v1";
 
@@ -84,6 +86,8 @@ export default function App() {
   const [sessionSearch,setSessionSearch]=useState("");
   const [sessionFilter,setSessionFilter]=useState("");
   const [messages,setMessages]=useState<Message[]>([]);
+  const [meetingInsight,setMeetingInsight]=useState<MeetingIntelligence|null>(null);
+  const [meetingTranscript,setMeetingTranscript]=useState("");
   const [prompt,setPrompt]=useState("");
   const [answer,setAnswer]=useState("");
   const [answerSources,setAnswerSources]=useState<any[]>([]);
@@ -176,10 +180,15 @@ export default function App() {
   }
   async function createSession(kind=sessionType) {
     const s=await api<Session>("/sessions",{method:"POST",body:JSON.stringify({title:"New "+kind+" session",session_type:kind})});
-    setSessionId(s.id);setSessionType(kind);setMode(kind);setMessages([]);setSessions(old=>[s,...old]);return s.id;
+    setSessionId(s.id);setSessionType(kind);setMode(kind);setMessages([]);setMeetingInsight(null);setMeetingTranscript("");setSessions(old=>[s,...old]);return s.id;
   }
   async function openSession(id:number) {
-    const s=await api<any>("/sessions/"+id);setSessionId(id);setSessionType(s.session_type||"interview");setMessages(s.messages||[]);setAnswer("");
+    const s=await api<any>("/sessions/"+id);setSessionId(id);setSessionType(s.session_type||"interview");setMode(s.session_type||"interview");setMessages(s.messages||[]);setAnswer("");
+    setMeetingInsight(null);setMeetingTranscript("");
+    if(s.session_type==="meeting") {
+      try { const insight=await api<MeetingIntelligence>("/meetings/"+id+"/intelligence");setMeetingInsight(insight);setMeetingTranscript(insight.transcript||""); }
+      catch(e:any) { if(!String(e.message).includes("not been analyzed")) setError(e.message); }
+    }
     setTab("copilot");
   }
   async function deleteSession(id:number) {
@@ -269,14 +278,22 @@ export default function App() {
     } catch(e:any){setError(e.message)}
   }
 
-  async function summarizeMeeting() {
-    if(prompt.trim().length<20){setError("Add at least 20 characters of meeting transcript.");return}
-    setBusy(true);setAnswer("");
+  async function summarizeMeeting(transcriptOverride?:string) {
+    const transcript=(transcriptOverride??prompt).trim();
+    if(transcript.length<20){setError("Add at least 20 characters of meeting transcript.");return}
+    setBusy(true);setAnswer("");setError("");
     try {
-      const id=await createSession("meeting");
-      const result=await api("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript:prompt,session_id:id})});
-      setAnswer(result.summary);setPrompt("");await refreshSessions();
+      const id=sessionId&&sessionType==="meeting"?sessionId:await createSession("meeting");
+      const result=await api<{summary:string;analysis:MeetingIntelligence}>("/meetings/summarize",{method:"POST",body:JSON.stringify({transcript,session_id:id})});
+      setMeetingInsight(result.analysis);setMeetingTranscript(transcript);setAnswer("");setPrompt("");await refreshSessions();setStatus("Meeting intelligence saved. Review decisions and track follow-ups below.");
     } catch(e:any){setError(e.message)} finally{setBusy(false)}
+  }
+  async function updateMeetingAction(actionId:number,status:"pending"|"in_progress"|"completed") {
+    if(!sessionId)return;
+    try {
+      const updated=await api<MeetingAction>("/meetings/"+sessionId+"/actions/"+actionId,{method:"PATCH",body:JSON.stringify({status})});
+      setMeetingInsight(old=>old?{...old,action_items:old.action_items.map(item=>item.id===actionId?{...item,...updated}:item)}:old);
+    } catch(e:any){setError(e.message)}
   }
   async function uploadDocument(file?:File) {
     if(!file)return;setBusy(true);setError("");
@@ -515,7 +532,7 @@ export default function App() {
       </section>}
       {tab==="copilot"&&<div className="copilot-grid interview-room">
         <section className="panel chat-panel">
-          <div className="panel-head"><div><span className="eyebrow">LIVE INTERVIEW COACH</span><h3>Interview answer desk</h3></div><button className="icon-btn" onClick={()=>createSession(mode)} title="New session"><Plus size={17}/></button></div>
+          <div className="panel-head"><div><span className="eyebrow">{mode==="meeting"?"MEETING INTELLIGENCE":"LIVE INTERVIEW COACH"}</span><h3>{mode==="meeting"?"Meeting workspace":"Interview answer desk"}</h3></div><button className="icon-btn" onClick={()=>createSession(mode)} title="New session"><Plus size={17}/></button></div>
           <div className="controls-row"><label>Knowledge collection<select value={activeCollectionId} onChange={e=>chooseCollection(e.target.value)}><option value="">No collection selected</option><option value="__unassigned__">Unassigned documents</option>{collections.map(group=><option key={group.id} value={group.id}>{group.name} ({group.document_count})</option>)}</select></label>
             <label>Mode<select value={mode} onChange={e=>setMode(e.target.value)}><option value="interview">Interview copilot</option><option value="meeting">Meeting copilot</option><option value="coding">Coding assistant</option><option value="document">Document assistant</option><option value="general">General assistant</option></select></label>
             <label>Delivery style<select value={style} onChange={e=>setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="star">STAR method</option><option value="detailed">Detailed</option><option value="step-by-step">Step by step</option><option value="technical">Technical deep dive</option></select></label>
@@ -523,7 +540,7 @@ export default function App() {
           </div>
           {messages.length>0&&<div className="message-history">{messages.slice(-8).map((m,i)=><div key={i} className={"message "+m.role}><b>{m.role==="user"?"You":"HELPU"}</b><p>{m.content}</p></div>)}</div>}
           <div className="prompt-area interview-composer">
-            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"/>
+            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={mode==="meeting"?"Paste or review the meeting transcript. HELPU will extract decisions, risks and trackable actions…":"Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"}/>
             <div className="prompt-tools">
               <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>
               <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
@@ -532,9 +549,19 @@ export default function App() {
               <div className="doc-select"><span>Use as interview context:</span>{activeCollectionId?<label><input type="checkbox" checked readOnly/>{activeCollectionId==="__unassigned__"?"All unassigned documents":collections.find(x=>String(x.id)===activeCollectionId)?.name+" · all documents"}</label>:documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
               <label className="resume-select">Resume<select value={resumeId||""} onChange={e=>setResumeId(e.target.value?Number(e.target.value):null)}><option value="">None selected</option>{resumes.map(r=><option key={r.id} value={r.id}>{r.filename}</option>)}</select></label>
             </div>
-            <div className="submit-row"><button className="secondary" onClick={summarizeMeeting} disabled={busy||prompt.trim().length<20}>Summarize meeting</button>{mode==="meeting"&&sessionId&&<button className="secondary" onClick={exportMeetingMinutes} disabled={busy}>Export minutes</button>}<button className="primary answer-submit" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Preparing answer…":"Prepare interview answer"}</button></div>
+            <div className="submit-row">{mode==="meeting"?<><button className="primary" onClick={()=>summarizeMeeting()} disabled={busy||prompt.trim().length<20}>{busy?"Analyzing…":"Analyze meeting"}</button>{sessionId&&sessionType==="meeting"&&<button className="secondary" onClick={exportMeetingMinutes} disabled={busy}>Export minutes</button>}</>:<button className="primary answer-submit" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Preparing answer…":"Prepare interview answer"}</button>}</div>
           </div>
-          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> YOUR SPOKEN ANSWER</div><p className="answer-hint">One question at a time · concise · ready to say aloud</p><div className="answer-content">{answer}</div>{answerSources.length>0&&<div className="answer-source-list"><span>GROUNDED IN</span>{answerSources.map((source:any,index:number)=><span className="answer-source" key={source.filename+index}><FileText size={12}/>{source.filename}{source.chunk? " · chunk "+source.chunk:""}</span>)}</div>}<div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy answer</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button></div></div>}
+          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> {mode==="meeting"?"MEETING SUMMARY":"YOUR SPOKEN ANSWER"}</div><p className="answer-hint">{mode==="meeting"?"Extracted from the reviewed transcript · verify owners and dates":"One question at a time · concise · ready to say aloud"}</p><div className="answer-content">{answer}</div>{answerSources.length>0&&<div className="answer-source-list"><span>GROUNDED IN</span>{answerSources.map((source:any,index:number)=><span className="answer-source" key={source.filename+index}><FileText size={12}/>{source.filename}{source.chunk? " · chunk "+source.chunk:""}</span>)}</div>}<div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy answer</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button></div></div>}
+          {meetingInsight&&mode==="meeting"&&<section className="panel page-panel meeting-intelligence-panel">
+            <div className="panel-head"><div><span className="eyebrow">REVIEWED MEETING RECORD</span><h3>Meeting intelligence</h3></div><button className="secondary" onClick={exportMeetingMinutes}>Export record</button></div>
+            <label>Review transcript<textarea rows={7} value={meetingTranscript} onChange={e=>setMeetingTranscript(e.target.value)}/></label>
+            <button className="secondary" onClick={()=>summarizeMeeting(meetingTranscript)} disabled={busy||meetingTranscript.trim().length<20}>Save edits & re-analyze</button>
+            <div className="meeting-summary"><h4>Executive summary</h4><p>{meetingInsight.executive_summary||"No summary extracted."}</p></div>
+            {([["Key discussion points",meetingInsight.key_points],["Decisions",meetingInsight.decisions],["Risks",meetingInsight.risks],["Open questions",meetingInsight.open_questions],["Follow-ups",meetingInsight.follow_ups]] as [string,string[]][]).map(([heading,items])=><div className="meeting-list-block" key={heading}><h4>{heading}</h4>{items.length?<ul>{items.map((item,index)=><li key={index}>{item}</li>)}</ul>:<p className="muted">None identified in the transcript.</p>}</div>)}
+            <div className="meeting-actions"><div className="panel-head"><h4>Action items ({meetingInsight.action_items.length})</h4><span className="muted">{meetingInsight.action_items.filter(x=>x.status==="completed").length} completed</span></div>
+              {meetingInsight.action_items.length?meetingInsight.action_items.map(item=><div className="meeting-action-row" key={item.id}><div><b>{item.task}</b><small>Owner: {item.owner} · Due: {item.due_date}</small>{item.source_quote&&<small className="muted">Source: {item.source_quote}</small>}</div><select aria-label={"Action status"} value={item.status} onChange={e=>updateMeetingAction(item.id,e.target.value as any)}><option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option></select></div>):<p className="muted">No action items were explicitly identified.</p>}
+            </div>
+          </section>}
           <div ref={answerEnd}/>
         </section>
         <aside className="side-stack">
@@ -543,7 +570,7 @@ export default function App() {
             ["Meeting notes","Summarize discussions and extract action items.","meeting"],
             ["Code review","Explain errors, debug and improve code.","coding"],
             ["Document Q&A","Ask questions grounded in your files.","document"]
-          ].map(([title,desc,m])=><button key={m} className="quick-item" onClick={()=>{setMode(m);setTab("copilot");setPrompt(m==="meeting"?"Summarize this meeting transcript and list decisions and action items: ":"")}}><div><b>{title}</b><small>{desc}</small></div><ChevronDown size={15}/></button>)}</section>
+          ].map(([title,desc,m])=><button key={m} className="quick-item" onClick={()=>{setMode(m);setTab("copilot");setPrompt("")}}><div><b>{title}</b><small>{desc}</small></div><ChevronDown size={15}/></button>)}</section>
           {pinnedAnswer&&<section className="panel mini-panel pinned-panel"><div className="panel-head"><h3><Pin size={14}/> Pinned response</h3><button className="text-btn" onClick={clearPinnedAnswer}>Clear</button></div><p>{pinnedAnswer}</p></section>}
           <section className="panel mini-panel"><div className="panel-head"><h3>Recent sessions</h3><button className="text-btn" onClick={()=>setTab("history")}>View all</button></div>{sessions.slice(0,5).map(s=><button className="recent-row" key={s.id} onClick={()=>openSession(s.id)}><span className="recent-dot"/><span>{s.title}</span><small>{s.session_type}</small></button>)}</section>
           <section className="panel mini-panel"><div className="panel-head"><h3>Knowledge base</h3><button className="text-btn" onClick={()=>setTab("knowledge")}>Manage</button></div><div className="stat-line"><b>{documents.length}</b><span>Documents uploaded</span></div><div className="stat-line"><b>{resumes.length}</b><span>Resumes analyzed</span></div></section>
