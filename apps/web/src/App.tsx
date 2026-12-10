@@ -91,6 +91,8 @@ export default function App() {
   const [prompt,setPrompt]=useState("");
   const [answer,setAnswer]=useState("");
   const [answerSources,setAnswerSources]=useState<any[]>([]);
+  const [followUpQuestions,setFollowUpQuestions]=useState<string[]>([]);
+  const [followUpBusy,setFollowUpBusy]=useState(false);
   const [mode,setMode]=useState("interview");
   const [style,setStyle]=useState("interview-ready");
   const [documents,setDocuments]=useState<DocumentItem[]>([]);
@@ -184,7 +186,7 @@ export default function App() {
   }
   async function openSession(id:number) {
     const s=await api<any>("/sessions/"+id);setSessionId(id);setSessionType(s.session_type||"interview");setMode(s.session_type||"interview");setMessages(s.messages||[]);setAnswer("");
-    setMeetingInsight(null);setMeetingTranscript("");
+    setMeetingInsight(null);setMeetingTranscript("");setFollowUpQuestions([]);setAnswerSources([]);
     if(s.session_type==="meeting") {
       try { const insight=await api<MeetingIntelligence>("/meetings/"+id+"/intelligence");setMeetingInsight(insight);setMeetingTranscript(insight.transcript||""); }
       catch(e:any) { if(!String(e.message).includes("not been analyzed")) setError(e.message); }
@@ -215,7 +217,7 @@ export default function App() {
       headers.set("Authorization","Bearer "+accessToken);
       r=await fetch(API+"/ai/stream",{method:"POST",headers,body:JSON.stringify(payload)});
     }
-    if(r.status===422) return (await api("/ai/ask",{method:"POST",body:JSON.stringify(payload)})).answer as string;
+    if(r.status===422) { const fallback=await api<{answer:string;sources:any[]}>("/ai/ask",{method:"POST",body:JSON.stringify(payload)});setAnswerSources(fallback.sources||[]);return fallback.answer; }
     if(!r.ok||!r.body){const d=await r.json().catch(()=>({}));throw new Error(readableError(d.detail??d.message,"AI stream failed ("+r.status+")"))}
     const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="",full="";
     while(true){
@@ -238,11 +240,32 @@ export default function App() {
     try {
       const active=sessionId&&sessionType===mode?sessionId:await createSession(mode);
       const result=await streamAnswer({prompt,mode,style,session_id:active,document_ids:activeCollectionId?[]:selectedDocs,collection_id:activeCollectionId&&activeCollectionId!=="__unassigned__"?Number(activeCollectionId):null,include_unassigned:activeCollectionId==="__unassigned__",resume_id:resumeId,assistant_id:activeAssistant||undefined});
-      setAnswer(result||"No response returned.");setPrompt("");
-      if(prefs.save_transcripts!==false) await openSession(active);
+      setAnswer(result||"No response returned.");setPrompt("");setFollowUpQuestions([]);
+      if(prefs.save_transcripts!==false) {
+        const saved=await api<any>("/sessions/"+active);
+        setMessages(saved.messages||[]);
+      }
       await refreshSessions();
     } catch(e:any){setError(e.message);setAnswer(e.message)} finally{setBusy(false)}
   }
+  async function generateFollowUps() {
+    if(!sessionId)return;
+    setFollowUpBusy(true);setError("");
+    try {
+      const result=await api<{questions:string[]}>("/ai/follow-ups",{method:"POST",body:JSON.stringify({
+        prompt:"Generate the next interviewer questions from my latest answer.",
+        mode:"interview",style,session_id:sessionId
+      })});
+      setFollowUpQuestions(result.questions||[]);
+    } catch(e:any) { setError(e.message); }
+    finally { setFollowUpBusy(false); }
+  }
+  function useFollowUp(question:string) {
+    setPrompt(question);
+    setFollowUpQuestions([]);
+    setStatus("Follow-up loaded. Review it and send when ready.");
+  }
+
   useEffect(()=>{
     const onKeyDown=(event:KeyboardEvent)=>{
       const modifier=event.ctrlKey||event.metaKey;
@@ -551,7 +574,7 @@ export default function App() {
             </div>
             <div className="submit-row">{mode==="meeting"?<><button className="primary" onClick={()=>summarizeMeeting()} disabled={busy||prompt.trim().length<20}>{busy?"Analyzing…":"Analyze meeting"}</button>{sessionId&&sessionType==="meeting"&&<button className="secondary" onClick={exportMeetingMinutes} disabled={busy}>Export minutes</button>}</>:<button className="primary answer-submit" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Preparing answer…":"Prepare interview answer"}</button>}</div>
           </div>
-          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> {mode==="meeting"?"MEETING SUMMARY":"YOUR SPOKEN ANSWER"}</div><p className="answer-hint">{mode==="meeting"?"Extracted from the reviewed transcript · verify owners and dates":"One question at a time · concise · ready to say aloud"}</p><div className="answer-content">{answer}</div>{answerSources.length>0&&<div className="answer-source-list"><span>GROUNDED IN</span>{answerSources.map((source:any,index:number)=><span className="answer-source" key={source.filename+index}><FileText size={12}/>{source.filename}{source.chunk? " · chunk "+source.chunk:""}</span>)}</div>}<div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy answer</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button></div></div>}
+          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> {mode==="meeting"?"MEETING SUMMARY":"YOUR SPOKEN ANSWER"}</div><p className="answer-hint">{mode==="meeting"?"Extracted from the reviewed transcript · verify owners and dates":"One question at a time · concise · ready to say aloud"}</p><div className="answer-content">{answer}</div>{answerSources.length>0&&<div className="answer-source-list"><span>GROUNDED IN</span>{answerSources.map((source:any,index:number)=><span className="answer-source" key={source.filename+index}><FileText size={12}/>{source.filename}{source.chunk? " · chunk "+source.chunk:""}</span>)}</div>}<div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy answer</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button>{mode==="interview"&&prefs.save_transcripts!==false&&sessionId&&<button className="secondary" onClick={generateFollowUps} disabled={followUpBusy}>{followUpBusy?"Thinking of follow-ups…":"Suggest follow-up questions"}</button>}</div>{followUpQuestions.length>0&&<div className="answer-actions follow-up-questions"><span className="muted">NEXT INTERVIEW QUESTIONS</span>{followUpQuestions.map((question,index)=><button className="secondary" key={index} onClick={()=>useFollowUp(question)}>{question}</button>)}</div>}</div>}
           {meetingInsight&&mode==="meeting"&&<section className="panel page-panel meeting-intelligence-panel">
             <div className="panel-head"><div><span className="eyebrow">REVIEWED MEETING RECORD</span><h3>Meeting intelligence</h3></div><button className="secondary" onClick={exportMeetingMinutes}>Export record</button></div>
             <label>Review transcript<textarea rows={7} value={meetingTranscript} onChange={e=>setMeetingTranscript(e.target.value)}/></label>

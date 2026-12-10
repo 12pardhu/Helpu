@@ -16,6 +16,10 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("interview");
   const [prompt, setPrompt] = useState("");
   const [answer, setAnswer] = useState("");
+  const [answerSources, setAnswerSources] = useState<any[]>([]);
+  const [style, setStyle] = useState("interview-ready");
+  const [followUpQuestions, setFollowUpQuestions] = useState<string[]>([]);
+  const [followUpBusy, setFollowUpBusy] = useState(false);
   const [status, setStatus] = useState("Audio and screen capture are off.");
   const [busy, setBusy] = useState(false);
   const [loggedInEmail, setLoggedInEmail] = useState("");
@@ -85,7 +89,7 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = window.helpuDesktop.onAuthCleared(() => {
       if (liveMode) void stopLiveCapture(); else void stopCapture(false);
-      setToken(null); setRefreshToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
+      setToken(null); setRefreshToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer(""); setAnswerSources([]); setFollowUpQuestions([]);
       setStatus("Signed out from the shared desktop session.");
     });
     return unsubscribe;
@@ -133,6 +137,7 @@ export default function App() {
     }
     if (response.status === 422) {
       const result = await api("/ai/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      setAnswerSources(result.sources || []);
       return result.answer;
     }
     if (!response.ok || !response.body) {
@@ -156,6 +161,7 @@ export default function App() {
         if (value === "[DONE]") continue;
         const item = JSON.parse(value);
         if (item.error) throw new Error(item.error);
+        if (item.sources) setAnswerSources(item.sources);
         if (item.delta) { full += item.delta; setAnswer(full); }
       }
     }
@@ -166,10 +172,23 @@ export default function App() {
     setBusy(true); setAnswer("");
     try {
       const activeId = sessionId || await createSession();
-      const text = await streamAsk({ prompt, mode, style: "interview-ready", session_id: activeId });
+      setFollowUpQuestions([]); setAnswerSources([]);
+      const text = await streamAsk({ prompt, mode, style, session_id: activeId });
       setAnswer(text || "No response was returned."); setPrompt(""); setStatus("Response generated.");
     } catch (error) { setAnswer((error as Error).message); }
     finally { setBusy(false); }
+  }
+  async function generateFollowUps() {
+    if (sessionId === null) return;
+    setFollowUpBusy(true);
+    try {
+      const result = await api("/ai/follow-ups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        prompt: "Generate the next interviewer questions from my latest answer.", mode: "interview", style, session_id: sessionId
+      }) });
+      setFollowUpQuestions(result.questions || []);
+      setStatus("Three follow-up questions are ready.");
+    } catch (error) { setStatus((error as Error).message); }
+    finally { setFollowUpBusy(false); }
   }
   async function refreshAudioDevices() {
     try {
@@ -341,7 +360,7 @@ export default function App() {
     {sessionId !== null && <div className="shared-session"><span className="status-dot"/> Shared session #{sessionId} · {mode}</div>}
     <section className="welcome"><div className="eyebrow">PRIVATE AI WORKSPACE</div><h1>{isFloating ? "Stay in your flow." : "Think clearly. Communicate confidently."}</h1><p>{loggedInEmail}</p></section>
     <section className="control-card">
-      <div className="mode-row"><label>Copilot mode<select value={mode} onChange={e => { const nextMode = e.target.value as Mode; setMode(nextMode); if (sessionId !== null) void window.helpuDesktop.setActiveSession({ sessionId, mode: nextMode }); }}><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select></label><label className="auto-toggle"><input type="checkbox" checked={autoSuggest} onChange={e => { setAutoSuggest(e.target.checked); autoSuggestRef.current = e.target.checked; }}/> Auto-suggest detected questions</label><button className="secondary" onClick={() => { void createSession(); }}>New session</button></div>
+      <div className="mode-row"><label>Copilot mode<select value={mode} onChange={e => { const nextMode = e.target.value as Mode; setMode(nextMode); if (sessionId !== null) void window.helpuDesktop.setActiveSession({ sessionId, mode: nextMode }); }}><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select></label><label>Answer style<select value={style} onChange={e => setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="star">STAR method</option><option value="detailed">Detailed</option><option value="technical">Technical</option></select></label><label className="auto-toggle"><input type="checkbox" checked={autoSuggest} onChange={e => { setAutoSuggest(e.target.checked); autoSuggestRef.current = e.target.checked; }}/> Auto-suggest detected questions</label><button className="secondary" onClick={() => { void createSession(); }}>New session</button></div>
       <div className="audio-device-row"><label>Microphone input<select value={audioDeviceId} onChange={e => setAudioDeviceId(e.target.value)}><option value="">System default</option>{audioDevices.map((device,index)=><option key={device.deviceId || index} value={device.deviceId}>{device.label || "Microphone " + (index+1)}</option>)}</select></label><button className="secondary" onClick={refreshAudioDevices}>Find devices</button></div><div className="capture-row">
         <button className={recording ? "danger" : "secondary"} disabled={busy} onClick={() => recording ? (liveMode ? stopLiveCapture() : stopCapture(true)) : startCapture("microphone")}>{recording ? <Square size={15}/> : <Mic size={15}/>} {recording ? (liveMode ? "Stop live capture" : "Stop & transcribe") : "Microphone"}</button>
         <button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("microphone")}><AudioLines size={15}/> Live microphone</button><button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("system")}><AudioLines size={15}/> Live system audio</button>
@@ -351,7 +370,7 @@ export default function App() {
       <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Ask HELPU, paste an interview question, or describe a technical problem…"/>
       <div className="submit-row"><span className="hint">Your audio and screenshots are processed only after you initiate capture.</span><div className="row-actions"><button className="secondary" disabled={busy || !prompt.trim()} onClick={summarizeMeeting}>Summarize meeting</button><button className="primary" disabled={busy || !prompt.trim()} onClick={ask}><Send size={15}/>{busy ? "Working…" : "Generate answer"}</button></div></div>
     </section>
-    {answer && <section className="answer-card"><div className="answer-heading"><h2><Bot size={17}/> HELPU response</h2><button className="icon-button" onClick={copyAnswer} title="Copy response">{copied ? <Check size={16}/> : <Copy size={16}/>}</button></div><div className="answer-text">{answer}</div></section>}
+    {answer && <section className="answer-card"><div className="answer-heading"><h2><Bot size={17}/> HELPU response</h2><button className="icon-button" onClick={copyAnswer} title="Copy response">{copied ? <Check size={16}/> : <Copy size={16}/>}</button></div><div className="answer-text">{answer}</div>{answerSources.length>0&&<div className="status">Sources: {answerSources.map((source:any,index:number)=><span key={source.filename+index}>{source.filename}{source.chunk?" · chunk "+source.chunk:""}{index<answerSources.length-1?" · ":""}</span>)}</div>}{mode==="interview"&&<div className="row-actions"><button className="secondary" disabled={followUpBusy||!sessionId} onClick={generateFollowUps}>{followUpBusy?"Generating…":"Suggest follow-ups"}</button>{followUpQuestions.map((question,index)=><button className="secondary" key={index} onClick={()=>{setPrompt(question);setFollowUpQuestions([]);setStatus("Follow-up loaded. Review and send when ready.");}}>{question}</button>)}</div>}</section>}
     <footer><ShieldCheck size={14}/> Capture indicators remain visible. Stop capture at any time. <span>Windows · {window.helpuDesktop.platform}</span></footer>
   </main>;
 }
