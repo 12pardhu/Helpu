@@ -18,3 +18,12 @@ def test_invalid_audio_allowance_uses_safe_default_and_negative_is_clamped():
 def test_remaining_audio_allowance_never_goes_below_zero():
     assert remaining_allowance_seconds(1800, 500) == 1300
     assert remaining_allowance_seconds(1800, 2000) == 0
+
+
+
+def test_ai_request_allowance_has_plan_defaults_and_configuration():
+    from helpu_services.usage import ai_request_allowance, remaining_requests
+    assert ai_request_allowance("free", {}) == 100
+    assert ai_request_allowance("pro", {"PRO_MONTHLY_AI_REQUESTS": "500"}) == 500
+    assert remaining_requests(100, 30) == 70
+    assert remaining_requests(100, 120) == 0
