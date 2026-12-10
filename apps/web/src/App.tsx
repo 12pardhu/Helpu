@@ -361,27 +361,27 @@ export default function App() {
         </div>
         <button className="setup-dismiss" onClick={()=>{setShowSetup(false);localStorage.setItem("helpu_setup_dismissed","1");}}>Dismiss</button>
       </section>}
-      {tab==="copilot"&&<div className="copilot-grid">
+      {tab==="copilot"&&<div className="copilot-grid interview-room">
         <section className="panel chat-panel">
-          <div className="panel-head"><div><span className="eyebrow">AI ASSISTANT</span><h3>Let's work through it.</h3></div><button className="icon-btn" onClick={()=>createSession(mode)} title="New session"><Plus size={17}/></button></div>
+          <div className="panel-head"><div><span className="eyebrow">LIVE INTERVIEW COACH</span><h3>Interview answer desk</h3></div><button className="icon-btn" onClick={()=>createSession(mode)} title="New session"><Plus size={17}/></button></div>
           <div className="controls-row">
             <label>Mode<select value={mode} onChange={e=>setMode(e.target.value)}><option value="interview">Interview copilot</option><option value="meeting">Meeting copilot</option><option value="coding">Coding assistant</option><option value="document">Document assistant</option><option value="general">General assistant</option></select></label>
-            <label>Answer style<select value={style} onChange={e=>setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="star">STAR method</option><option value="detailed">Detailed</option><option value="step-by-step">Step by step</option><option value="technical">Technical deep dive</option></select></label>
+            <label>Delivery style<select value={style} onChange={e=>setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="star">STAR method</option><option value="detailed">Detailed</option><option value="step-by-step">Step by step</option><option value="technical">Technical deep dive</option></select></label>
           </div>
           {messages.length>0&&<div className="message-history">{messages.slice(-8).map((m,i)=><div key={i} className={"message "+m.role}><b>{m.role==="user"?"You":"HELPU"}</b><p>{m.content}</p></div>)}</div>}
-          <div className="prompt-area">
-            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Ask a question, paste a meeting transcript, describe a bug, or share a technical challenge…"/>
+          <div className="prompt-area interview-composer">
+            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"/>
             <div className="prompt-tools">
               <span><Check size={13}/> User-controlled capture · Private sessions</span>
               <div><button className="secondary" onClick={()=>startAudio(false)} disabled={recording}><Mic size={15}/> Mic</button><button className="secondary" onClick={()=>startAudio(true)} disabled={recording}><Headphones size={15}/> System audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{recording&&<button className="danger" onClick={stopAudio}>Stop capture</button>}</div>
             </div>
             <div className="prompt-tools">
-              <div className="doc-select"><span>Ground answers in:</span>{documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
+              <div className="doc-select"><span>Use as interview context:</span>{documents.slice(0,5).map(d=><label key={d.id}><input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={()=>toggleDoc(d.id)}/>{d.filename}</label>)}</div>
               <label className="resume-select">Resume<select value={resumeId||""} onChange={e=>setResumeId(e.target.value?Number(e.target.value):null)}><option value="">None selected</option>{resumes.map(r=><option key={r.id} value={r.id}>{r.filename}</option>)}</select></label>
             </div>
-            <div className="submit-row"><button className="secondary" onClick={summarizeMeeting} disabled={busy||prompt.trim().length<20}>Summarize meeting</button><button className="primary" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Generating…":"Generate answer"}</button></div>
+            <div className="submit-row"><button className="secondary" onClick={summarizeMeeting} disabled={busy||prompt.trim().length<20}>Summarize meeting</button><button className="primary answer-submit" onClick={ask} disabled={busy||!prompt.trim()}><Send size={16}/>{busy?"Preparing answer…":"Prepare interview answer"}</button></div>
           </div>
-          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> HELPU RESPONSE</div><div className="answer-content">{answer}</div>{answerSources.length>0&&<div className="answer-source-list"><span>GROUNDED IN</span>{answerSources.map((source:any,index:number)=><span className="answer-source" key={source.filename+index}><FileText size={12}/>{source.filename}{source.chunk? " · chunk "+source.chunk:""}</span>)}</div>}<div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy response</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button></div></div>}
+          {answer&&<div className="answer-box"><div className="answer-label"><Sparkles size={15}/> YOUR SPOKEN ANSWER</div><p className="answer-hint">One question at a time · concise · ready to say aloud</p><div className="answer-content">{answer}</div>{answerSources.length>0&&<div className="answer-source-list"><span>GROUNDED IN</span>{answerSources.map((source:any,index:number)=><span className="answer-source" key={source.filename+index}><FileText size={12}/>{source.filename}{source.chunk? " · chunk "+source.chunk:""}</span>)}</div>}<div className="answer-actions"><button className="secondary" onClick={()=>navigator.clipboard.writeText(answer)}>Copy answer</button><button className="secondary" onClick={pinCurrentAnswer}>Pin response</button></div></div>}
           <div ref={answerEnd}/>
         </section>
         <aside className="side-stack">
