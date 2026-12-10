@@ -1675,7 +1675,8 @@ def detect_question(payload:dict,u:User=Depends(current)):
  return classify_question(text,payload.get("context",""))
 
 @app.post("/api/v1/transcription/transcribe")
-async def transcribe_audio(file:UploadFile=File(...),u:User=Depends(current)):
+async def transcribe_audio(file:UploadFile=File(...),u:User=Depends(current),s:Session=Depends(db)):
+ enforce_ai_quota(u,s)
  raw=await file.read()
  if not raw or len(raw)>20*1024*1024: raise HTTPException(413,"Audio must be between 1 byte and 20 MB")
  provider=os.getenv("TRANSCRIPTION_PROVIDER","openai").lower()
@@ -1688,11 +1689,13 @@ async def transcribe_audio(file:UploadFile=File(...),u:User=Depends(current)):
     response=await client.post(url,headers={"Authorization":"Token "+key,"Content-Type":file.content_type or "audio/webm"},content=raw)
     response.raise_for_status(); data=response.json()
     transcript=data["results"]["channels"][0]["alternatives"][0]["transcript"]
+    s.add(UsageRecord(user_id=u.id,category="audio_transcription",model=os.getenv("DEEPGRAM_MODEL","nova-2"),input_tokens=0,output_tokens=0));s.commit()
     return {"text":transcript,"provider":"deepgram","stored":False}
    if provider not in ("openai","openai-compatible"): raise HTTPException(422,"Unsupported TRANSCRIPTION_PROVIDER")
    base=os.getenv("TRANSCRIPTION_BASE_URL",os.getenv("OPENAI_BASE_URL","https://api.openai.com/v1")).rstrip("/")
    response=await client.post(base+"/audio/transcriptions",headers={"Authorization":"Bearer "+key},data={"model":os.getenv("TRANSCRIPTION_MODEL","whisper-1")},files={"file":(Path(file.filename or "audio.webm").name,raw,file.content_type or "audio/webm")})
    response.raise_for_status()
+   s.add(UsageRecord(user_id=u.id,category="audio_transcription",model=os.getenv("TRANSCRIPTION_MODEL","whisper-1"),input_tokens=0,output_tokens=0));s.commit()
    return {"text":response.json().get("text",""),"provider":provider,"stored":False}
  except HTTPException: raise
  except httpx.HTTPStatusError as e: raise HTTPException(502,"Speech provider error: "+str(e.response.status_code))
