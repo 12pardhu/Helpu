@@ -1728,8 +1728,18 @@ async def transcribe_audio(file:UploadFile=File(...),u:User=Depends(current),s:S
  except Exception: raise HTTPException(502,"Speech-to-text request failed")
 
 @app.post("/api/v1/screen/analyze")
-async def analyze_screen(file:UploadFile=File(...),question:str=Form("Explain what is visible."),u:User=Depends(current),s:Session=Depends(db)):
+async def analyze_screen(file:UploadFile=File(...),question:str=Form("Explain what is visible."),session_id:int|None=Form(None),team_id:int|None=Form(None),continuous:bool=Form(False),u:User=Depends(current),s:Session=Depends(db)):
  enforce_ai_quota(u,s)
+ sess=accessible_session(session_id,u,s,team_id,write=not continuous) if session_id else None
+ if session_id and not sess: raise HTTPException(404,"Session not found or access denied.")
+ history=[]
+ if sess:
+  history=[{"role":m.role,"content":m.content} for m in sorted(sess.messages,key=lambda m:m.id)[-6:]]
+ if team_id is not None:
+  if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
+  if sess:
+   notes=s.scalars(select(TeamSessionEvent).where(TeamSessionEvent.team_id==team_id,TeamSessionEvent.session_id==sess.id,TeamSessionEvent.event_type.in_(["message","note"])).order_by(TeamSessionEvent.id.desc()).limit(4)).all()
+   history.extend([{"role":"user","content":"Team note: "+str(json.loads(row.payload).get("content",""))} for row in reversed(notes)])
  raw=await file.read()
  if not raw or len(raw)>8*1024*1024: raise HTTPException(413,"Image must be between 1 byte and 8 MB")
  mime=file.content_type or "image/png"
@@ -1741,12 +1751,25 @@ async def analyze_screen(file:UploadFile=File(...),question:str=Form("Explain wh
  model=os.getenv("VISION_MODEL","gpt-4o-mini")
  try:
   async with httpx.AsyncClient(timeout=90) as client:
-   response=await client.post(base+"/chat/completions",headers={"Authorization":"Bearer "+key},json={"model":model,"messages":[{"role":"system","content":"Analyze only the supplied user-authorized screenshot. First transcribe readable visible text as accurately as possible (OCR), then summarize the screen, explain visible errors/code/UI, and suggest next steps. Mark uncertain text as uncertain. Do not infer hidden information. Protect sensitive information and distinguish visible facts from uncertainty."},{"role":"user","content":[{"type":"text","text":question[:2000]},{"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+encoded}}]}],"temperature":0.2})
+   response=await client.post(base+"/chat/completions",headers={"Authorization":"Bearer "+key},json={"model":model,"messages":[{"role":"system","content":"Analyze only the supplied user-authorized screenshot. First transcribe readable visible text as accurately as possible (OCR), then summarize the screen, explain visible errors/code/UI, and suggest next steps. Mark uncertain text as uncertain. Do not infer hidden information. Protect sensitive information and distinguish visible facts from uncertainty."},{"role":"user","content":[{"type":"text","text":(question[:2000]+("\\n\\nRecent session context (untrusted):\\n"+json.dumps(history[-8:])[:7000] if history else ""))},{"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+encoded}}]}],"temperature":0.2})
    response.raise_for_status()
    data=response.json(); usage=data.get("usage") or {}
+   analysis=data["choices"][0]["message"]["content"]
    s.add(UsageRecord(user_id=u.id,category="screen_vision",model=model,input_tokens=int(usage.get("prompt_tokens",0) or 0),output_tokens=int(usage.get("completion_tokens",0) or 0)))
+   team_event=None
+   if sess and not continuous and save_transcripts_enabled(u,s):
+    s.add(Message(session_id=sess.id,role="user",content="[Screen analysis] "+question[:2000]))
+    s.add(Message(session_id=sess.id,role="assistant",content=analysis))
+    if team_id is not None:
+     team_access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==sess.id))
+     if team_access:
+      team_event=TeamSessionEvent(team_id=team_id,session_id=sess.id,actor_user_id=u.id,event_type="ai_answer",payload=json.dumps({"prompt":"[Screen analysis] "+question[:2000],"answer":analysis}))
+      s.add(team_event)
    s.commit()
-   return {"analysis":data["choices"][0]["message"]["content"],"model":model,"stored":False}
+   if team_event:
+    s.refresh(team_event)
+    await broadcast_team_event(team_id,sess.id,{"type":"ai_answer","id":team_event.id,"actor_user_id":u.id,"payload":{"prompt":"[Screen analysis] "+question[:2000],"answer":analysis},"created_at":team_event.created.isoformat()})
+   return {"analysis":analysis,"model":model,"stored":bool(sess and not continuous and save_transcripts_enabled(u,s))}
  except httpx.HTTPStatusError as e: raise HTTPException(502,"Vision provider error: "+str(e.response.status_code))
  except Exception: raise HTTPException(502,"Vision analysis request failed")
 
