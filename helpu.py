@@ -1662,7 +1662,8 @@ async def transcribe_audio(file:UploadFile=File(...),u:User=Depends(current)):
  except Exception: raise HTTPException(502,"Speech-to-text request failed")
 
 @app.post("/api/v1/screen/analyze")
-async def analyze_screen(file:UploadFile=File(...),question:str=Form("Explain what is visible."),u:User=Depends(current)):
+async def analyze_screen(file:UploadFile=File(...),question:str=Form("Explain what is visible."),u:User=Depends(current),s:Session=Depends(db)):
+ enforce_ai_quota(u,s)
  raw=await file.read()
  if not raw or len(raw)>8*1024*1024: raise HTTPException(413,"Image must be between 1 byte and 8 MB")
  mime=file.content_type or "image/png"
@@ -1676,7 +1677,10 @@ async def analyze_screen(file:UploadFile=File(...),question:str=Form("Explain wh
   async with httpx.AsyncClient(timeout=90) as client:
    response=await client.post(base+"/chat/completions",headers={"Authorization":"Bearer "+key},json={"model":model,"messages":[{"role":"system","content":"Analyze only the supplied user-authorized screenshot. First transcribe readable visible text as accurately as possible (OCR), then summarize the screen, explain visible errors/code/UI, and suggest next steps. Mark uncertain text as uncertain. Do not infer hidden information. Protect sensitive information and distinguish visible facts from uncertainty."},{"role":"user","content":[{"type":"text","text":question[:2000]},{"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+encoded}}]}],"temperature":0.2})
    response.raise_for_status()
-   return {"analysis":response.json()["choices"][0]["message"]["content"],"model":model,"stored":False}
+   data=response.json(); usage=data.get("usage") or {}
+   s.add(UsageRecord(user_id=u.id,category="screen_vision",model=model,input_tokens=int(usage.get("prompt_tokens",0) or 0),output_tokens=int(usage.get("completion_tokens",0) or 0)))
+   s.commit()
+   return {"analysis":data["choices"][0]["message"]["content"],"model":model,"stored":False}
  except httpx.HTTPStatusError as e: raise HTTPException(502,"Vision provider error: "+str(e.response.status_code))
  except Exception: raise HTTPException(502,"Vision analysis request failed")
 
