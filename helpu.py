@@ -315,7 +315,7 @@ def me(u:User=Depends(current)): return userview(u)
 @app.get("/api/v1/dashboard/summary")
 def summary(u:User=Depends(current),s:Session=Depends(db)):
  rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id).order_by(CopilotSession.created.desc()).limit(5)).all()
- return {"total_sessions":s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id)) or 0,"recent_sessions":[sessionview(x) for x in rows],"ai_provider_configured":bool(os.getenv("OPENAI_API_KEY"))}
+ return {"total_sessions":s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id)) or 0,"recent_sessions":[sessionview(x) for x in rows],"ai_provider_configured":bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="anthropic" else os.getenv("GEMINI_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="gemini" else os.getenv("OPENAI_API_KEY")))}
 @app.get("/api/v1/sessions")
 def sessions(u:User=Depends(current),s:Session=Depends(db),q:str="",session_type:str|None=None):
  query=select(CopilotSession).where(CopilotSession.user_id==u.id)
@@ -810,7 +810,7 @@ def analytics(u:User=Depends(current),s:Session=Depends(db)):
 @app.get("/api/v1/admin/overview")
 def admin_overview(u:User=Depends(current),s:Session=Depends(db)):
  if not is_admin(u): raise HTTPException(403,"Administrator access required")
- return {"users":s.scalar(select(func.count(User.id))) or 0,"sessions":s.scalar(select(func.count(CopilotSession.id))) or 0,"ai_requests":s.scalar(select(func.count(UsageRecord.id))) or 0,"ai_provider_configured":bool(os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")),"transcription_configured":bool(os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY"))}
+ return {"users":s.scalar(select(func.count(User.id))) or 0,"sessions":s.scalar(select(func.count(CopilotSession.id))) or 0,"ai_requests":s.scalar(select(func.count(UsageRecord.id))) or 0,"ai_provider_configured":bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="anthropic" else os.getenv("GEMINI_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="gemini" else os.getenv("OPENAI_API_KEY"))),"transcription_configured":bool(os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY"))}
 @app.get("/api/v1/ai/providers")
 def ai_providers(u:User=Depends(current)):
  provider=os.getenv("AI_PROVIDER","openai").lower()
