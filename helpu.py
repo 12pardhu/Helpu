@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, Fil
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
 from pydantic import BaseModel,EmailStr,Field
-from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,select,func
+from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,Boolean,select,func
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,sessionmaker,Session
 from helpu_services.intelligence import retrieve, classify_question, extract_resume_fields, response_style_guidance, interview_continuation_guidance
 from helpu_services.providers import complete_chat
@@ -223,7 +223,7 @@ class PaymentEvent(Base):
  provider:Mapped[str]=mapped_column(String(30))
  event_id:Mapped[str]=mapped_column(String(180),unique=True,index=True)
  payload_hash:Mapped[str]=mapped_column(String(64))
- processed:Mapped[bool]=mapped_column(Integer,default=0)
+ processed:Mapped[bool]=mapped_column(Boolean,default=False)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
 class TeamInvite(Base):
@@ -1480,6 +1480,9 @@ async def team_session_socket(ws:WebSocket,team_id:int,session_id:int):
   TEAM_COLLAB_CONNECTIONS.setdefault(room,set()).add(ws)
   await ws.send_json({"type":"ready","role":effective_role,"message":"Connected to shared team session."})
   last_id=int(hello.get("after_id",0) or 0)
+  missed=dbs.scalars(select(TeamSessionEvent).where(TeamSessionEvent.team_id==team_id,TeamSessionEvent.session_id==session_id,TeamSessionEvent.id>last_id).order_by(TeamSessionEvent.id).limit(100)).all()
+  for event in missed:
+   await ws.send_json({"type":event.event_type,"id":event.id,"actor_user_id":event.actor_user_id,"payload":json.loads(event.payload),"created_at":event.created.isoformat()})
   while True:
    item=await ws.receive_json()
    kind=item.get("type","message")
@@ -1577,7 +1580,7 @@ async def stripe_webhook(request:Request,s:Session=Depends(db)):
   if not event_id: raise ValueError("Missing event id")
   existing=s.scalar(select(PaymentEvent).where(PaymentEvent.event_id==event_id))
   if existing: return {"received":True,"duplicate":True,"processed":bool(existing.processed)}
-  row=PaymentEvent(provider="stripe",event_id=event_id,payload_hash=hashlib.sha256(payload).hexdigest(),processed=0); s.add(row); s.flush()
+  row=PaymentEvent(provider="stripe",event_id=event_id,payload_hash=hashlib.sha256(payload).hexdigest(),processed=False); s.add(row); s.flush()
   if event.get("type")=="checkout.session.completed":
    checkout=(event.get("data") or {}).get("object") or {}
    if checkout.get("payment_status")=="paid":
@@ -1588,7 +1591,7 @@ async def stripe_webhook(request:Request,s:Session=Depends(db)):
     if not s.get(User,user_id): raise ValueError("Checkout account no longer exists")
     if team_id is not None and not s.get(Team,team_id): raise ValueError("Checkout team no longer exists")
     s.add(CreditLedger(user_id=user_id,team_id=team_id,delta_seconds=seconds,entry_type="purchase",idempotency_key=event_id,external_reference=str(checkout.get("payment_intent") or checkout.get("id") or "")))
-  row.processed=1; s.commit()
+  row.processed=True; s.commit()
   return {"received":True,"duplicate":False,"processed":True}
  except HTTPException: raise
  except Exception:
