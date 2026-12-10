@@ -137,6 +137,7 @@ export default function App() {
     }
     if (response.status === 422) {
       const result = await api("/ai/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      setAnswerSources(result.sources || []);
       return result.answer;
     }
     if (!response.ok || !response.body) {
