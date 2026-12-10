@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 let mainWindow = null;
 let floatingWindow = null;
+let activeSession = { sessionId: null, mode: "interview" };
+let overlayOptions = { pinned: true, opacity: 1 };
 const tokenFile = () => path.join(app.getPath("userData"), "helpu-session.bin");
 function loadToken() {
   try { if (!safeStorage.isEncryptionAvailable()) return null; return safeStorage.decryptString(fs.readFileSync(tokenFile())); }
@@ -32,6 +34,32 @@ function toggleFloating() {
   floatingWindow = new BrowserWindow(options(true)); loadAppWindow(floatingWindow, true); floatingWindow.on("closed", () => { floatingWindow = null; });
 }
 function createMainWindow() { mainWindow = new BrowserWindow(options(false)); loadAppWindow(mainWindow, false); mainWindow.on("closed", () => { mainWindow = null; }); }
+function sendToWindows(channel, payload) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+}
+function setActiveSession(value) {
+  if (!value || value.sessionId === null) activeSession = { sessionId: null, mode: "interview" };
+  else {
+    const sessionId = Number(value.sessionId);
+    const mode = ["interview", "meeting", "coding", "general"].includes(value.mode) ? value.mode : "interview";
+    if (!Number.isSafeInteger(sessionId) || sessionId <= 0) throw new Error("Invalid active session id");
+    activeSession = { sessionId, mode };
+  }
+  sendToWindows("helpu:session:changed", activeSession);
+  return activeSession;
+}
+function applyOverlayOptions(value) {
+  if (typeof value?.pinned === "boolean") overlayOptions.pinned = value.pinned;
+  if (Number.isFinite(value?.opacity)) overlayOptions.opacity = Math.min(1, Math.max(0.55, Number(value.opacity)));
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.setAlwaysOnTop(overlayOptions.pinned);
+    try { floatingWindow.setOpacity(overlayOptions.opacity); } catch {}
+  }
+  sendToWindows("helpu:overlay:changed", overlayOptions);
+  return overlayOptions;
+}
 app.whenReady().then(async () => {
   const appRoot = path.resolve(__dirname, "../dist");
   await protocol.handle("helpu", (request) => {
@@ -48,6 +76,19 @@ app.whenReady().then(async () => {
   ipcMain.handle("helpu:save-token", (_event, token) => saveToken(token));
   ipcMain.handle("helpu:clear-token", () => clearToken());
   ipcMain.handle("helpu:toggle-floating", () => { toggleFloating(); return true; });
+  ipcMain.handle("helpu:session:get", () => activeSession);
+  ipcMain.handle("helpu:session:set", (_event, value) => setActiveSession(value));
+  ipcMain.handle("helpu:overlay:get", () => overlayOptions);
+  ipcMain.handle("helpu:overlay:set", (_event, value) => applyOverlayOptions(value));
+  ipcMain.handle("helpu:window:focus-main", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+    mainWindow.show(); mainWindow.focus(); return true;
+  });
+  ipcMain.handle("helpu:window:hide-floating", () => {
+    if (floatingWindow && !floatingWindow.isDestroyed()) floatingWindow.hide();
+    return true;
+  });
+  ipcMain.handle("helpu:auth:clear", () => { clearToken(); sendToWindows("helpu:auth:cleared"); return true; });
   createMainWindow(); globalShortcut.register("CommandOrControl+Shift+H", toggleFloating);
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
 });
