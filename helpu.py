@@ -892,6 +892,7 @@ async def websocket_transcription(ws:WebSocket):
  dbs=SessionDB()
  user=None
  started_at=None
+ audio_deadline=None
  plan_remaining_seconds=0
  credit_available_seconds=0
  credit_team_id=None
@@ -925,11 +926,13 @@ async def websocket_transcription(ws:WebSocket):
   if remaining_seconds<=0:
    await ws.send_json({"type":"error","code":"AUDIO_TRIAL_EXHAUSTED","message":"Your monthly audio allowance is used. Review your plan or billing settings to continue."}); await ws.close(code=4429); return
   started_at=datetime.now(timezone.utc)
+  audio_deadline=started_at+timedelta(seconds=remaining_seconds)
   await ws.send_json({"type":"ready","provider":provider,"remaining_seconds":remaining_seconds,"message":"Live audio is active. Audio is processed in memory and not persisted."})
   recent_segments=[]; seen_segments=deque(maxlen=32)
   while True:
    try:
-    packet=await asyncio.wait_for(ws.receive(),timeout=remaining_seconds)
+    timeout=max(0.1,(audio_deadline-datetime.now(timezone.utc)).total_seconds())
+    packet=await asyncio.wait_for(ws.receive(),timeout=timeout)
    except asyncio.TimeoutError:
     await ws.send_json({"type":"error","code":"AUDIO_TRIAL_EXHAUSTED","message":"Your monthly audio allowance has ended. Stop capture and review your plan."})
     await ws.close(code=4429)
