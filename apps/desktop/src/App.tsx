@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AudioLines, Bot, Check, Copy, LogIn, LogOut, Mic, MonitorUp, Pin, Send, ShieldCheck, Sparkles, Square } from "lucide-react";
+import { AudioLines, Bot, Check, Copy, EyeOff, LogIn, LogOut, Mic, Monitor, MonitorUp, Pin, Send, ShieldCheck, Sparkles, Square } from "lucide-react";
 
 type Mode = "interview" | "meeting" | "coding" | "general";
 const DEFAULT_API = "https://helpu-ksa1.onrender.com";
@@ -26,6 +26,8 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDeviceId, setAudioDeviceId] = useState("");
+  const [overlayPinned, setOverlayPinned] = useState(true);
+  const [overlayOpacity, setOverlayOpacity] = useState(1);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -60,9 +62,38 @@ export default function App() {
     return () => { active = false; };
   }, []);
   useEffect(() => {
+    let active = true;
+    const applySession = (value: { sessionId: number | null; mode: string }) => {
+      if (!active) return;
+      setSessionId(value.sessionId);
+      if (["interview", "meeting", "coding", "general"].includes(value.mode)) setMode(value.mode as Mode);
+    };
+    const unsubscribe = window.helpuDesktop.onActiveSession(applySession);
+    window.helpuDesktop.getActiveSession().then(applySession).catch(() => {});
+    return () => { active = false; unsubscribe(); };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const applyOverlay = (value: { pinned: boolean; opacity: number }) => {
+      if (!active) return;
+      setOverlayPinned(value.pinned); setOverlayOpacity(value.opacity);
+    };
+    const unsubscribe = window.helpuDesktop.onOverlayOptions(applyOverlay);
+    window.helpuDesktop.getOverlayOptions().then(applyOverlay).catch(() => {});
+    return () => { active = false; unsubscribe(); };
+  }, []);
+  useEffect(() => {
+    const unsubscribe = window.helpuDesktop.onAuthCleared(() => {
+      if (liveMode) void stopLiveCapture(); else void stopCapture(false);
+      setToken(null); setRefreshToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
+      setStatus("Signed out from the shared desktop session.");
+    });
+    return unsubscribe;
+  }, [liveMode]);
+  useEffect(() => {
     if (!token) return;
     api("/auth/me").then((u) => setLoggedInEmail(u.email)).catch(async () => {
-      await window.helpuDesktop.clearToken(); setToken(null);
+      await window.helpuDesktop.clearSharedToken(); setToken(null);
     });
   }, [token, base]);
 
@@ -81,12 +112,12 @@ export default function App() {
   }
   async function logout() {
     if (refreshToken) { try { await api("/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: refreshToken }) }); } catch {} }
-    if (liveMode) await stopLiveCapture(); else await stopCapture(false); await window.helpuDesktop.clearToken(); setToken(null); setRefreshToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
+    if (liveMode) await stopLiveCapture(); else await stopCapture(false); await window.helpuDesktop.clearSharedToken(); void window.helpuDesktop.setActiveSession({ sessionId: null, mode: "interview" }); setToken(null); setRefreshToken(null); setLoggedInEmail(""); setSessionId(null); setAnswer("");
   }
   async function createSession(kind: Mode = mode): Promise<number> {
     const s = await api("/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "New " + kind + " session", session_type: kind }) });
     setMode(kind);
-    setSessionId(s.id); setStatus("Session #" + s.id + " is ready."); return s.id as number;
+    setSessionId(s.id); void window.helpuDesktop.setActiveSession({ sessionId: s.id, mode: kind }); setStatus("Session #" + s.id + " is ready and synced across desktop windows."); return s.id as number;
   }
   async function streamAsk(payload: Record<string, unknown>): Promise<string> {
     const headers = new Headers({ "Content-Type": "application/json", Authorization: "Bearer " + token });
@@ -302,10 +333,15 @@ export default function App() {
   </main>;
 
   return <main className={isFloating ? "app floating" : "app"}>
-    <header className="topbar"><div className="brand"><Sparkles size={18}/> HELPU <span>{isFloating ? "QUICK COPILOT" : "DESKTOP"}</span></div><div className="top-actions"><span className="online"><i/> Connected</span>{!isFloating && <button className="icon-button" title="Open floating assistant (Ctrl+Shift+H)" onClick={() => window.helpuDesktop.toggleFloating()}><Pin size={16}/></button>}<button className="icon-button" title="Sign out" onClick={logout}><LogOut size={16}/></button></div></header>
+    <header className="topbar"><div className="brand"><Sparkles size={18}/> HELPU <span>{isFloating ? "QUICK COPILOT" : "DESKTOP"}</span></div><div className="top-actions"><span className="online"><i/> Connected</span>{isFloating ? <><button className="icon-button" title="Focus main HELPU window" onClick={() => window.helpuDesktop.focusMainWindow()}><Monitor size={16}/></button><button className="icon-button" title="Hide floating assistant" onClick={() => window.helpuDesktop.hideFloatingWindow()}><EyeOff size={16}/></button></> : <button className="icon-button" title="Open floating assistant (Ctrl+Shift+H)" onClick={() => window.helpuDesktop.toggleFloating()}><Pin size={16}/></button>}<button className="icon-button" title="Sign out on all desktop windows" onClick={logout}><LogOut size={16}/></button></div></header>
+    {isFloating && <section className="overlay-toolbar">
+      <label><input type="checkbox" checked={overlayPinned} onChange={e => { setOverlayPinned(e.target.checked); void window.helpuDesktop.setOverlayOptions({ pinned: e.target.checked, opacity: overlayOpacity }); }}/> Always on top</label>
+      <label className="opacity-control">Opacity <input aria-label="Overlay opacity" type="range" min="55" max="100" value={Math.round(overlayOpacity * 100)} onChange={e => { const value = Number(e.target.value) / 100; setOverlayOpacity(value); void window.helpuDesktop.setOverlayOptions({ pinned: overlayPinned, opacity: value }); }}/><span>{Math.round(overlayOpacity * 100)}%</span></label>
+    </section>}
+    {sessionId !== null && <div className="shared-session"><span className="status-dot"/> Shared session #{sessionId} · {mode}</div>}
     <section className="welcome"><div className="eyebrow">PRIVATE AI WORKSPACE</div><h1>{isFloating ? "Stay in your flow." : "Think clearly. Communicate confidently."}</h1><p>{loggedInEmail}</p></section>
     <section className="control-card">
-      <div className="mode-row"><label>Copilot mode<select value={mode} onChange={e => setMode(e.target.value as Mode)}><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select></label><label className="auto-toggle"><input type="checkbox" checked={autoSuggest} onChange={e => { setAutoSuggest(e.target.checked); autoSuggestRef.current = e.target.checked; }}/> Auto-suggest detected questions</label><button className="secondary" onClick={() => { void createSession(); }}>New session</button></div>
+      <div className="mode-row"><label>Copilot mode<select value={mode} onChange={e => { const nextMode = e.target.value as Mode; setMode(nextMode); if (sessionId !== null) void window.helpuDesktop.setActiveSession({ sessionId, mode: nextMode }); }}><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select></label><label className="auto-toggle"><input type="checkbox" checked={autoSuggest} onChange={e => { setAutoSuggest(e.target.checked); autoSuggestRef.current = e.target.checked; }}/> Auto-suggest detected questions</label><button className="secondary" onClick={() => { void createSession(); }}>New session</button></div>
       <div className="audio-device-row"><label>Microphone input<select value={audioDeviceId} onChange={e => setAudioDeviceId(e.target.value)}><option value="">System default</option>{audioDevices.map((device,index)=><option key={device.deviceId || index} value={device.deviceId}>{device.label || "Microphone " + (index+1)}</option>)}</select></label><button className="secondary" onClick={refreshAudioDevices}>Find devices</button></div><div className="capture-row">
         <button className={recording ? "danger" : "secondary"} disabled={busy} onClick={() => recording ? (liveMode ? stopLiveCapture() : stopCapture(true)) : startCapture("microphone")}>{recording ? <Square size={15}/> : <Mic size={15}/>} {recording ? (liveMode ? "Stop live capture" : "Stop & transcribe") : "Microphone"}</button>
         <button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("microphone")}><AudioLines size={15}/> Live microphone</button><button className="secondary" disabled={busy || recording} onClick={() => startLiveCapture("system")}><AudioLines size={15}/> Live system audio</button>
