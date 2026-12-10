@@ -206,6 +206,26 @@ class TeamMember(Base):
  status:Mapped[str]=mapped_column(String(20),default="active")
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
+class CreditLedger(Base):
+ __tablename__="credit_ledger"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ team_id:Mapped[int|None]=mapped_column(ForeignKey("teams.id",ondelete="CASCADE"),nullable=True,index=True)
+ delta_seconds:Mapped[int]=mapped_column(Integer)
+ entry_type:Mapped[str]=mapped_column(String(40))
+ idempotency_key:Mapped[str]=mapped_column(String(180),unique=True,index=True)
+ external_reference:Mapped[str|None]=mapped_column(String(180),nullable=True)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc),index=True)
+
+class PaymentEvent(Base):
+ __tablename__="payment_events"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ provider:Mapped[str]=mapped_column(String(30))
+ event_id:Mapped[str]=mapped_column(String(180),unique=True,index=True)
+ payload_hash:Mapped[str]=mapped_column(String(64))
+ processed:Mapped[bool]=mapped_column(Integer,default=0)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
 class TeamInvite(Base):
  __tablename__="team_invites"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
@@ -1112,6 +1132,9 @@ class TeamInviteCreate(BaseModel):
  role:str=Field(default="member",pattern="^(member|viewer)$")
 class TeamInviteAccept(BaseModel):
  token:str=Field(min_length=20,max_length=200)
+
+class CheckoutCreate(BaseModel):
+ team_id:int|None=None
 class SessionRename(BaseModel):
  title:str=Field(min_length=1,max_length=200)
 
@@ -1260,6 +1283,80 @@ def usage_summary(u:User=Depends(current),s:Session=Depends(db)):
 def billing_overview(u:User=Depends(current),s:Session=Depends(db)):
  plan=ensure_user_plan(u,s)
  return {"plan":plan.plan,"status":plan.status,"billing_provider_configured":False,"checkout_enabled":False,"payment_methods":[],"invoices":[],"message":"Billing foundations are ready; checkout and payment webhooks are disabled until a provider is configured."}
+
+def credit_balance(s:Session,user_id:int,team_id:int|None=None)->int:
+ query=select(func.coalesce(func.sum(CreditLedger.delta_seconds),0))
+ if team_id is None: query=query.where(CreditLedger.user_id==user_id,CreditLedger.team_id.is_(None))
+ else: query=query.where(CreditLedger.team_id==team_id)
+ return max(0,int(s.scalar(query) or 0))
+
+@app.get("/api/v1/billing/credits")
+def billing_credits(u:User=Depends(current),s:Session=Depends(db)):
+ teams=s.scalars(select(Team).join(TeamMember,TeamMember.team_id==Team.id).where(TeamMember.user_id==u.id,TeamMember.status=="active")).all()
+ return {"personal_credit_seconds":credit_balance(s,u.id),"teams":[{"team_id":team.id,"name":team.name,"credit_seconds":credit_balance(s,u.id,team.id)} for team in teams]}
+
+@app.post("/api/v1/billing/checkout")
+async def create_credit_checkout(x:CheckoutCreate,u:User=Depends(current),s:Session=Depends(db)):
+ secret=os.getenv("STRIPE_SECRET_KEY","").strip()
+ price=os.getenv("STRIPE_AUDIO_CREDIT_PRICE_ID","").strip()
+ if not secret or not price:
+  raise HTTPException(503,"Stripe checkout is not configured. Add STRIPE_SECRET_KEY and STRIPE_AUDIO_CREDIT_PRICE_ID to the server environment.")
+ if x.team_id is not None:
+  membership=s.scalar(select(TeamMember).where(TeamMember.team_id==x.team_id,TeamMember.user_id==u.id,TeamMember.status=="active"))
+  if not membership or membership.role not in ("owner","admin"): raise HTTPException(403,"Team owner or admin access required to purchase organization credits.")
+ seconds=max(60,min(int(os.getenv("STRIPE_AUDIO_CREDIT_SECONDS","3600")),1000000))
+ base=os.getenv("APP_PUBLIC_URL","https://helpu-ksa1.onrender.com").rstrip("/")
+ form={"mode":"payment","line_items[0][price]":price,"line_items[0][quantity]":"1","success_url":base+"/?billing=success","cancel_url":base+"/?billing=cancel","client_reference_id":str(u.id),"metadata[user_id]":str(u.id),"metadata[credit_seconds]":str(seconds)}
+ if x.team_id is not None: form["metadata[team_id]"]=str(x.team_id)
+ try:
+  async with httpx.AsyncClient(timeout=25) as client:
+   response=await client.post("https://api.stripe.com/v1/checkout/sessions",auth=(secret,""),data=form)
+   response.raise_for_status(); result=response.json()
+  return {"checkout_url":result.get("url"),"checkout_session_id":result.get("id"),"provider":"stripe","credit_seconds":seconds,"credit_granted":False,"message":"Credits are granted only after a verified successful payment webhook."}
+ except httpx.HTTPStatusError as error:
+  raise HTTPException(502,"Stripe checkout request failed: "+str(error.response.status_code))
+ except Exception:
+  raise HTTPException(502,"Could not create a Stripe checkout session.")
+
+@app.post("/api/v1/webhooks/stripe")
+async def stripe_webhook(request:Request,s:Session=Depends(db)):
+ secret=os.getenv("STRIPE_WEBHOOK_SECRET","").strip()
+ if not secret: raise HTTPException(503,"Stripe webhook is not configured.")
+ payload=await request.body()
+ signature=request.headers.get("Stripe-Signature","")
+ fields={}
+ for part in signature.split(","):
+  if "=" in part:
+   key,value=part.split("=",1); fields.setdefault(key,[]).append(value)
+ timestamp=(fields.get("t") or [""])[0]
+ signatures=fields.get("v1") or []
+ try: stamp=int(timestamp)
+ except Exception: raise HTTPException(400,"Invalid Stripe signature timestamp.")
+ if abs(datetime.now(timezone.utc).timestamp()-stamp)>300: raise HTTPException(400,"Stripe webhook timestamp is outside the allowed tolerance.")
+ expected=hmac.new(secret.encode(),timestamp.encode()+b"."+payload,hashlib.sha256).hexdigest()
+ if not any(hmac.compare_digest(expected,item) for item in signatures): raise HTTPException(400,"Invalid Stripe webhook signature.")
+ try:
+  event=json.loads(payload); event_id=str(event.get("id",""))
+  if not event_id: raise ValueError("Missing event id")
+  existing=s.scalar(select(PaymentEvent).where(PaymentEvent.event_id==event_id))
+  if existing: return {"received":True,"duplicate":True,"processed":bool(existing.processed)}
+  row=PaymentEvent(provider="stripe",event_id=event_id,payload_hash=hashlib.sha256(payload).hexdigest(),processed=0); s.add(row); s.flush()
+  if event.get("type")=="checkout.session.completed":
+   checkout=(event.get("data") or {}).get("object") or {}
+   if checkout.get("payment_status")=="paid":
+    metadata=checkout.get("metadata") or {}
+    user_id=int(metadata.get("user_id","0")); seconds=int(metadata.get("credit_seconds","0"))
+    team_raw=metadata.get("team_id"); team_id=int(team_raw) if team_raw else None
+    if user_id<=0 or seconds<=0 or seconds>1000000: raise ValueError("Invalid checkout credit metadata")
+    if not s.get(User,user_id): raise ValueError("Checkout account no longer exists")
+    if team_id is not None and not s.get(Team,team_id): raise ValueError("Checkout team no longer exists")
+    s.add(CreditLedger(user_id=user_id,team_id=team_id,delta_seconds=seconds,entry_type="purchase",idempotency_key=event_id,external_reference=str(checkout.get("payment_intent") or checkout.get("id") or "")))
+  row.processed=1; s.commit()
+  return {"received":True,"duplicate":False,"processed":True}
+ except HTTPException: raise
+ except Exception:
+  s.rollback()
+  raise HTTPException(400,"Stripe webhook payload could not be processed.")
 
 @app.get("/api/v1/settings")
 def get_settings(u:User=Depends(current),s:Session=Depends(db)):
