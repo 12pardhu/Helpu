@@ -93,9 +93,9 @@ These items are not automatically considered production-complete: each must have
 - Updated the parity inventory to distinguish already-existing Phase 1–9 code from new Phase 10 work.
 
 ### Remaining implementation / release work
-- Run and fix the latest full CI workflow on the final branch head; earlier intermediate runs exposed and then received fixes for a WebSocket indentation error, a frontend regex syntax error, and missing meeting team_id schema support.
+- Latest branch head 7f1a3a163fd2f57cdf73a7bfff3edf58167fc303 passed all five CI jobs: backend, web build, desktop build, Windows installer, and macOS DMG/ZIP packaging.
 - Verify the full Alembic upgrade chain from production revision 0007 through Phase 10 revisions 0008–0010.
-- Add/finish end-to-end tests for the continuous screen sampling lifecycle, live audio quota exhaustion, team credit debit, and shared session WebSocket reconnect/resync.
+- Add/finish end-to-end tests for the continuous screen sampling lifecycle, live audio quota exhaustion, team credit debit, and shared session WebSocket reconnect/resync. Existing backend suite currently passes 82 tests.
 - Validate Stripe test-mode checkout with configured credentials; production payments remain disabled until the owner supplies merchant credentials and a configured Stripe price.
 - Validate actual AI, speech and vision provider requests with real credentials.
 - Perform authenticated web user-journey testing and Windows/macOS runtime device acceptance.
