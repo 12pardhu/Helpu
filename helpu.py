@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import quote
 from helpu_services.reliability import RateLimitStore, rate_limit_settings
 import httpx
-from fastapi import FastAPI,Depends,HTTPException,UploadFile,File,Form,WebSocket,WebSocketDisconnect
+from fastapi import FastAPI,Request,Depends,HTTPException,UploadFile,File,Form,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -1128,14 +1128,14 @@ def remove_resume(rid:int,u:User=Depends(current),s:Session=Depends(db)):
  s.delete(obj); s.commit()
 
 @app.post("/api/v1/sessions/{sid}/share",status_code=201)
-def create_session_share(sid:int,x:SessionShareCreate,u:User=Depends(current),s:Session=Depends(db)):
+def create_session_share(sid:int,x:SessionShareCreate,request:Request,u:User=Depends(current),s:Session=Depends(db)):
  row=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
  if not row: raise HTTPException(404,"Session not found")
  raw=secrets.token_urlsafe(36)
  share=SessionShare(session_id=sid,owner_user_id=u.id,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires=datetime.now(timezone.utc)+timedelta(hours=x.expires_hours),revoked=0)
  s.add(share); s.commit(); s.refresh(share)
- base=os.getenv("APP_PUBLIC_URL","").rstrip("/")
- api_base=base if base else ""
+ base=os.getenv("APP_PUBLIC_URL","").rstrip("/") or str(request.base_url).rstrip("/")
+ api_base=base
  return {"id":share.id,"token":raw,"url":api_base+"/api/v1/shared/"+raw,"expires_at":share.expires.isoformat(),"read_only":True}
 
 @app.get("/api/v1/shared/{share_token}")
