@@ -4,7 +4,7 @@ from math import ceil
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from urllib.parse import quote
-from helpu_services.reliability import RateLimitStore, rate_limit_settings
+from helpu_services.reliability import create_rate_limit_store, rate_limit_settings
 import httpx
 from fastapi import FastAPI,Request,Depends,HTTPException,UploadFile,File,Form,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -391,18 +391,22 @@ if os.getenv("AUTO_CREATE_TABLES","true").lower()=="true": Base.metadata.create_
 app=FastAPI(title="NOVA API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000,http://127.0.0.1:5173,helpu://app").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
 
-rate_limit_store=RateLimitStore()
+rate_limit_store=create_rate_limit_store()
 # Recovery endpoints need a slower, identity-aware bucket in addition to the
 # broad per-IP API limiter. Keys contain an HMAC, never a raw email address.
-recovery_rate_limit_store=RateLimitStore(window_seconds=900,max_keys=50000)
+recovery_rate_limit_store=create_rate_limit_store(window_seconds=900,max_keys=50000)
 
 def enforce_recovery_rate_limit(request:Request,email:str,purpose:str)->None:
  ip=request.client.host if request.client else "unknown"
  identity=hmac.new(JWT_SECRET.encode(),email.strip().lower().encode(),hashlib.sha256).hexdigest()
- checks=[
-  recovery_rate_limit_store.check(purpose+":email:"+identity,5),
-  recovery_rate_limit_store.check(purpose+":ip:"+ip,20),
- ]
+ try:
+  checks=[
+   recovery_rate_limit_store.check(purpose+":email:"+identity,5),
+   recovery_rate_limit_store.check(purpose+":ip:"+ip,20),
+  ]
+ except Exception:
+  # Never silently fall back to per-process limits when shared storage is configured.
+  raise HTTPException(status_code=503,detail="Account recovery is temporarily unavailable. Please try again shortly.")
  blocked=[result for result in checks if not result[0]]
  if blocked:
   retry_after=max(result[1] for result in blocked)
@@ -420,7 +424,10 @@ async def best_effort_rate_limit(request,call_next):
    group="auth" if "/auth/" in path else "ai" if "/ai/" in path or "/screen/" in path or "/meetings/summarize" in path or "/resumes/" in path or "/transcription/" in path else "general"
    limit=rate_limit_settings()[group]
    ip=request.client.host if request.client else "unknown"
-   allowed,retry_after,remaining=rate_limit_store.check(ip+":"+group,limit)
+   try:
+    allowed,retry_after,remaining=rate_limit_store.check(ip+":"+group,limit)
+   except Exception:
+    return JSONResponse(status_code=503,content={"detail":"Request protection is temporarily unavailable. Please retry shortly."})
    if not allowed:
     return JSONResponse(status_code=429,content={"detail":"Too many requests. Please wait and retry."},headers={"Retry-After":str(retry_after),"X-RateLimit-Limit":str(limit),"X-RateLimit-Remaining":"0"})
    response=await call_next(request)
