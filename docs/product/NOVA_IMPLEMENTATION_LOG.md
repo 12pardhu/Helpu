@@ -139,3 +139,13 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Share and revoke actions are written to workspace audit history.
 - Added regression coverage for implicit-access denial, recipient-only access, outsider denial, read-only response semantics and revocation.
 - This is an API foundation; a polished sharing UI, document chunk/AI retrieval authorization integration, and PostgreSQL/Neon migration validation remain required before production use.
+
+## Explicit document sharing and AI retrieval integration (2026-12-11)
+
+- Added direct, read-only document sharing controls to the Knowledge Base UI. Workspace members can be selected by email; owners can inspect active grants and revoke access.
+- Added a recipient-facing "Shared with me" section with refresh and read-only document preview.
+- Connected both standard AI chat and streaming AI chat retrieval to the same server-side document authorization resolver. A requested document is included only when the current user owns it, has an active team document grant for the selected team, or has an active direct document share and remains an active workspace and organization member.
+- Added a regression test proving that direct shares enable retrieval and revocation removes retrieval access.
+- Payments remain disabled and excluded. No production deployment or database migration was performed.
+- CI validation for the latest branch head is pending; the UI and backend changes are not considered release-ready until all required jobs pass.
+
