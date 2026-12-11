@@ -1,14 +1,14 @@
 # Commercial AI Copilot — Product & Engineering Blueprint
 
 **Status:** Approved direction; implementation blueprint v1  
-**Internal codename:** Project Nova (temporary; final brand/name/domain require owner approval)  
+**Product name:** NOVA  
 **Repository:** `12pardhu/Helpu`  
 **Implementation branch:** `feat/commercial-copilot-blueprint`  
 **Reference product:** HuddleMate (publicly observable feature parity target)  
 **Product category:** Real-time AI interview, meeting, sales and technical-work copilot  
 **Platforms:** Web + desktop  
 **Commercial model:** Free allowance + usage-based minutes; team/enterprise capability  
-**Payments:** Explicitly out of scope for the initial build; define interfaces only.
+**Payments:** Excluded from the NOVA launch; checkout and payment webhooks remain disabled by default.
 
 ---
 
@@ -438,7 +438,7 @@ Never expose provider secrets, stack traces, raw prompts or another tenant's res
 - [ ] Implement active-minute metering, idempotency and ledger reconciliation.
 - [ ] Add admin support console with metadata-only access by default.
 - [ ] Add abuse controls, rate limits, concurrency limits and feature flags.
-- [ ] Payments remain deferred until separately approved.
+- [x] Keep payment checkout and webhook processing disabled for the NOVA launch. Existing Stripe code is gated by NOVA_PAYMENTS_ENABLED=false; enabling it requires separate owner approval.
 
 ### Phase 9 — Production hardening and launch
 - [ ] Complete threat model remediation and penetration-test checklist.
