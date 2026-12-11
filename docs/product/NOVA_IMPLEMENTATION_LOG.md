@@ -341,3 +341,12 @@ This batch does not activate RLS or change production database policy. The conte
 - Added `scripts/postgres_rls_policy_probe.py`, which creates a disposable temporary probe table, enables and forces RLS on that table only, and runs as a non-login restricted role.
 - The probe verifies fail-closed behavior with absent/malformed context, owner-only row visibility, and `WITH CHECK` rejection of cross-tenant inserts and ownership reassignment.
 - Added the probe to the PostgreSQL 16 CI job after the migration and context smoke steps. It is a representative policy harness; it does not install policies on NOVA application tables or certify every access path.
+
+
+## Authorized workspace context binding (2026-12-11)
+
+- Updated `resolve_workspace()` to bind the authenticated user and the workspace returned by validated membership lookups to the request-scoped SQLAlchemy session.
+- Context is applied only after the organization membership, workspace membership, workspace status and viewer write-role checks succeed. The raw request workspace ID is never passed directly to the context setter.
+- Existing HTTP routes that use `resolve_workspace()` now inherit the validated workspace context without each route reimplementing the binding sequence.
+- Added AST regression tests in `tests/test_workspace_context_binding.py` to enforce the authorization-before-context ordering and the use of the resolved workspace ID.
+- This remains groundwork, not RLS activation. Resource reads that occur before workspace resolution, authentication/account lifecycle paths, webhooks, workers, CLI commands and other service entry points still require explicit coverage. Application-table RLS remains disabled.
