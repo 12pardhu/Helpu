@@ -735,7 +735,7 @@ def accept_workspace_invite(x:WorkspaceInviteAccept,u:User=Depends(current),s:Se
  org_member=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id))
  if org_member: org_member.status="active"
  else: s.add(OrganizationMembership(organization_id=workspace.organization_id,user_id=u.id,role="member",status="active"))
- member=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id=workspace.id,WorkspaceMembership.user_id==u.id))
+ member=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace.id,WorkspaceMembership.user_id==u.id))
  if member: member.role=invite.role;member.status="active"
  else: s.add(WorkspaceMembership(workspace_id=workspace.id,user_id=u.id,role=invite.role,status="active"))
  invite.accepted_at=datetime.now(timezone.utc);s.commit()
