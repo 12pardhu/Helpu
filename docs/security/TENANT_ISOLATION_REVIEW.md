@@ -97,3 +97,12 @@ The application now sets PostgreSQL transaction-local settings after successful 
 - SQLite is a no-op and retains existing application-layer authorization.
 
 This is groundwork only. **No RLS policies are enabled by this change.** Before enabling RLS, every route, background task, migration, websocket, and internal service query must be classified; shared-resource policies must preserve explicit grants; unauthenticated registration/login paths must be handled; and tests must run under a non-owner, non-BYPASSRLS database role. PostgreSQL superusers, table owners (unless FORCE ROW LEVEL SECURITY is applied), and BYPASSRLS roles can bypass policies. Do not treat transaction context alone as tenant isolation.
+
+
+## Transaction-boundary context restoration
+
+The PostgreSQL context helper now stores the authenticated principal in the request-scoped SQLAlchemy Session and reapplies it on every subsequent transaction begin. This matters because a route may commit and then issue another query: PostgreSQL transaction-local settings are cleared at commit, so a one-time setup call would otherwise leave later work without context. The Session event listener restores the context for later transactions; a fresh Session has no principal context.
+
+A disposable-database smoke check is available at `scripts/postgres_tenant_context_smoke.py`. It verifies initial context, restoration after commit, and absence of context in a fresh Session. It performs no schema or application-data writes. It has not been run against a live PostgreSQL database in this implementation batch.
+
+This remains preparatory plumbing. RLS policies are still not installed or enabled.
