@@ -106,3 +106,8 @@ The PostgreSQL context helper now stores the authenticated principal in the requ
 A disposable-database smoke check is available at `scripts/postgres_tenant_context_smoke.py`. It verifies initial context, restoration after commit, and absence of context in a fresh Session. It performs no schema or application-data writes. It has not been run against a live PostgreSQL database in this implementation batch.
 
 This remains preparatory plumbing. RLS policies are still not installed or enabled.
+
+
+## PostgreSQL RLS inventory tooling
+
+Added `scripts/postgres_rls_inventory.py`, a read-only staging audit that enumerates public tables, flags common tenant/owner columns (`user_id`, `owner_user_id`, `workspace_id`, `organization_id`, `team_id`), and reports whether RLS/FORCE RLS and policies are present. It refuses non-PostgreSQL URLs and performs no schema or data mutations. Run it against a restored staging database before designing the complete policy set. It has not yet been run against NOVA's live PostgreSQL schema.
