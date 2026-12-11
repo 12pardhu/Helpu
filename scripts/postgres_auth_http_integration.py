@@ -37,6 +37,7 @@ def main() -> int:
     new_password = "Rotated-Probe-Password-2026!"
     user_id = None
     member_user_id = None
+    member_access_token = None
     organization_id = None
     workspace_id = None
     foreign_organization_id = None
@@ -261,6 +262,8 @@ def main() -> int:
             primary.add(member)
             primary.flush()
             member_user_id = member.id
+            # Build the probe JWT while the ORM instance is still attached.
+            member_access_token = api.token(member)
             primary.add(api.EmailStatus(user_id=member_user_id, verified=1))
             primary.add(api.UserPlan(user_id=member_user_id, plan="free", status="active"))
             primary.add(api.OrganizationMembership(
@@ -300,7 +303,7 @@ def main() -> int:
             primary.commit()
 
         owner_headers = {"Authorization": f"Bearer {new_access}"}
-        member_headers = {"Authorization": f"Bearer {api.token(member)}"}
+        member_headers = {"Authorization": f"Bearer {member_access_token}"}
         member_workspaces = client.get("/api/v1/workspaces", headers=member_headers)
         assert member_workspaces.status_code == 200, f"member workspace list status={member_workspaces.status_code}"
         assert any(item["id"] == workspace_id for item in member_workspaces.json()), "active member cannot see workspace"
