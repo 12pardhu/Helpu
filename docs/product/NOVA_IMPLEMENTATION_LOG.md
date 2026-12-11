@@ -232,3 +232,17 @@ Legacy `team_id` credit selection remains a separate, backward-compatible TeamMe
 - Documented why ordinary foreign keys do not enforce resource-owner/workspace membership or same-tenant share invariants, and recorded PostgreSQL constraints/RLS as a separate migration workstream.
 
 No production database migration, RLS policy, background queue, deployment or payment activation was introduced in this batch.
+
+
+## Tenant integrity preflight tooling (2026-12-11)
+
+- Added `scripts/tenant_integrity_preflight.py`, a read-only SQLAlchemy audit that can run against SQLite or PostgreSQL staging.
+- Checks that each workspace-scoped resource owner has active workspace and organization membership.
+- Checks active workspace memberships have a corresponding active organization membership.
+- Checks document, resume and session share rows reference the actual resource owner and that recipients remain active members of the same workspace/organization.
+- Checks meeting insight and action-item owner IDs agree with the owning session.
+- Reports only counts and numeric sample IDs; it never prints document contents, resumes, transcripts, emails or tokens.
+- PostgreSQL execution starts with a read-only transaction; SQLite uses query-only mode.
+- Added SQLite regression tests for detected inconsistencies and gracefully skipped optional/missing tables.
+
+This is preflight detection, not database enforcement. It does not create constraints or RLS policies, repair rows, or certify production data. Run it against a restored staging snapshot, resolve all findings, then design a separate PostgreSQL enforcement migration with explicit rollback and backup rehearsal.
