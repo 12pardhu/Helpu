@@ -536,6 +536,30 @@ def main() -> int:
         )
         assert created_session.status_code == 201, f"session create status={created_session.status_code}: {created_session.text}"
         session_id = created_session.json()["id"]
+        with api.SessionDB() as primary:
+            from sqlalchemy.exc import IntegrityError
+
+            invalid_children = (
+                (
+                    api.MeetingInsight,
+                    {"user_id": member_user_id, "session_id": session_id, "transcript": "forged owner"},
+                    "meeting insight",
+                ),
+                (
+                    api.MeetingActionItem,
+                    {"user_id": member_user_id, "session_id": session_id, "task": "forged owner task"},
+                    "meeting action item",
+                ),
+            )
+            for model, values, label in invalid_children:
+                try:
+                    with primary.begin_nested():
+                        primary.add(model(**values))
+                        primary.flush()
+                except IntegrityError:
+                    continue
+                raise AssertionError(f"database accepted a {label} owned by a different user")
+        checks.append("meeting insight and action-item ownership follows the parent session")
         session_share = client.post(
             f"/api/v1/sessions/{session_id}/member-shares",
             json={"recipient_user_id": member_user_id, "permission": "viewer"},
