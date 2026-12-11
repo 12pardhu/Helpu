@@ -10,13 +10,30 @@ import sys
 from sqlalchemy import create_engine, text
 
 
-REQUIRED_TABLE_PRIVILEGES = {
-    "account_tokens": ("SELECT", "INSERT", "UPDATE"),
-    "refresh_tokens": ("SELECT", "INSERT", "UPDATE"),
-    "email_status": ("SELECT", "UPDATE"),
+# ORM entity reads select every mapped column; Python-side defaults are sent
+# for created/used/revoked/verified fields on inserts.
+REQUIRED_COLUMN_PRIVILEGES = {
+    "users": {
+        "SELECT": ("id", "email", "name", "password", "token_version", "created"),
+        "UPDATE": ("password", "token_version"),
+    },
+    "account_tokens": {
+        "SELECT": ("id", "user_id", "purpose", "token_hash", "expires", "used", "created"),
+        "INSERT": ("user_id", "purpose", "token_hash", "expires", "used", "created"),
+        "UPDATE": ("used",),
+    },
+    "refresh_tokens": {
+        "SELECT": ("id", "user_id", "token_hash", "expires", "revoked", "created"),
+        "INSERT": ("user_id", "token_hash", "expires", "revoked", "created"),
+        "UPDATE": ("revoked",),
+    },
+    "email_status": {
+        "SELECT": ("id", "user_id", "verified", "verified_at"),
+        "INSERT": ("user_id", "verified", "verified_at"),
+        "UPDATE": ("verified", "verified_at"),
+    },
 }
-REQUIRED_USER_COLUMN_SELECTS = ("id", "email", "name", "password", "token_version")
-REQUIRED_USER_COLUMN_UPDATES = ("password", "token_version")
+FORBIDDEN_TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 
 
 def main() -> int:
@@ -62,21 +79,22 @@ def main() -> int:
             if owner["rolcanlogin"]:
                 print("WARNING: migration role can log in; prefer a NOLOGIN owner role")
 
-            can_connect = connection.execute(text("""
+            if not connection.execute(text("""
                 SELECT has_database_privilege(:role, current_database(), 'CONNECT')
-            """), {"role": auth_role}).scalar_one()
-            can_use_schema = connection.execute(text("""
-                SELECT has_schema_privilege(:role, 'public', 'USAGE')
-            """), {"role": auth_role}).scalar_one()
-            if not can_connect:
+            """), {"role": auth_role}).scalar_one():
                 failures.append("authentication role lacks CONNECT on current database")
-            if not can_use_schema:
+            if not connection.execute(text("""
+                SELECT has_schema_privilege(:role, 'public', 'USAGE')
+            """), {"role": auth_role}).scalar_one():
                 failures.append("authentication role lacks USAGE on public schema")
+            if connection.execute(text("""
+                SELECT has_schema_privilege(:role, 'public', 'CREATE')
+            """), {"role": auth_role}).scalar_one():
+                failures.append("authentication role has CREATE on public schema")
 
-            membership = connection.execute(text("""
+            if connection.execute(text("""
                 SELECT pg_has_role(:auth_role, :owner_role, 'MEMBER')
-            """), {"auth_role": auth_role, "owner_role": owner_role}).scalar_one()
-            if membership:
+            """), {"auth_role": auth_role, "owner_role": owner_role}).scalar_one():
                 failures.append("authentication role inherits membership in migration role")
 
             owned = connection.execute(text("""
@@ -91,87 +109,55 @@ def main() -> int:
             if owned:
                 failures.append("authentication role owns public relations: " + ", ".join(owned))
 
-            for table, privileges in REQUIRED_TABLE_PRIVILEGES.items():
-                exists = connection.execute(text("""
+            for table, privilege_columns in REQUIRED_COLUMN_PRIVILEGES.items():
+                relation = "public." + table
+                if not connection.execute(text("""
                     SELECT to_regclass(:relation) IS NOT NULL
-                """), {"relation": "public." + table}).scalar_one()
-                if not exists:
+                """), {"relation": relation}).scalar_one():
                     failures.append(f"required authentication table missing: {table}")
                     continue
-                granted = []
-                for privilege in privileges:
-                    ok = connection.execute(text("""
+
+                for privilege, columns in privilege_columns.items():
+                    broad = connection.execute(text("""
                         SELECT has_table_privilege(:role, :relation, :privilege)
-                    """), {
-                        "role": auth_role,
-                        "relation": "public." + table,
-                        "privilege": privilege,
-                    }).scalar_one()
-                    if ok:
-                        granted.append(privilege)
-                    else:
-                        failures.append(f"missing {privilege} on public.{table}")
-                print(f"public.{table}: table privileges={','.join(granted) or '-'}")
+                    """), {"role": auth_role, "relation": relation, "privilege": privilege}).scalar_one()
+                    if broad:
+                        failures.append(
+                            f"authentication role has table-wide {privilege} on {relation}; "
+                            f"grant only the required columns: {', '.join(columns)}"
+                        )
+                    for column in columns:
+                        granted = connection.execute(text("""
+                            SELECT has_column_privilege(
+                                :role, :relation, :column_name, :privilege
+                            )
+                        """), {
+                            "role": auth_role,
+                            "relation": relation,
+                            "column_name": column,
+                            "privilege": privilege,
+                        }).scalar_one()
+                        if not granted:
+                            failures.append(f"missing {privilege} on {relation}.{column}")
 
-            broad_user_select = connection.execute(text("""
-                SELECT has_table_privilege(:role, 'public.users', 'SELECT')
-            """), {"role": auth_role}).scalar_one()
-            if broad_user_select:
-                failures.append(
-                    "authentication role has table-wide SELECT on users; "
-                    "grant SELECT only on id, email, name, password and token_version"
-                )
-
-            for column in REQUIRED_USER_COLUMN_SELECTS:
-                ok = connection.execute(text("""
-                    SELECT has_column_privilege(
-                        :role, 'public.users', :column_name, 'SELECT'
-                    )
-                """), {"role": auth_role, "column_name": column}).scalar_one()
-                if not ok:
-                    failures.append(f"missing SELECT on public.users.{column}")
-
-            for column in REQUIRED_USER_COLUMN_UPDATES:
-                ok = connection.execute(text("""
-                    SELECT has_column_privilege(
-                        :role, 'public.users', :column_name, 'UPDATE'
-                    )
-                """), {"role": auth_role, "column_name": column}).scalar_one()
-                if not ok:
-                    failures.append(f"missing UPDATE on public.users.{column}")
+                for privilege in FORBIDDEN_TABLE_PRIVILEGES:
+                    if privilege in privilege_columns:
+                        continue
+                    extra = connection.execute(text("""
+                        SELECT has_table_privilege(:role, :relation, :privilege)
+                    """), {"role": auth_role, "relation": relation, "privilege": privilege}).scalar_one()
+                    if extra:
+                        failures.append(f"authentication role has unexpected {privilege} on {relation}")
 
             for table in ("account_tokens", "refresh_tokens"):
                 sequence_name = connection.execute(text("""
                     SELECT pg_get_serial_sequence(:table_name, 'id')
                 """), {"table_name": "public." + table}).scalar_one()
                 if sequence_name:
-                    can_use = connection.execute(text("""
+                    if not connection.execute(text("""
                         SELECT has_sequence_privilege(:role, :sequence_name, 'USAGE')
-                    """), {"role": auth_role, "sequence_name": sequence_name}).scalar_one()
-                    if not can_use:
+                    """), {"role": auth_role, "sequence_name": sequence_name}).scalar_one():
                         failures.append(f"missing USAGE on sequence for public.{table}.id")
-
-            for privilege in ("INSERT", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
-                has_extra = connection.execute(text("""
-                    SELECT has_table_privilege(:role, 'public.users', :privilege)
-                """), {"role": auth_role, "privilege": privilege}).scalar_one()
-                if has_extra:
-                    failures.append(f"authentication role has unexpected {privilege} on public.users")
-
-            can_create_schema = connection.execute(text("""
-                SELECT has_schema_privilege(:role, 'public', 'CREATE')
-            """), {"role": auth_role}).scalar_one()
-            if can_create_schema:
-                failures.append("authentication role has CREATE on public schema")
-
-            broad_update = connection.execute(text("""
-                SELECT has_table_privilege(:role, 'public.users', 'UPDATE')
-            """), {"role": auth_role}).scalar_one()
-            if broad_update:
-                failures.append(
-                    "authentication role has table-wide UPDATE on users; "
-                    "grant UPDATE only on password and token_version columns"
-                )
 
         if failures:
             print("NOT READY:")
@@ -179,14 +165,8 @@ def main() -> int:
                 print(f"- {failure}")
             return 1
 
-        print(
-            "PASS: inspected pre-authentication role grants are present and "
-            "the role is not a migration-role member or public-table owner."
-        )
-        print(
-            "NOTE: this checks role eligibility only. It does not prove the "
-            "FastAPI application uses a separate auth connection."
-        )
+        print("PASS: required column-level auth grants are present; broad table grants are absent.")
+        print("NOTE: this checks role eligibility only; FastAPI still needs a separate auth connection.")
         return 0
     finally:
         engine.dispose()
