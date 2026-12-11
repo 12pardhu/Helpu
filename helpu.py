@@ -526,6 +526,19 @@ def ensure_user_plan(user:User,s:Session,commit:bool=True)->UserPlan:
    s.commit()
  user.plan=row.plan; user.plan_status=row.status
  return row
+
+def load_user_plan_view(user:User)->None:
+ # Auth-role sessions cannot read billing/plan rows. After credentials or a
+ # refresh token establish the principal, read the plan through the primary role.
+ s=SessionDB()
+ try:
+  set_tenant_context(s,user.id)
+  row=s.scalar(select(UserPlan).where(UserPlan.user_id==user.id))
+  if row:
+   user.plan=row.plan
+   user.plan_status=row.status
+ finally:
+  s.close()
 def current_month_audio_usage(user:User,s:Session)->int:
  now=datetime.now(timezone.utc); start=now.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
  value=s.scalar(select(func.coalesce(func.sum(AudioUsageRecord.duration_seconds),0)).where(AudioUsageRecord.user_id==user.id,AudioUsageRecord.created>=start))
@@ -707,6 +720,7 @@ def login(x:Login,s:Session=Depends(auth_db)):
  # Bind only after password verification. Plan bootstrap is deferred to the
  # first authenticated primary-database request; auth role cannot access plans.
  set_tenant_context(s,u.id)
+ load_user_plan_view(u)
  return {"access_token":token(u),"refresh_token":issue_refresh_token(u,s),"user":userview(u)}
 
 @app.post("/api/v1/auth/refresh")
@@ -723,6 +737,7 @@ def refresh_auth(x:RefreshRequest,s:Session=Depends(auth_db)):
  access=token(user); new_refresh=issue_refresh_token(user,s,commit=False)
  # Revoke the old token and persist its replacement atomically.
  s.commit()
+ load_user_plan_view(user)
  return {"access_token":access,"refresh_token":new_refresh,"user":userview(user)}
 @app.post("/api/v1/auth/logout")
 def logout_auth(x:RefreshRequest,s:Session=Depends(auth_db)):
