@@ -182,5 +182,6 @@ jobs:
       - name: Exercise pre-authentication role through its own connection
         run: python scripts/postgres_auth_role_integration.py
         env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
           NOVA_AUTH_DATABASE_URL: postgresql+psycopg://nova_auth_runtime:nova_test@localhost:5432/nova_test
           NOVA_AUTH_RUNTIME_ROLE: nova_auth_runtime
