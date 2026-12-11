@@ -345,6 +345,23 @@ def main() -> int:
         )
         assert uploaded.status_code == 201, f"workspace document upload status={uploaded.status_code}: {uploaded.text}"
         document_id = uploaded.json()["id"]
+        owner_collection = client.post(
+            "/api/v1/collections",
+            json={"name": "Owner knowledge", "workspace_id": workspace_id},
+            headers=owner_headers,
+        )
+        assert owner_collection.status_code == 201, (
+            f"owner collection create status={owner_collection.status_code}: {owner_collection.text}"
+        )
+        owner_collection_id = owner_collection.json()["id"]
+        owner_document_move = client.patch(
+            f"/api/v1/documents/{document_id}",
+            json={"collection_id": owner_collection_id},
+            headers=owner_headers,
+        )
+        assert owner_document_move.status_code == 200, (
+            f"owner document collection assignment status={owner_document_move.status_code}: {owner_document_move.text}"
+        )
 
         # Collections are private to their owner even when both users are active
         # members of the same workspace.
@@ -424,6 +441,14 @@ def main() -> int:
             )
             primary.commit()
         org_suspended_shared_list = client.get("/api/v1/shared/documents", headers=member_headers)
+        owner_suspended_collections = client.get("/api/v1/collections", headers=owner_headers)
+        owner_suspended_documents = client.get("/api/v1/documents", headers=owner_headers)
+        assert owner_suspended_collections.status_code == 200 and all(
+            item["id"] != owner_collection_id for item in owner_suspended_collections.json()
+        ), "suspended organization left workspace knowledge collection visible"
+        assert owner_suspended_documents.status_code == 200 and all(
+            item["id"] != document_id for item in owner_suspended_documents.json()
+        ), "suspended organization left workspace document visible"
         org_suspended_shared_read = client.get(
             f"/api/v1/shared/documents/{document_id}", headers=member_headers
         )
