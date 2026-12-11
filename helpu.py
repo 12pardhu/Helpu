@@ -753,6 +753,7 @@ def add_workspace_member(workspace_id:int,x:WorkspaceMemberCreate,u:User=Depends
  actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
  org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
  if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ set_tenant_context(s,u.id,workspace.id)
  target=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if not target: raise HTTPException(404,"User must register before being added to a workspace")
  org_member=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==target.id))
@@ -772,6 +773,7 @@ def workspace_admin_context(workspace_id:int,u:User,s:Session)->tuple[Workspace,
  actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
  org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
  if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ set_tenant_context(s,u.id,workspace.id)
  return workspace,actor
 
 def record_workspace_audit(s:Session,workspace_id:int,actor_id:int|None,subject_id:int|None,action:str,details:dict|None=None):
@@ -835,6 +837,7 @@ async def create_workspace_invite(workspace_id:int,x:WorkspaceInviteCreate,reque
  actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
  org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
  if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ set_tenant_context(s,u.id,workspace.id)
  email=str(x.email).lower()
  if email==u.email.lower(): raise HTTPException(422,"You cannot invite your own account")
  existing=s.scalar(select(User).where(User.email==email))
@@ -864,6 +867,7 @@ def list_workspace_invites(workspace_id:int,u:User=Depends(current),s:Session=De
  actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
  org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
  if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ set_tenant_context(s,u.id,workspace.id)
  now=datetime.now(timezone.utc)
  rows=s.scalars(select(WorkspaceInvite).where(WorkspaceInvite.workspace_id==workspace_id,WorkspaceInvite.accepted_at.is_(None),WorkspaceInvite.revoked_at.is_(None),WorkspaceInvite.expires>now).order_by(WorkspaceInvite.created.desc())).all()
  return [{"id":row.id,"email":row.invited_email,"role":row.role,"expires_at":row.expires.isoformat(),"created_at":row.created.isoformat()} for row in rows]
@@ -875,6 +879,7 @@ def revoke_workspace_invite(workspace_id:int,invite_id:int,u:User=Depends(curren
  actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
  org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
  if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ set_tenant_context(s,u.id,workspace.id)
  invite=s.scalar(select(WorkspaceInvite).where(WorkspaceInvite.id==invite_id,WorkspaceInvite.workspace_id==workspace_id,WorkspaceInvite.accepted_at.is_(None),WorkspaceInvite.revoked_at.is_(None)))
  if not invite: raise HTTPException(404,"Pending invitation not found")
  invite.revoked_at=datetime.now(timezone.utc);record_workspace_audit(s,workspace_id,u.id,None,"invite.revoked",{"email":invite.invited_email});s.commit()
@@ -889,6 +894,7 @@ def accept_workspace_invite(x:WorkspaceInviteAccept,u:User=Depends(current),s:Se
  if invite.invited_email.lower()!=u.email.lower(): raise HTTPException(403,"This invitation belongs to a different email address")
  workspace=s.get(Workspace,invite.workspace_id)
  if not workspace or workspace.status!="active": raise HTTPException(404,"Workspace not found")
+ set_tenant_context(s,u.id,workspace.id)
  org_member=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id))
  if org_member: org_member.status="active"
  else: s.add(OrganizationMembership(organization_id=workspace.organization_id,user_id=u.id,role="member",status="active"))
