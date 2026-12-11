@@ -271,6 +271,28 @@ class DocumentShare(Base):
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
  __table_args__=(UniqueConstraint("document_id","recipient_user_id",name="uq_document_share_recipient"),)
 
+class ResumeShare(Base):
+ __tablename__="resume_shares"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ resume_id:Mapped[int]=mapped_column(ForeignKey("resumes.id",ondelete="CASCADE"),index=True)
+ owner_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ recipient_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ permission:Mapped[str]=mapped_column(String(20),default="viewer")
+ revoked_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+ __table_args__=(UniqueConstraint("resume_id","recipient_user_id",name="uq_resume_share_recipient"),)
+
+class SessionMemberShare(Base):
+ __tablename__="session_member_shares"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ session_id:Mapped[int]=mapped_column(ForeignKey("copilot_sessions.id",ondelete="CASCADE"),index=True)
+ owner_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ recipient_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ permission:Mapped[str]=mapped_column(String(20),default="viewer")
+ revoked_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+ __table_args__=(UniqueConstraint("session_id","recipient_user_id",name="uq_session_member_share_recipient"),)
+
 class Team(Base):
  __tablename__="teams"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
@@ -1690,6 +1712,97 @@ def get_resume(rid:int,u:User=Depends(current),s:Session=Depends(db)):
  x=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
  if not x: raise HTTPException(404,"Resume not found")
  return {"id":x.id,"filename":x.filename,"content":x.content,"extracted":json.loads(x.extracted or "{}"),"created_at":x.created.isoformat()}
+def validate_member_share(workspace_id:int|None,recipient_user_id:int,u:User,s:Session):
+ if workspace_id is None: raise HTTPException(409,"Only team workspace resources can be shared with members")
+ workspace=resolve_workspace(u,s,workspace_id,write=True)
+ if workspace.kind!="team": raise HTTPException(409,"Personal workspace resources cannot be shared")
+ recipient=s.scalar(select(User).join(WorkspaceMembership,WorkspaceMembership.user_id==User.id).join(OrganizationMembership,OrganizationMembership.user_id==User.id).where(User.id==recipient_user_id,WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.status=="active",OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.status=="active"))
+ if not recipient: raise HTTPException(404,"Active workspace member not found")
+ if recipient.id==u.id: raise HTTPException(422,"A resource cannot be shared with its owner")
+ return workspace,recipient
+
+@app.post("/api/v1/resumes/{rid}/shares",status_code=201)
+def share_resume(rid:int,x:DocumentShareCreate,u:User=Depends(current),s:Session=Depends(db)):
+ obj=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
+ if not obj: raise HTTPException(404,"Resume not found")
+ workspace,recipient=validate_member_share(obj.workspace_id,x.recipient_user_id,u,s)
+ row=s.scalar(select(ResumeShare).where(ResumeShare.resume_id==rid,ResumeShare.recipient_user_id==recipient.id))
+ if row:
+  if row.revoked_at is None: raise HTTPException(409,"Resume is already shared with this member")
+  row.revoked_at=None;row.permission=x.permission
+ else:
+  row=ResumeShare(resume_id=rid,owner_user_id=u.id,recipient_user_id=recipient.id,permission=x.permission);s.add(row)
+ record_workspace_audit(s,workspace.id,u.id,recipient.id,"resume.shared",{"resume_id":rid,"permission":x.permission});s.commit();s.refresh(row)
+ return {"id":row.id,"resume_id":rid,"recipient_user_id":recipient.id,"permission":row.permission,"status":"active"}
+
+@app.get("/api/v1/resumes/{rid}/shares")
+def list_resume_shares(rid:int,u:User=Depends(current),s:Session=Depends(db)):
+ obj=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
+ if not obj: raise HTTPException(404,"Resume not found")
+ rows=s.scalars(select(ResumeShare).where(ResumeShare.resume_id==rid,ResumeShare.owner_user_id==u.id,ResumeShare.revoked_at.is_(None))).all()
+ return [{"id":r.id,"recipient_user_id":r.recipient_user_id,"permission":r.permission,"created_at":r.created.isoformat()} for r in rows]
+
+@app.delete("/api/v1/resumes/{rid}/shares/{share_id}",status_code=204)
+def revoke_resume_share(rid:int,share_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ obj=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
+ if not obj: raise HTTPException(404,"Resume not found")
+ row=s.scalar(select(ResumeShare).where(ResumeShare.id==share_id,ResumeShare.resume_id==rid,ResumeShare.owner_user_id==u.id,ResumeShare.revoked_at.is_(None)))
+ if not row: raise HTTPException(404,"Active resume share not found")
+ row.revoked_at=datetime.now(timezone.utc);record_workspace_audit(s,obj.workspace_id,u.id,row.recipient_user_id,"resume.share_revoked",{"resume_id":rid,"share_id":share_id});s.commit()
+
+@app.post("/api/v1/sessions/{sid}/member-shares",status_code=201)
+def share_session_with_member(sid:int,x:DocumentShareCreate,u:User=Depends(current),s:Session=Depends(db)):
+ obj=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ if not obj: raise HTTPException(404,"Session not found")
+ workspace,recipient=validate_member_share(obj.workspace_id,x.recipient_user_id,u,s)
+ row=s.scalar(select(SessionMemberShare).where(SessionMemberShare.session_id==sid,SessionMemberShare.recipient_user_id==recipient.id))
+ if row:
+  if row.revoked_at is None: raise HTTPException(409,"Session is already shared with this member")
+  row.revoked_at=None;row.permission=x.permission
+ else:
+  row=SessionMemberShare(session_id=sid,owner_user_id=u.id,recipient_user_id=recipient.id,permission=x.permission);s.add(row)
+ record_workspace_audit(s,workspace.id,u.id,recipient.id,"session.shared",{"session_id":sid,"permission":x.permission});s.commit();s.refresh(row)
+ return {"id":row.id,"session_id":sid,"recipient_user_id":recipient.id,"permission":row.permission,"status":"active"}
+
+@app.get("/api/v1/sessions/{sid}/member-shares")
+def list_session_member_shares(sid:int,u:User=Depends(current),s:Session=Depends(db)):
+ obj=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ if not obj: raise HTTPException(404,"Session not found")
+ rows=s.scalars(select(SessionMemberShare).where(SessionMemberShare.session_id==sid,SessionMemberShare.owner_user_id==u.id,SessionMemberShare.revoked_at.is_(None))).all()
+ return [{"id":r.id,"recipient_user_id":r.recipient_user_id,"permission":r.permission,"created_at":r.created.isoformat()} for r in rows]
+
+@app.delete("/api/v1/sessions/{sid}/member-shares/{share_id}",status_code=204)
+def revoke_session_member_share(sid:int,share_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ obj=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ if not obj: raise HTTPException(404,"Session not found")
+ row=s.scalar(select(SessionMemberShare).where(SessionMemberShare.id==share_id,SessionMemberShare.session_id==sid,SessionMemberShare.owner_user_id==u.id,SessionMemberShare.revoked_at.is_(None)))
+ if not row: raise HTTPException(404,"Active session share not found")
+ row.revoked_at=datetime.now(timezone.utc);record_workspace_audit(s,obj.workspace_id,u.id,row.recipient_user_id,"session.share_revoked",{"session_id":sid,"share_id":share_id});s.commit()
+
+@app.get("/api/v1/shared/resumes")
+def list_shared_resumes(u:User=Depends(current),s:Session=Depends(db)):
+ rows=s.execute(select(Resume,ResumeShare).join(ResumeShare,ResumeShare.resume_id==Resume.id).join(Workspace,Workspace.id==Resume.workspace_id).join(WorkspaceMembership,and_(WorkspaceMembership.workspace_id==Workspace.id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active")).join(OrganizationMembership,and_(OrganizationMembership.organization_id==Workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active")).where(ResumeShare.recipient_user_id==u.id,ResumeShare.revoked_at.is_(None),Workspace.status=="active")).all()
+ return [{"id":obj.id,"filename":obj.filename,"workspace_id":obj.workspace_id,"permission":grant.permission,"shared_at":grant.created.isoformat()} for obj,grant in rows]
+
+@app.get("/api/v1/shared/resumes/{rid}")
+def read_shared_resume(rid:int,u:User=Depends(current),s:Session=Depends(db)):
+ row=s.execute(select(Resume,ResumeShare).join(ResumeShare,ResumeShare.resume_id==Resume.id).join(Workspace,Workspace.id==Resume.workspace_id).join(WorkspaceMembership,and_(WorkspaceMembership.workspace_id==Workspace.id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active")).join(OrganizationMembership,and_(OrganizationMembership.organization_id==Workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active")).where(Resume.id==rid,ResumeShare.recipient_user_id==u.id,ResumeShare.revoked_at.is_(None),Workspace.status=="active")).first()
+ if not row: raise HTTPException(404,"Shared resume not found")
+ obj,grant=row
+ return {"id":obj.id,"filename":obj.filename,"content":obj.content,"extracted":json.loads(obj.extracted or "{}"),"workspace_id":obj.workspace_id,"permission":grant.permission,"read_only":True}
+
+@app.get("/api/v1/shared/sessions")
+def list_shared_sessions(u:User=Depends(current),s:Session=Depends(db)):
+ rows=s.execute(select(CopilotSession,SessionMemberShare).join(SessionMemberShare,SessionMemberShare.session_id==CopilotSession.id).join(Workspace,Workspace.id==CopilotSession.workspace_id).join(WorkspaceMembership,and_(WorkspaceMembership.workspace_id==Workspace.id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active")).join(OrganizationMembership,and_(OrganizationMembership.organization_id==Workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active")).where(SessionMemberShare.recipient_user_id==u.id,SessionMemberShare.revoked_at.is_(None),Workspace.status=="active")).all()
+ return [{"id":obj.id,"title":obj.title,"session_type":obj.kind,"workspace_id":obj.workspace_id,"permission":grant.permission,"shared_at":grant.created.isoformat()} for obj,grant in rows]
+
+@app.get("/api/v1/shared/sessions/{sid}")
+def read_shared_session_member(sid:int,u:User=Depends(current),s:Session=Depends(db)):
+ row=s.execute(select(CopilotSession,SessionMemberShare).join(SessionMemberShare,SessionMemberShare.session_id==CopilotSession.id).join(Workspace,Workspace.id==CopilotSession.workspace_id).join(WorkspaceMembership,and_(WorkspaceMembership.workspace_id==Workspace.id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active")).join(OrganizationMembership,and_(OrganizationMembership.organization_id==Workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active")).where(CopilotSession.id==sid,SessionMemberShare.recipient_user_id==u.id,SessionMemberShare.revoked_at.is_(None),Workspace.status=="active")).first()
+ if not row: raise HTTPException(404,"Shared session not found")
+ obj,grant=row
+ return {"id":obj.id,"title":obj.title,"session_type":obj.kind,"created_at":obj.created.isoformat(),"messages":[{"role":m.role,"content":m.content} for m in sorted(obj.messages,key=lambda item:item.id)],"workspace_id":obj.workspace_id,"permission":grant.permission,"read_only":True}
+
 @app.patch("/api/v1/resumes/{rid}")
 def edit_resume(rid:int,x:ResumeEdit,u:User=Depends(current),s:Session=Depends(db)):
  obj=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
