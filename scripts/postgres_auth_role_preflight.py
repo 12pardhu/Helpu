@@ -149,7 +149,7 @@ def main() -> int:
                     if extra:
                         failures.append(f"authentication role has unexpected {privilege} on {relation}")
 
-            for table in ("account_tokens", "refresh_tokens"):
+            for table in ("account_tokens", "refresh_tokens", "email_status"):
                 sequence_name = connection.execute(text("""
                     SELECT pg_get_serial_sequence(:table_name, 'id')
                 """), {"table_name": "public." + table}).scalar_one()
