@@ -185,3 +185,13 @@ jobs:
           DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
           NOVA_AUTH_DATABASE_URL: postgresql+psycopg://nova_auth_runtime:nova_test@localhost:5432/nova_test
           NOVA_AUTH_RUNTIME_ROLE: nova_auth_runtime
+      - name: Exercise authentication HTTP flows with separate PostgreSQL roles
+        run: python scripts/postgres_auth_http_integration.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+          NOVA_AUTH_DATABASE_URL: postgresql+psycopg://nova_auth_runtime:nova_test@localhost:5432/nova_test
+          NOVA_AUTH_RUNTIME_ROLE: nova_auth_runtime
+          JWT_SECRET: nova-ci-http-auth-test-secret
+          ENVIRONMENT: ci
+          AUTO_CREATE_TABLES: "false"
+          REQUIRE_EMAIL_VERIFICATION: "true"
