@@ -169,6 +169,8 @@ jobs:
             IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
             seq_name := pg_get_serial_sequence('public.refresh_tokens', 'id');
             IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
+            seq_name := pg_get_serial_sequence('public.email_status', 'id');
+            IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
           END $body$;
           SQL
       - name: Verify least-privilege pre-authentication role grants
