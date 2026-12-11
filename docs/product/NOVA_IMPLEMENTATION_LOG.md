@@ -471,3 +471,6 @@ Added `scripts/postgres_auth_role_integration.py` and a PostgreSQL CI step that 
 
 
 When configured, application startup now requires `NOVA_AUTH_RUNTIME_ROLE`, requires PostgreSQL, checks the connected auth role matches the expected role, confirms it differs from the primary role, and rejects superuser/BYPASSRLS credentials. The startup check does not provision grants or certify all object privileges; the CI/staging preflight remains required.
+
+
+A separate FastAPI TestClient suite now runs with the application configured for two PostgreSQL credentials: primary-role registration-independent fixtures and the restricted authentication role. It covers incorrect passwords, the unverified-account gate, refresh rotation/replay, logout revocation, password-reset ownership/replay/session invalidation, email-verification ownership/replay, and restored access after verification. The disposable user is deleted during cleanup; no SMTP or external service is used.
