@@ -100,3 +100,20 @@ def test_team_resource_shares_can_be_revoked():
     assert asyncio.run(req("POST", f"/api/v1/teams/{team_id}/sessions/{session_id}/share?role=viewer", headers=owner)).status_code == 201
     assert asyncio.run(req("DELETE", f"/api/v1/teams/{team_id}/sessions/{session_id}/share", headers=owner)).status_code == 204
     assert asyncio.run(req("GET", f"/api/v1/teams/{team_id}/sessions/{session_id}", headers=member)).status_code == 404
+
+
+
+def test_team_audit_log_records_sharing_and_is_admin_only():
+    owner, _ = auth()
+    member, member_email = auth()
+    team_id = create_team(owner)
+    invite_member(owner, team_id, member, member_email)
+    uploaded = asyncio.run(req("POST", "/api/v1/documents", headers=owner, files={"file": ("audit.txt", b"Audit test notes", "text/plain")}))
+    document_id = uploaded.json()["id"]
+    shared = asyncio.run(req("POST", f"/api/v1/teams/{team_id}/documents/{document_id}/share", headers=owner))
+    assert shared.status_code == 201
+    owner_log = asyncio.run(req("GET", f"/api/v1/teams/{team_id}/audit", headers=owner))
+    member_log = asyncio.run(req("GET", f"/api/v1/teams/{team_id}/audit", headers=member))
+    assert owner_log.status_code == 200
+    assert any(row["action"] == "document.shared" and row["resource_id"] == str(document_id) for row in owner_log.json())
+    assert member_log.status_code == 403
