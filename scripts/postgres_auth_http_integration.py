@@ -37,6 +37,8 @@ def main() -> int:
     new_password = "Rotated-Probe-Password-2026!"
     user_id = None
     member_user_id = None
+    organization_id = None
+    workspace_id = None
     checks = []
 
     try:
@@ -232,6 +234,7 @@ def main() -> int:
             )
             primary.add(organization)
             primary.flush()
+            organization_id = organization.id
             workspace = api.Workspace(
                 organization_id=organization.id,
                 name="Security Integration",
@@ -242,6 +245,7 @@ def main() -> int:
             )
             primary.add(workspace)
             primary.flush()
+            workspace_id = workspace.id
             primary.add(api.OrganizationMembership(
                 organization_id=organization.id, user_id=user_id, role="owner", status="active"
             ))
@@ -264,7 +268,6 @@ def main() -> int:
                 workspace_id=workspace.id, user_id=member_user_id, role="member", status="active"
             ))
             primary.commit()
-            workspace_id = workspace.id
 
         owner_headers = {"Authorization": f"Bearer {new_access}"}
         member_headers = {"Authorization": f"Bearer {api.token(member)}"}
@@ -291,8 +294,24 @@ def main() -> int:
         print(f"FAIL: PostgreSQL HTTP authentication integration: {exc}")
         raise
     finally:
-        if user_id is not None or member_user_id is not None:
+        if user_id is not None or member_user_id is not None or organization_id is not None:
             with api.SessionDB() as primary:
+                # Remove the disposable tenant before its creator: workspaces.created_by_user_id
+                # intentionally has a restrictive FK, so deleting the user first is invalid.
+                if workspace_id is not None:
+                    primary.query(api.WorkspaceMembership).filter(
+                        api.WorkspaceMembership.workspace_id == workspace_id
+                    ).delete(synchronize_session=False)
+                    primary.query(api.Workspace).filter(
+                        api.Workspace.id == workspace_id
+                    ).delete(synchronize_session=False)
+                if organization_id is not None:
+                    primary.query(api.OrganizationMembership).filter(
+                        api.OrganizationMembership.organization_id == organization_id
+                    ).delete(synchronize_session=False)
+                    primary.query(api.Organization).filter(
+                        api.Organization.id == organization_id
+                    ).delete(synchronize_session=False)
                 if member_user_id is not None:
                     primary.query(api.User).filter(api.User.id == member_user_id).delete(synchronize_session=False)
                 if user_id is not None:
