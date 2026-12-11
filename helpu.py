@@ -28,6 +28,16 @@ if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+psycopg
 elif DB.startswith("postgresql://"): DB=DB.replace("postgresql://","postgresql+psycopg://",1)
 engine=create_engine(DB,connect_args={"check_same_thread":False} if DB.startswith("sqlite") else {},pool_pre_ping=True)
 SessionDB=sessionmaker(engine,autoflush=False,autocommit=False)
+
+# Optional dedicated least-privilege connection for pre-auth account/token flows.
+# Keep registration and authenticated product operations on the primary DB role.
+AUTH_DB=os.getenv("NOVA_AUTH_DATABASE_URL","").strip()
+if AUTH_DB.startswith("postgres://"): AUTH_DB=AUTH_DB.replace("postgres://","postgresql+psycopg://",1)
+elif AUTH_DB.startswith("postgresql://"): AUTH_DB=AUTH_DB.replace("postgresql://","postgresql+psycopg://",1)
+if AUTH_DB and AUTH_DB == DB:
+ raise RuntimeError("NOVA_AUTH_DATABASE_URL must use a distinct database credential/role from DATABASE_URL")
+auth_engine=create_engine(AUTH_DB,connect_args={"check_same_thread":False} if AUTH_DB.startswith("sqlite") else {},pool_pre_ping=True) if AUTH_DB else None
+AuthSessionDB=sessionmaker(auth_engine,autoflush=False,autocommit=False) if auth_engine else SessionDB
 WEB_DIST = Path(__file__).resolve().parent / "web_dist"
 JWT_SECRET=os.getenv("JWT_SECRET","local-only-change-this-before-deploying")
 if os.getenv("ENVIRONMENT","development")=="production" and JWT_SECRET=="local-only-change-this-before-deploying": raise RuntimeError("Set a strong JWT_SECRET before production startup")
@@ -455,6 +465,14 @@ def db():
  try: yield s
  finally: s.close()
 
+def auth_db():
+ # Shared-credential fallback preserves existing deployments until the
+ # dedicated role is configured; a configured auth DB never silently falls back.
+ factory=AuthSessionDB
+ s=factory()
+ try: yield s
+ finally: s.close()
+
 def ensure_personal_workspace(user:User,s:Session)->Workspace:
  row=s.scalar(select(Workspace).join(Organization,Workspace.organization_id==Organization.id).where(Organization.created_by_user_id==user.id,Workspace.kind=="personal"))
  if row: return row
@@ -683,16 +701,16 @@ async def register(x:Register,s:Session=Depends(db)):
  ensure_user_plan(u,s)
  return {"access_token":token(u),"refresh_token":issue_refresh_token(u,s),"user":userview(u)}
 @app.post("/api/v1/auth/login")
-def login(x:Login,s:Session=Depends(db)):
+def login(x:Login,s:Session=Depends(auth_db)):
  u=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if not u or not checkpw(x.password,u.password): raise HTTPException(401,"Incorrect email or password")
- # Do not bind an unverified email lookup; bind only after password verification.
+ # Bind only after password verification. Plan bootstrap is deferred to the
+ # first authenticated primary-database request; auth role cannot access plans.
  set_tenant_context(s,u.id)
- ensure_user_plan(u,s)
  return {"access_token":token(u),"refresh_token":issue_refresh_token(u,s),"user":userview(u)}
 
 @app.post("/api/v1/auth/refresh")
-def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
+def refresh_auth(x:RefreshRequest,s:Session=Depends(auth_db)):
  digest=hashlib.sha256(x.refresh_token.encode()).hexdigest()
  row=s.scalar(select(RefreshToken).where(RefreshToken.token_hash==digest,RefreshToken.revoked==0).with_for_update())
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(401,"Refresh token expired or revoked")
@@ -700,15 +718,14 @@ def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
  set_tenant_context(s,row.user_id)
  user=s.get(User,row.user_id)
  if not user: raise HTTPException(401,"Account not found")
- # Keep every write inside the locked refresh-token transaction.
- ensure_user_plan(user,s,commit=False)
+ # Keep token rotation atomic on the dedicated auth connection.
  row.revoked=1
  access=token(user); new_refresh=issue_refresh_token(user,s,commit=False)
  # Revoke the old token and persist its replacement atomically.
  s.commit()
  return {"access_token":access,"refresh_token":new_refresh,"user":userview(user)}
 @app.post("/api/v1/auth/logout")
-def logout_auth(x:RefreshRequest,s:Session=Depends(db)):
+def logout_auth(x:RefreshRequest,s:Session=Depends(auth_db)):
  digest=hashlib.sha256(x.refresh_token.encode()).hexdigest()
  row=s.scalar(select(RefreshToken).where(RefreshToken.token_hash==digest))
  if row:
@@ -1544,7 +1561,7 @@ async def issue_account_token(user:User,purpose:str,s:Session):
  return sent
 
 @app.post("/api/v1/auth/request-password-reset")
-async def request_password_reset(x:PasswordResetRequest,request:Request,s:Session=Depends(db)):
+async def request_password_reset(x:PasswordResetRequest,request:Request,s:Session=Depends(auth_db)):
  enforce_recovery_rate_limit(request,str(x.email),"password-reset")
  user=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if user:
@@ -1552,7 +1569,7 @@ async def request_password_reset(x:PasswordResetRequest,request:Request,s:Sessio
   except Exception: pass
  return {"message":"If this account exists and email delivery is configured, reset instructions will be sent."}
 @app.post("/api/v1/auth/reset-password")
-def reset_password(x:PasswordReset,s:Session=Depends(db)):
+def reset_password(x:PasswordReset,s:Session=Depends(auth_db)):
  row=s.scalar(select(AccountToken).where(AccountToken.purpose=="reset",AccountToken.token_hash==account_token_hash(x.token),AccountToken.used==0).with_for_update())
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired reset token")
  user=s.get(User,row.user_id)
@@ -1563,7 +1580,7 @@ def reset_password(x:PasswordReset,s:Session=Depends(db)):
  s.commit()
  return {"message":"Password updated. Sign in with your new password."}
 @app.post("/api/v1/auth/request-verification")
-async def request_verification(x:VerificationRequest,request:Request,s:Session=Depends(db)):
+async def request_verification(x:VerificationRequest,request:Request,s:Session=Depends(auth_db)):
  enforce_recovery_rate_limit(request,str(x.email),"email-verification")
  user=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if user:
@@ -1571,7 +1588,7 @@ async def request_verification(x:VerificationRequest,request:Request,s:Session=D
   except Exception: pass
  return {"message":"If this account exists and email delivery is configured, verification instructions will be sent."}
 @app.post("/api/v1/auth/verify-email")
-def verify_email(x:PasswordResetRequestWithToken,s:Session=Depends(db)):
+def verify_email(x:PasswordResetRequestWithToken,s:Session=Depends(auth_db)):
  row=s.scalar(select(AccountToken).where(AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(x.token),AccountToken.used==0).with_for_update())
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired verification token")
  user=s.get(User,row.user_id)
@@ -1584,7 +1601,7 @@ def verify_email(x:PasswordResetRequestWithToken,s:Session=Depends(db)):
  return {"message":"Email verified successfully."}
 
 @app.get("/api/v1/auth/verify-email")
-def verify_email_link(email:EmailStr,token:str,s:Session=Depends(db)):
+def verify_email_link(email:EmailStr,token:str,s:Session=Depends(auth_db)):
  row=s.scalar(select(AccountToken).where(AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(token),AccountToken.used==0).with_for_update())
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired verification token")
  user=s.get(User,row.user_id)
