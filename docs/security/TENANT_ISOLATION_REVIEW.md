@@ -70,3 +70,18 @@ These are API/application-layer regression tests; they do not establish PostgreS
 The current tenancy model uses nullable `workspace_id` foreign keys on legacy resource tables and application-level membership checks. Standard foreign keys ensure a workspace exists but do not ensure that the resource's `user_id` is a member of that workspace, nor that a share's owner/recipient belong to the same organization. Those are cross-table invariants and need a deliberate PostgreSQL migration strategy (composite keys/foreign keys or carefully validated triggers) after checking existing production data.
 
 No PostgreSQL RLS policies, tenant composite constraints, production migrations, queue infrastructure or deployment changes are claimed by this review. Migration 0012 backfills personal workspaces; later migrations add sharing tables. Production database changes remain out of scope pending a separate staging rehearsal and backup/rollback plan.
+
+
+## PostgreSQL integrity migration 0017
+
+Migration `0017_tenant_integrity_constraints` adds database-level ownership checks on PostgreSQL:
+
+- A non-null resource `workspace_id` and its `user_id` must match a row in `workspace_memberships(workspace_id, user_id)`.
+- A share's `owner_user_id` must match the `user_id` of its referenced document, resume or session.
+- Composite unique keys on resource `(id, user_id)` support the ownership foreign keys.
+- Workspace membership deletion is restricted while owned workspace resources still reference that membership; deactivate membership rather than deleting it until resources are reassigned or archived.
+- Share rows cascade with their owning resource.
+
+The migration is deliberately PostgreSQL-only. Other dialects print a skip notice and continue without database enforcement. It does not add RLS and does not enforce that share recipients remain active members; recipient authorization is still checked by the application and preflight scanner. It also does not cover every tenant-bearing table, object storage, caches, embeddings or telemetry.
+
+**Before applying:** restore a staging backup, run `scripts/tenant_integrity_preflight.py`, resolve every failed check, rehearse upgrade and downgrade, and verify all application flows that remove memberships. The migration does not repair inconsistent records. Do not run it against production without a separate approved backup/rollback and maintenance plan.
