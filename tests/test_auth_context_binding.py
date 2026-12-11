@@ -75,3 +75,44 @@ def test_logout_binds_context_before_revoking_resolved_token():
         and any(isinstance(target, ast.Attribute) and target.attr == "revoked" for target in node.targets)
     ]
     assert revoke_lines and context < min(revoke_lines)
+
+
+def test_pre_auth_routes_use_dedicated_auth_database_dependency():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    expected = {
+        "login", "refresh_auth", "logout_auth", "request_password_reset",
+        "reset_password", "request_verification", "verify_email", "verify_email_link",
+    }
+    routes = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    for name in expected:
+        fn = routes[name]
+        dependency = next(
+            node.value for node in fn.args.defaults + fn.args.kw_defaults
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Depends"
+        )
+        assert isinstance(dependency, ast.Name) and dependency.id == "auth_db", name
+
+
+def test_registration_and_authenticated_user_dependency_stay_on_primary_database():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    routes = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    for name in ("register", "current"):
+        fn = routes[name]
+        assert any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Depends"
+            and node.args and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "db"
+            for node in ast.walk(fn)
+        ), name
