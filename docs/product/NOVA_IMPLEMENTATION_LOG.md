@@ -76,3 +76,24 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Added `docs/security/TENANT_ISOLATION_REVIEW.md` with the current ownership model, reviewed authorization surfaces, remaining verification and commercial multi-tenancy release controls.
 - Hardened the transcription WebSocket to check JWT token version, matching HTTP authentication and team collaboration WebSocket behavior.
 - Added a regression test for rejection of a stale/revoked transcription WebSocket token. This follow-up commit still needs a fresh CI result; do not merge until it passes.
+
+
+## Organization/workspace foundation implementation (2026-12-11)
+
+- Added `Organization`, `Workspace`, `OrganizationMembership` and `WorkspaceMembership` SQLAlchemy models with unique membership constraints and active-status fields.
+- Added Alembic revision `0012_nova_workspaces`. It creates the tenant tables idempotently, adds nullable workspace ownership to sessions, knowledge collections, documents and resumes, and backfills one personal organization/workspace plus owner memberships for every existing user.
+- New accounts receive a personal organization/workspace at registration. Existing users are backfilled by the migration; workspace resolution checks active organization and workspace membership on the server.
+- Added APIs to list/create organizations, list/create workspaces, and add already-registered users to a workspace. Workspace member assignment requires both workspace and organization admin authority.
+- Session, collection, document and resume creation can be associated with an authorized workspace. Workspace-aware list filters are available for sessions, collections, documents and resumes. Document-to-collection links are validated to remain in the same workspace.
+- Added a web workspace selector, organization/workspace creation controls, and registered-user workspace membership controls.
+- Added tests for personal workspace bootstrap, organization/workspace creation, membership assignment, resource workspace assignment and rejection of non-member access.
+- Account creator foreign keys use `SET NULL` so account deletion does not fail solely because the user originally created an organization/workspace.
+
+### Remaining tenant-security work (not complete)
+
+- Workspace resource queries still retain the existing per-user ownership rule; the current change does **not** yet enable cross-user resource collaboration merely because users share a workspace. Existing explicit Teams sharing remains separate.
+- Workspace filters are enforced on the new creation/listing paths but still need route-by-route coverage for every read/update/delete, AI retrieval, export, WebSocket, background job, analytics, cache and object-storage path.
+- PostgreSQL RLS policies are not enabled. They require a transaction-scoped connection context and a dedicated test suite before activation.
+- Workspace membership management currently adds registered users directly; invitation email, pending invitation lifecycle, removal/suspension, ownership transfer and role-change audit coverage remain to implement.
+- Migration must be exercised against a Neon-like PostgreSQL staging database with pre/post row-count and ownership checks before production use.
+- Do not enable Render auto-deploy or run the production migration until CI and staging migration validation pass.
