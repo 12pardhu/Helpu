@@ -133,3 +133,7 @@ jobs:
         run: python scripts/postgres_rls_context_smoke.py
         env:
           DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+      - name: Verify owner RLS policy under restricted role
+        run: python scripts/postgres_rls_policy_probe.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
