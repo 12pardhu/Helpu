@@ -86,6 +86,7 @@ class CopilotSession(Base):
  __tablename__="copilot_sessions"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
  user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ workspace_id:Mapped[int|None]=mapped_column(ForeignKey("workspaces.id",ondelete="SET NULL"),nullable=True,index=True)
  title:Mapped[str]=mapped_column(String(200))
  kind:Mapped[str]=mapped_column(String(30))
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
@@ -128,6 +129,7 @@ class KnowledgeCollection(Base):
  __tablename__="knowledge_collections"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
  user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ workspace_id:Mapped[int|None]=mapped_column(ForeignKey("workspaces.id",ondelete="SET NULL"),nullable=True,index=True)
  name:Mapped[str]=mapped_column(String(100))
  description:Mapped[str]=mapped_column(String(300),default="")
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
@@ -137,6 +139,7 @@ class Document(Base):
  __tablename__="documents"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
  user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ workspace_id:Mapped[int|None]=mapped_column(ForeignKey("workspaces.id",ondelete="SET NULL"),nullable=True,index=True)
  collection_id:Mapped[int|None]=mapped_column(ForeignKey("knowledge_collections.id",ondelete="SET NULL"),nullable=True,index=True)
  filename:Mapped[str]=mapped_column(String(255))
  content:Mapped[str]=mapped_column(Text)
@@ -146,6 +149,7 @@ class Resume(Base):
  __tablename__="resumes"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
  user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ workspace_id:Mapped[int|None]=mapped_column(ForeignKey("workspaces.id",ondelete="SET NULL"),nullable=True,index=True)
  filename:Mapped[str]=mapped_column(String(255))
  content:Mapped[str]=mapped_column(Text)
  extracted:Mapped[str]=mapped_column(Text,default="{}")
