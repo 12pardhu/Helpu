@@ -246,3 +246,17 @@ No production database migration, RLS policy, background queue, deployment or pa
 - Added SQLite regression tests for detected inconsistencies and gracefully skipped optional/missing tables.
 
 This is preflight detection, not database enforcement. It does not create constraints or RLS policies, repair rows, or certify production data. Run it against a restored staging snapshot, resolve all findings, then design a separate PostgreSQL enforcement migration with explicit rollback and backup rehearsal.
+
+
+## PostgreSQL tenant ownership constraints (2026-12-11)
+
+- Added migration `0017_tenant_integrity_constraints`.
+- On PostgreSQL, workspace-scoped resources must reference an active-or-existing membership row matching both `workspace_id` and `user_id`; membership status is intentionally not part of the foreign key, so suspension remains a separate authorization decision.
+- Document, resume and session share owner IDs must match the referenced resource owner through composite foreign keys.
+- Resource composite unique keys are created to support those foreign keys.
+- Membership deletion is restricted while resources still reference the membership; use suspension/deactivation or reassign/archive resources first.
+- The migration does not rewrite data. A failed preflight must be investigated before upgrade.
+- Non-PostgreSQL dialects explicitly skip these database constraints; they retain application-layer checks.
+- Updated the tenant-isolation review with staging, backup, downgrade and coverage limitations.
+
+Not implemented in this batch: PostgreSQL RLS, recipient membership foreign keys, tenant integrity for all other child tables, or production migration execution. No production database, deployment, secrets or payments were changed.
