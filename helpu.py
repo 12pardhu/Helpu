@@ -1410,6 +1410,15 @@ def active_team_membership(team_id:int,user_id:int,s:Session):
 def record_team_audit(s:Session,team_id:int,actor_user_id:int,action:str,resource_type:str,resource_id:int|str|None=None,metadata:dict|None=None):
  s.add(TeamAuditEvent(team_id=team_id,actor_user_id=actor_user_id,action=action,resource_type=resource_type,resource_id=str(resource_id) if resource_id is not None else None,metadata_json=json.dumps(metadata or {},separators=(",",":"))))
 
+@app.get("/api/v1/teams/{team_id}/audit")
+def list_team_audit_events(team_id:int,after_id:int=0,limit:int=50,u:User=Depends(current),s:Session=Depends(db)):
+ membership=active_team_membership(team_id,u.id,s)
+ if not membership: raise HTTPException(404,"Team not found.")
+ if membership.role not in ("owner","admin"): raise HTTPException(403,"Team owner or admin access required.")
+ safe_limit=max(1,min(limit,100))
+ rows=s.scalars(select(TeamAuditEvent).where(TeamAuditEvent.team_id==team_id,TeamAuditEvent.id>max(0,after_id)).order_by(TeamAuditEvent.id.desc()).limit(safe_limit)).all()
+ return [{"id":row.id,"actor_user_id":row.actor_user_id,"action":row.action,"resource_type":row.resource_type,"resource_id":row.resource_id,"metadata":json.loads(row.metadata_json or "{}"),"created_at":row.created.isoformat()} for row in rows]
+
 @app.post("/api/v1/teams/{team_id}/documents/{document_id}/share",status_code=201)
 def share_document_with_team(team_id:int,document_id:int,u:User=Depends(current),s:Session=Depends(db)):
  membership=active_team_membership(team_id,u.id,s)
