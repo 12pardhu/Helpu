@@ -432,3 +432,10 @@ This batch does not activate RLS or change production database policy. The conte
 - Redis client connection and socket timeouts are set to two seconds. If shared storage is configured but unavailable, API middleware and recovery endpoints return HTTP 503 rather than silently falling back to per-process counters.
 - Client IPs and recovery email identities are HMAC-SHA256 keyed before becoming Redis keys. The Redis URL must be supplied as a secret in the hosting environment; no connection string is committed and no Render service or database was changed.
 - Added tests for backend selection, atomic Lua invocation arguments, and sliding-window store behavior. CI execution is still required to validate the full suite.
+
+## Pre-authentication PostgreSQL role readiness (2026-12-11)
+
+- Added a read-only `scripts/postgres_auth_role_preflight.py` that checks a proposed authentication role is distinct from the migration role, LOGIN-capable, not SUPERUSER/BYPASSRLS, not a member of the migration role, and does not own public relations.
+- The checker verifies database/schema access, narrowly scoped privileges for `users`, `account_tokens`, `refresh_tokens`, and `email_status`, token sequence usage, and rejects table-wide UPDATE on `users` in favor of column-level updates to `password` and `token_version`.
+- PostgreSQL CI now creates a disposable `nova_auth_runtime` role with fixture grants and runs the preflight. Added static regression tests for the checker’s fail-closed/read-only design.
+- Important boundary: FastAPI still uses the single `DATABASE_URL` / `SessionDB`; no separate authentication connection is wired. The CI role fixture proves grant checks only and is not production role configuration or RLS certification. No production permissions, schema, secrets, or Render settings changed.
