@@ -21,6 +21,7 @@ from helpu_services.embeddings import embed_texts
 from helpu_services.retrieval import rank_embedded
 from helpu_services.coding import coding_interview_guidance
 from helpu_services.usage import audio_allowance_seconds, remaining_allowance_seconds, ai_request_allowance, remaining_requests
+from helpu_services.tenant_context import set_tenant_context
 
 DB=os.getenv("DATABASE_URL","sqlite:///./helpu.db")
 if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+psycopg://",1)
@@ -559,6 +560,7 @@ def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)
   if u and int(claims.get("ver",0))!=int(u.token_version or 0): raise ValueError()
  except Exception: raise HTTPException(401,"Invalid or expired session")
  if not u: raise HTTPException(401,"Account not found")
+ set_tenant_context(s,u.id)
  ensure_user_plan(u,s)
  if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
   status=s.scalar(select(EmailStatus).where(EmailStatus.user_id==u.id))
@@ -1357,6 +1359,7 @@ async def websocket_transcription(ws:WebSocket):
     await ws.send_json({"type":"error","message":"Verify your email before using live transcription."})
     await ws.close(code=4403)
     return
+  set_tenant_context(dbs,user.id)
   if requested_team is not None:
    try:
     credit_team_id=int(requested_team)
@@ -1376,6 +1379,7 @@ async def websocket_transcription(ws:WebSocket):
     await ws.send_json({"type":"error","message":"Invalid workspace selection"})
     await ws.close(code=4404)
     return
+   set_tenant_context(dbs,user.id,int(requested_workspace))
   # Keep WebSocket authentication parity with the HTTP dependency: expired
   # sessions are cleaned up before the audio stream is allowed to start.
   enforce_session_retention(user,dbs)
