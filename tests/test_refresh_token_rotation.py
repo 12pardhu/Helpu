@@ -66,22 +66,12 @@ def test_refresh_token_helper_can_defer_commit_for_atomic_rotation():
         for node in ast.walk(helper)
     )
 
-def test_refresh_plan_bootstrap_does_not_commit_while_token_row_is_locked():
+def test_refresh_uses_primary_plan_view_after_atomic_token_rotation():
     tree = ast.parse(APP.read_text(encoding="utf-8"))
     refresh = _function(tree, "refresh_auth")
-    plan_calls = [
-        node for node in ast.walk(refresh)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "ensure_user_plan"
-    ]
-    assert len(plan_calls) == 1
-    assert any(
-        keyword.arg == "commit"
-        and isinstance(keyword.value, ast.Constant)
-        and keyword.value.value is False
-        for keyword in plan_calls[0].keywords
-    )
+    source = ast.unparse(refresh)
+    assert source.index("s.commit()") < source.index("load_user_plan_view(user)")
+    assert "ensure_user_plan" not in source
 
 
 def test_user_plan_helper_supports_deferred_commit():
@@ -95,11 +85,14 @@ def test_user_plan_helper_supports_deferred_commit():
         and node.func.attr == "commit"
     ]
     assert len(commit_calls) == 1
-    parent_if = next(
+    commit_guard = next(
         node for node in ast.walk(helper)
-        if isinstance(node, ast.If) and commit_calls[0] in list(ast.walk(node))
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Name)
+        and node.test.id == "commit"
+        and commit_calls[0] in list(ast.walk(node))
     )
-    assert isinstance(parent_if.test, ast.Name) and parent_if.test.id == "commit"
+    assert commit_guard is not None
 
 def test_one_time_account_token_consumers_lock_the_token_row():
     tree = ast.parse(APP.read_text(encoding="utf-8"))
