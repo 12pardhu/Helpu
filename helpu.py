@@ -685,6 +685,63 @@ def add_workspace_member(workspace_id:int,x:WorkspaceMemberCreate,u:User=Depends
  return {"workspace_id":workspace_id,"user_id":target.id,"role":x.role,"status":"active"}
 
 
+def workspace_admin_context(workspace_id:int,u:User,s:Session)->tuple[Workspace,WorkspaceMembership]:
+ workspace=s.get(Workspace,workspace_id)
+ if not workspace or workspace.status!="active": raise HTTPException(404,"Workspace not found")
+ actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
+ org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
+ if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ return workspace,actor
+
+def record_workspace_audit(s:Session,workspace_id:int,actor_id:int|None,subject_id:int|None,action:str,details:dict|None=None):
+ s.add(WorkspaceAuditEvent(workspace_id=workspace_id,actor_user_id=actor_id,subject_user_id=subject_id,action=action,details_json=json.dumps(details or {},separators=(",",":"))))
+
+@app.get("/api/v1/workspaces/{workspace_id}/members")
+def list_workspace_members(workspace_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ workspace,_=workspace_admin_context(workspace_id,u,s)
+ rows=s.execute(select(WorkspaceMembership,User).join(User,User.id==WorkspaceMembership.user_id).where(WorkspaceMembership.workspace_id==workspace_id).order_by(WorkspaceMembership.created,User.email)).all()
+ return [{"user_id":member.user_id,"email":person.email,"name":person.name,"role":member.role,"status":member.status,"joined_at":member.created.isoformat()} for member,person in rows]
+
+@app.patch("/api/v1/workspaces/{workspace_id}/members/{user_id}")
+def update_workspace_member(workspace_id:int,user_id:int,x:WorkspaceMemberUpdate,u:User=Depends(current),s:Session=Depends(db)):
+ workspace,actor=workspace_admin_context(workspace_id,u,s)
+ if x.role is None and x.status is None: raise HTTPException(422,"Provide a role or status change")
+ target=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==user_id))
+ if not target: raise HTTPException(404,"Workspace member not found")
+ if target.role=="owner": raise HTTPException(409,"Workspace ownership cannot be changed through member administration")
+ if user_id==u.id and x.status=="suspended": raise HTTPException(409,"You cannot suspend your own membership")
+ if x.role=="admin" and actor.role!="owner": raise HTTPException(403,"Only workspace owners can promote administrators")
+ changes={}
+ if x.role is not None:
+  changes["role"]={"from":target.role,"to":x.role};target.role=x.role
+ if x.status is not None:
+  changes["status"]={"from":target.status,"to":x.status};target.status=x.status
+ org_member=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==user_id))
+ if x.status=="suspended" and org_member and org_member.role!="owner": org_member.status="suspended"
+ elif x.status=="active" and org_member: org_member.status="active"
+ record_workspace_audit(s,workspace_id,u.id,user_id,"member.updated",changes)
+ s.commit()
+ return {"workspace_id":workspace_id,"user_id":user_id,"role":target.role,"status":target.status}
+
+@app.delete("/api/v1/workspaces/{workspace_id}/members/{user_id}",status_code=204)
+def suspend_workspace_member(workspace_id:int,user_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ if user_id==u.id: raise HTTPException(409,"You cannot suspend your own workspace membership")
+ workspace,_=workspace_admin_context(workspace_id,u,s)
+ target=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==user_id))
+ if not target: raise HTTPException(404,"Workspace member not found")
+ if target.role=="owner": raise HTTPException(409,"Transfer ownership before removing a workspace owner")
+ target.status="suspended"
+ org_member=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==user_id))
+ if org_member and org_member.role!="owner": org_member.status="suspended"
+ record_workspace_audit(s,workspace_id,u.id,user_id,"member.suspended",{})
+ s.commit()
+
+@app.get("/api/v1/workspaces/{workspace_id}/audit")
+def list_workspace_audit(workspace_id:int,after_id:int=0,limit:int=50,u:User=Depends(current),s:Session=Depends(db)):
+ workspace,_=workspace_admin_context(workspace_id,u,s)
+ rows=s.scalars(select(WorkspaceAuditEvent).where(WorkspaceAuditEvent.workspace_id==workspace_id,WorkspaceAuditEvent.id>max(0,after_id)).order_by(WorkspaceAuditEvent.id.desc()).limit(max(1,min(limit,100)))).all()
+ return [{"id":row.id,"actor_user_id":row.actor_user_id,"subject_user_id":row.subject_user_id,"action":row.action,"details":json.loads(row.details_json or "{}"),"created_at":row.created.isoformat()} for row in rows]
+
 @app.post("/api/v1/workspaces/{workspace_id}/invites",status_code=201)
 async def create_workspace_invite(workspace_id:int,x:WorkspaceInviteCreate,request:Request,u:User=Depends(current),s:Session=Depends(db)):
  workspace=s.get(Workspace,workspace_id)
