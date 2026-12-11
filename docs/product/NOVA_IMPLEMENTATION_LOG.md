@@ -620,3 +620,13 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Added an end-to-end API test proving a registered workspace invitee receives the invitation notification.
 - Corrected the collaboration integration-test helper to clear its in-memory rate-limit bucket before creating each isolated test account. The prior CI failures were test-suite cross-contamination from reusing one ASGI client IP across many test cases; production rate limiting remains unchanged.
 - Email delivery remains dependent on configured Resend credentials; this batch adds in-app event producers, not a claim of complete email notification coverage.
+
+
+
+## Collaboration notification coverage expansion (2026-12-11)
+
+- Added in-app notifications when a workspace administrator changes a member's role and when workspace access is suspended.
+- Added team-wide in-app notifications for document and session sharing, plus access removal events. Notifications are sent to active team members other than the actor and continue to respect each recipient's workspace-activity preference.
+- Added API regression coverage for workspace role-change notification delivery and team document/session share notifications.
+- Notification delivery remains in-app for these events; no email-provider configuration or production settings were changed.
+- Verified the previous branch head `164d25415a8b20b85b996273596f574e6149d141` passed GitHub Actions run `48793855012`; this new batch requires its own CI run.

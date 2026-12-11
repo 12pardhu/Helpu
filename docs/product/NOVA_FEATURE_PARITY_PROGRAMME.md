@@ -19,7 +19,7 @@ Deliver NOVA as an independently implemented product with equivalent user outcom
 ### Phase 2 — Missing capability implementation
 - [x] Reuse existing live audio, transcription, question detection, AI answer, screen analysis, coding response, knowledge retrieval, session history, collaboration, quotas and credits foundations.
 - [x] Add a persisted, user-scoped in-app notification inbox with unread filtering, per-item read state, read-all and preference-aware optional event suppression. (Event producers still need wiring across every product workflow.)
-- [x] Wire in-app notifications for workspace/team invitations and direct resume/session sharing; broader workflow event coverage remains open.
+- [x] Wire in-app notifications for workspace/team invitations, direct resume/session sharing, workspace role changes/suspensions, and team document/session share and revoke events.
 - [ ] Complete invitation and account notification email delivery.
 - [ ] Add end-to-end capture lifecycle, audio quota exhaustion, team-credit debit and collaboration reconnect/resync tests.
 - [ ] Close remaining adaptive interview and session review workflow gaps identified by manual product walkthrough.
@@ -44,7 +44,7 @@ Deliver NOVA as an independently implemented product with equivalent user outcom
 - [ ] Add shared pub/sub for multi-instance collaboration push if required by deployment topology.
 
 ### Phase 5 — Verification and release
-- [ ] Restore green CI on the latest branch head (rate-limit test isolation fix committed; rerun pending).
+- [x] Restore green CI on commit `164d254` (GitHub Actions run `48793855012` succeeded); re-run after each subsequent implementation batch.
 - [ ] Verify the complete Alembic upgrade chain against a disposable PostgreSQL database.
 - [ ] Run full authenticated browser user journeys and multi-user collaboration tests.
 - [ ] Run provider-backed AI, transcription and vision smoke tests.
@@ -57,7 +57,7 @@ Deliver NOVA as an independently implemented product with equivalent user outcom
 
 - Latest branch commit before this programme update: `d2dcd957942ccccd3deb856403fed8993a9a9ee3`.
 - The latest CI run reported 156 passed and one failed backend test. The failing quota test registered an account after many other suite tests had consumed the shared per-IP authentication rate-limit bucket. The test is being isolated by increasing its auth limit and explicitly disabling email-verification gating for that test.
-- Optional notification preferences are implemented; actual in-app/email delivery is not.
+- In-app notifications are persisted and now cover invitations, direct resource shares, workspace access changes, and team resource share/revoke events. Email notification coverage remains partial and depends on configured provider credentials.
 - Real provider credentials, Stripe merchant configuration, Apple signing/notarization and physical device acceptance are not available from repository code alone.
 - WebSocket fan-out is process-local; persisted events and REST resynchronization/polling provide recovery, but shared pub/sub is a scaling improvement.
 - No production deployment, payment activation, production database mutation, production secret change, or application-table RLS enablement is authorized by this programme.

@@ -906,6 +906,8 @@ def update_workspace_member(workspace_id:int,user_id:int,x:WorkspaceMemberUpdate
   elif x.status=="active": org_member.status="active"
  record_workspace_audit(s,workspace_id,u.id,user_id,"member.updated",changes)
  s.commit()
+ change_summary=", ".join(f"{key}: {value['from']} → {value['to']}" for key,value in changes.items())
+ create_user_notification(user_id,"Workspace access updated",f"{u.name} updated your access in {workspace.name}: {change_summary}.","workspace_activity","/")
  return {"workspace_id":workspace_id,"user_id":user_id,"role":target.role,"status":target.status}
 
 @app.delete("/api/v1/workspaces/{workspace_id}/members/{user_id}",status_code=204)
@@ -920,7 +922,8 @@ def suspend_workspace_member(workspace_id:int,user_id:int,u:User=Depends(current
  if org_member and org_member.role!="owner": org_member.status="suspended"
  record_workspace_audit(s,workspace_id,u.id,user_id,"member.suspended",{})
  s.commit()
-
+ create_user_notification(user_id,"Workspace access suspended",f"{u.name} suspended your access to {workspace.name}.","workspace_activity","/")
+ 
 @app.get("/api/v1/workspaces/{workspace_id}/audit")
 def list_workspace_audit(workspace_id:int,after_id:int=0,limit:int=50,u:User=Depends(current),s:Session=Depends(db)):
  workspace,_=workspace_admin_context(workspace_id,u,s)
@@ -2110,6 +2113,12 @@ def list_team_audit_events(team_id:int,after_id:int=0,limit:int=50,u:User=Depend
  rows=s.scalars(select(TeamAuditEvent).where(TeamAuditEvent.team_id==team_id,TeamAuditEvent.id>max(0,after_id)).order_by(TeamAuditEvent.id.desc()).limit(safe_limit)).all()
  return [{"id":row.id,"actor_user_id":row.actor_user_id,"action":row.action,"resource_type":row.resource_type,"resource_id":row.resource_id,"metadata":json.loads(row.metadata_json or "{}"),"created_at":row.created.isoformat()} for row in rows]
 
+def notify_team_members(s:Session,team_id:int,actor_user_id:int,title:str,message:str,link:str="/"):
+ team=s.get(Team,team_id)
+ recipients=s.scalars(select(TeamMember.user_id).where(TeamMember.team_id==team_id,TeamMember.status=="active",TeamMember.user_id!=actor_user_id)).all()
+ for recipient_id in recipients:
+  create_user_notification(recipient_id,title,message,"workspace_activity",link)
+
 @app.post("/api/v1/teams/{team_id}/documents/{document_id}/share",status_code=201)
 def share_document_with_team(team_id:int,document_id:int,u:User=Depends(current),s:Session=Depends(db)):
  membership=active_team_membership(team_id,u.id,s)
@@ -2120,6 +2129,8 @@ def share_document_with_team(team_id:int,document_id:int,u:User=Depends(current)
  if not access:
   access=TeamDocumentAccess(team_id=team_id,document_id=document_id,granted_by_user_id=u.id);s.add(access)
  record_team_audit(s,team_id,u.id,"document.shared","document",document_id);s.commit()
+ team=s.get(Team,team_id)
+ notify_team_members(s,team_id,u.id,"Document shared with your team",f"{u.name} shared {doc.filename} with {team.name if team else 'your team'}.")
  return {"team_id":team_id,"document_id":document_id,"shared":True}
 
 @app.delete("/api/v1/teams/{team_id}/documents/{document_id}/share",status_code=204)
@@ -2131,6 +2142,8 @@ def unshare_team_document(team_id:int,document_id:int,u:User=Depends(current),s:
  if not doc or not access: raise HTTPException(404,"Shared document not found.")
  if doc.user_id!=u.id and membership.role not in ("owner","admin"): raise HTTPException(403,"Only the document owner or team admin can revoke sharing.")
  record_team_audit(s,team_id,u.id,"document.unshared","document",document_id);s.delete(access);s.commit()
+ team=s.get(Team,team_id)
+ notify_team_members(s,team_id,u.id,"Team document access removed",f"{u.name} removed {doc.filename} from {team.name if team else 'your team'}.")
 
 @app.get("/api/v1/teams/{team_id}/documents")
 def list_team_documents(team_id:int,u:User=Depends(current),s:Session=Depends(db)):
@@ -2150,6 +2163,8 @@ def share_session_with_team(team_id:int,session_id:int,role:str="viewer",u:User=
  if access: access.role=role
  else: s.add(TeamSessionAccess(team_id=team_id,session_id=session_id,granted_by_user_id=u.id,role=role))
  record_team_audit(s,team_id,u.id,"session.shared","session",session_id,{"role":role});s.commit()
+ team=s.get(Team,team_id)
+ notify_team_members(s,team_id,u.id,"Session shared with your team",f"{u.name} shared “{sess.title}” with {team.name if team else 'your team'} as {role}.")
  return {"team_id":team_id,"session_id":session_id,"role":role,"shared":True}
 
 @app.delete("/api/v1/teams/{team_id}/sessions/{session_id}/share",status_code=204)
@@ -2162,6 +2177,8 @@ def unshare_team_session(team_id:int,session_id:int,u:User=Depends(current),s:Se
  if sess.user_id!=u.id and membership.role not in ("owner","admin"): raise HTTPException(403,"Only the session owner or team admin can revoke sharing.")
  s.query(TeamSessionEvent).filter(TeamSessionEvent.team_id==team_id,TeamSessionEvent.session_id==session_id).delete(synchronize_session=False)
  record_team_audit(s,team_id,u.id,"session.unshared","session",session_id);s.delete(access);s.commit()
+ team=s.get(Team,team_id)
+ notify_team_members(s,team_id,u.id,"Team session access removed",f"{u.name} removed “{sess.title}” from {team.name if team else 'your team'}.")
 
 @app.get("/api/v1/teams/{team_id}/sessions/{session_id}")
 def read_team_session(team_id:int,session_id:int,u:User=Depends(current),s:Session=Depends(db)):

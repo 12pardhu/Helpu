@@ -552,3 +552,57 @@ def test_workspace_invitation_generates_in_app_notification_for_registered_invit
     inbox = asyncio.run(req("GET", "/api/v1/notifications", headers=member))
     assert inbox.status_code == 200
     assert any(item["kind"] == "workspace_activity" and item["title"] == "Workspace invitation" for item in inbox.json()["items"])
+
+
+
+def test_workspace_member_role_change_generates_in_app_notification():
+    import helpu
+    owner = auth()
+    member_email = f"member-{uuid.uuid4().hex}@example.com"
+    registered = asyncio.run(req("POST", "/api/v1/auth/register", json={
+        "email": member_email, "full_name": "Workspace Member", "password": "correct-horse-battery"
+    }))
+    assert registered.status_code == 201
+    member = {"Authorization": "Bearer " + registered.json()["access_token"]}
+    organization = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "Role Notification QA"}))
+    assert organization.status_code == 201
+    workspace_id = organization.json()["default_workspace"]["id"]
+    invite = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/invites", headers=owner, json={"email": member_email, "role": "member"}))
+    assert invite.status_code == 201
+    accepted = asyncio.run(req("POST", "/api/v1/workspace-invites/accept", headers=member, json={"token": invite.json()["token"]}))
+    assert accepted.status_code == 200
+    updated = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{registered.json()['user']['id']}", headers=owner, json={"role": "viewer"}))
+    assert updated.status_code == 200
+    inbox = asyncio.run(req("GET", "/api/v1/notifications", headers=member))
+    assert any(item["title"] == "Workspace access updated" and "viewer" in item["message"] for item in inbox.json()["items"])
+
+
+def test_team_document_and_session_shares_notify_active_members():
+    owner = auth()
+    member_email = f"team-member-{uuid.uuid4().hex}@example.com"
+    registered = asyncio.run(req("POST", "/api/v1/auth/register", json={
+        "email": member_email, "full_name": "Team Member", "password": "correct-horse-battery"
+    }))
+    assert registered.status_code == 201
+    member = {"Authorization": "Bearer " + registered.json()["access_token"]}
+    team = asyncio.run(req("POST", "/api/v1/teams", headers=owner, json={"name": "Notification Team"}))
+    assert team.status_code == 201
+    invite = asyncio.run(req("POST", f"/api/v1/teams/{team.json()['id']}/invites", headers=owner, json={"email": member_email, "role": "member"}))
+    assert invite.status_code == 201
+    accepted = asyncio.run(req("POST", "/api/v1/teams/invites/accept", headers=member, json={"token": invite.json()["token"]}))
+    assert accepted.status_code == 200
+
+    uploaded = asyncio.run(req("POST", "/api/v1/documents", headers=owner, files={"file": ("team-notes.txt", b"Confidential team notes.", "text/plain")}))
+    assert uploaded.status_code == 201
+    document_share = asyncio.run(req("POST", f"/api/v1/teams/{team.json()['id']}/documents/{uploaded.json()['id']}/share", headers=owner))
+    assert document_share.status_code == 201
+
+    session = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Team planning", "session_type": "meeting"}))
+    assert session.status_code == 201
+    session_share = asyncio.run(req("POST", f"/api/v1/teams/{team.json()['id']}/sessions/{session.json()['id']}/share?role=viewer", headers=owner))
+    assert session_share.status_code == 201
+
+    inbox = asyncio.run(req("GET", "/api/v1/notifications", headers=member))
+    titles = [item["title"] for item in inbox.json()["items"]]
+    assert "Document shared with your team" in titles
+    assert "Session shared with your team" in titles
