@@ -306,7 +306,7 @@ def main() -> int:
         assert viewer_read.status_code == 200, f"viewer read access status={viewer_read.status_code}"
         viewer_write = client.post(
             "/api/v1/sessions",
-            json={"title": "Viewer write must be denied", "workspace_id": workspace_id},
+            json={"title": "Viewer write must be denied", "session_type": "general", "workspace_id": workspace_id},
             headers=member_headers,
         )
         assert viewer_write.status_code == 403, f"viewer write status={viewer_write.status_code}: {viewer_write.text}"
