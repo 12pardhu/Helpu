@@ -392,6 +392,22 @@ app=FastAPI(title="NOVA API",version="0.2.0")
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5173,http://localhost:8000,http://127.0.0.1:5173,helpu://app").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
 
 rate_limit_store=RateLimitStore()
+# Recovery endpoints need a slower, identity-aware bucket in addition to the
+# broad per-IP API limiter. Keys contain an HMAC, never a raw email address.
+recovery_rate_limit_store=RateLimitStore(window_seconds=900,max_keys=50000)
+
+def enforce_recovery_rate_limit(request:Request,email:str,purpose:str)->None:
+ ip=request.client.host if request.client else "unknown"
+ identity=hmac.new(JWT_SECRET.encode(),email.strip().lower().encode(),hashlib.sha256).hexdigest()
+ allowed,retry_after,remaining=recovery_rate_limit_store.check(
+  ip+":"+purpose+":"+identity,5
+ )
+ if not allowed:
+  raise HTTPException(
+   status_code=429,
+   detail="Too many recovery requests. Please wait before trying again.",
+   headers={"Retry-After":str(retry_after),"X-RateLimit-Limit":"5","X-RateLimit-Remaining":"0"},
+  )
 @app.middleware("http")
 async def best_effort_rate_limit(request,call_next):
  path=request.url.path
@@ -1515,7 +1531,8 @@ async def issue_account_token(user:User,purpose:str,s:Session):
  return sent
 
 @app.post("/api/v1/auth/request-password-reset")
-async def request_password_reset(x:PasswordResetRequest,s:Session=Depends(db)):
+async def request_password_reset(x:PasswordResetRequest,request:Request,s:Session=Depends(db)):
+ enforce_recovery_rate_limit(request,str(x.email),"password-reset")
  user=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if user:
   try: await issue_account_token(user,"reset",s)
@@ -1533,7 +1550,8 @@ def reset_password(x:PasswordReset,s:Session=Depends(db)):
  s.commit()
  return {"message":"Password updated. Sign in with your new password."}
 @app.post("/api/v1/auth/request-verification")
-async def request_verification(x:VerificationRequest,s:Session=Depends(db)):
+async def request_verification(x:VerificationRequest,request:Request,s:Session=Depends(db)):
+ enforce_recovery_rate_limit(request,str(x.email),"email-verification")
  user=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if user:
   try: await issue_account_token(user,"verify",s)
