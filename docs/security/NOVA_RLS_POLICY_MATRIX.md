@@ -28,9 +28,9 @@ Status: staged foundation. Migration `0018_rls_context_helpers` installs invoker
 | `messages` | Child of session | Same principal authorization as parent `copilot_sessions` | Parent session owner and child linkage must be consistent |
 | `meeting_insights` | Child of session | Same access as parent session | Require `meeting_insights.user_id = copilot_sessions.user_id` |
 | `meeting_action_items` | Child of session | Same access as parent session | Require `meeting_action_items.user_id = copilot_sessions.user_id` |
-| `knowledge_collections` | Primary resource | Owner; workspace access only where an explicit API grants it | Collection links must not cross owner/workspace boundaries |
-| `documents` | Primary resource | Owner, active `document_shares` recipient, valid legacy `team_document_access` grant | Share owner must match document owner; recipient organization and workspace must both be active; recheck membership and revocation |
-| `document_chunks` | Child of document | Same access as parent document | Require chunk owner to match document owner; embedding/content are sensitive |
+| `knowledge_collections` | Primary resource | Owner with active organization/workspace membership; no implicit workspace-wide collection visibility | Collection links must match collection owner; collection list/rename/delete and AI collection selection must honor active workspace/org state |
+| `documents` | Primary resource | Owner with active workspace/org membership, active `document_shares` recipient, or valid legacy `team_document_access` grant | Collection link must match document owner; share owner must match document owner; workspace/org state and recipient membership are rechecked |
+| `document_chunks` | Child of document | Same access as parent document; retrieval joins chunks to the authorized parent and enforces chunk/document owner equality | Composite FK requires `document_chunks(document_id,user_id)` to match `documents(id,user_id)`; never query chunks by document ID alone |
 | `resumes` | Primary resource | Owner or active `resume_shares` recipient | Share owner must match resume owner; recipient organization and workspace must both be active; check revocation on every query |
 | `user_settings` | User-private | `user_id` equals authenticated principal | No cross-user administrative reads by default |
 | `usage_records` | User-private | `user_id` equals authenticated principal; service writes | Aggregates must not leak another user's usage |
@@ -158,3 +158,12 @@ This remains a privilege-boundary smoke test, not a full FastAPI authentication-
 - Member-share creation for documents, resumes, and sessions now rejects recipients whose organization is suspended, even if their individual membership rows remain active.
 - Shared document, resume, and session list/read queries now require the organization's active state and require the grant's recorded owner ID to match the resource owner's user ID. The shared-document retrieval path used by AI document context applies the same owner and organization checks.
 - These are application query guards and PostgreSQL HTTP integration checks; they do not substitute for RLS. Application-table RLS remains disabled pending full policy and runtime-role certification.
+
+
+## Knowledge child-integrity implementation
+
+- Migration `0019_knowledge_child_integrity` is PostgreSQL-only and fail-closed. Before adding constraints it rejects any document chunk whose `user_id` differs from its parent document and any document collection link whose collection owner differs from the document owner. It adds a composite document-chunk owner foreign key and a deferred composite document-to-collection owner foreign key. It does not repair or rewrite existing rows.
+- Collection listing now returns only the authenticated owner's collections in active workspaces/organizations. Collection rename/delete validates the active workspace before mutation. AI collection selection validates the collection workspace and scopes its document IDs to the same owner and workspace. Document listing, collection moves, deletion, and reindex operations enforce active workspace membership for workspace-bound resources.
+- Both AI answer paths retrieve chunks by joining the authorized document and requiring `document_chunks.user_id = documents.user_id`; a chunk cannot be pulled into a response solely because its `document_id` was included in an authorized ID list.
+- `scripts/tenant_integrity_preflight.py` now reports document-chunk owner mismatches and document/collection owner mismatches. PostgreSQL HTTP integration tests verify that same-workspace membership does not reveal another user's private collection, API and database checks reject cross-owner collection links, mismatched chunk inserts fail, and organization suspension hides workspace documents and collections.
+- These checks complement RLS staging; they do not enable application-table RLS.
