@@ -225,3 +225,63 @@ def test_workspace_readding_member_reactivates_organization_membership_and_route
     assert route_paths.count("/api/v1/workspaces") == 1
     assert route_paths.count("/api/v1/workspaces/{workspace_id}/members") == 1
 
+def test_workspace_invite_lifecycle_email_binding_acceptance_and_replay_protection():
+    from helpu import SessionDB, WorkspaceInvite, WorkspaceMembership
+
+    owner, _ = auth()
+    invited, invited_email = auth()
+    wrong_user, _ = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Invite Lifecycle QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+
+    issued = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/invites", headers=owner, json={"email": invited_email, "role": "viewer"}))
+    assert issued.status_code == 201
+    payload = issued.json()
+    assert payload["email"] == invited_email
+    assert payload["role"] == "viewer"
+    assert payload["token"]
+
+    pending = asyncio.run(req("GET", f"/api/v1/workspaces/{workspace_id}/invites", headers=owner))
+    assert pending.status_code == 200 and any(row["id"] == payload["id"] for row in pending.json())
+
+    wrong = asyncio.run(req("POST", "/api/v1/workspace-invites/accept", headers=wrong_user, json={"token": payload["token"]}))
+    assert wrong.status_code == 403
+
+    accepted = asyncio.run(req("POST", "/api/v1/workspace-invites/accept", headers=invited, json={"token": payload["token"]}))
+    assert accepted.status_code == 200
+    assert accepted.json()["role"] == "viewer"
+    with SessionDB() as session:
+        membership = session.query(WorkspaceMembership).filter_by(workspace_id=workspace_id).first()
+        assert membership is not None and membership.role == "viewer" and membership.status == "active"
+        invite = session.get(WorkspaceInvite, payload["id"])
+        assert invite is not None and invite.accepted_at is not None
+
+    replay = asyncio.run(req("POST", "/api/v1/workspace-invites/accept", headers=invited, json={"token": payload["token"]}))
+    assert replay.status_code == 404
+    assert asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={created.json()['id']}", headers=invited)).status_code == 200
+
+
+def test_workspace_invite_revocation_and_expiry_are_enforced():
+    from datetime import datetime, timezone, timedelta
+    from helpu import SessionDB, WorkspaceInvite
+
+    owner, _ = auth()
+    member, member_email = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Invite Revocation QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+
+    issued = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/invites", headers=owner, json={"email": member_email, "role": "member"}))
+    invite_id = issued.json()["id"]
+    revoked = asyncio.run(req("DELETE", f"/api/v1/workspaces/{workspace_id}/invites/{invite_id}", headers=owner))
+    assert revoked.status_code == 204
+    denied = asyncio.run(req("POST", "/api/v1/workspace-invites/accept", headers=member, json={"token": issued.json()["token"]}))
+    assert denied.status_code == 404
+
+    issued2 = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/invites", headers=owner, json={"email": member_email, "role": "member"}))
+    with SessionDB() as session:
+        row = session.get(WorkspaceInvite, issued2.json()["id"])
+        row.expires = datetime.now(timezone.utc) - timedelta(minutes=1)
+        session.commit()
+    expired = asyncio.run(req("POST", "/api/v1/workspace-invites/accept", headers=member, json={"token": issued2.json()["token"]}))
+    assert expired.status_code == 410
+
