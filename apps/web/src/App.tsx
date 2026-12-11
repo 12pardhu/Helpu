@@ -186,12 +186,27 @@ export default function App() {
   }
   async function inviteWorkspaceMember() {
     if(!activeWorkspaceId)return;
-    const email=window.prompt("Registered NOVA user email to add:");if(!email?.trim())return;
+    const email=window.prompt("Email address to invite:");if(!email?.trim())return;
     const role=window.prompt("Role: admin, member or viewer","member")||"member";
     if(!["admin","member","viewer"].includes(role)){setError("Choose admin, member or viewer.");return;}
     try {
-      await api("/workspaces/"+activeWorkspaceId+"/members",{method:"POST",body:JSON.stringify({email:email.trim(),role})});
-      setStatus("Workspace member added.");
+      const invite=await api<any>("/workspaces/"+activeWorkspaceId+"/invites",{method:"POST",body:JSON.stringify({email:email.trim(),role})});
+      if(invite.token){await navigator.clipboard?.writeText(invite.token).catch(()=>{});setStatus("Invitation created. Email delivery is not configured; the invitation token was copied when clipboard access was available: "+invite.token);}
+      else setStatus("Workspace invitation emailed to "+email.trim()+".");
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function manageWorkspaceInvites() {
+    if(!activeWorkspaceId)return;
+    try {
+      const invites=await api<any[]>("/workspaces/"+activeWorkspaceId+"/invites");
+      if(!invites.length){setStatus("There are no pending workspace invitations.");return;}
+      const choices=invites.map(row=>row.id+" — "+row.email+" ("+row.role+")").join("\\n");
+      const selected=window.prompt("Enter the invitation ID to revoke:\\n"+choices);
+      if(!selected?.trim())return;
+      const id=Number(selected);
+      if(!Number.isInteger(id)||!invites.some(row=>row.id===id)){setError("Choose a valid pending invitation ID.");return;}
+      await api("/workspaces/"+activeWorkspaceId+"/invites/"+id,{method:"DELETE"});
+      setStatus("Workspace invitation revoked.");
     } catch(e:any) { setError(readableError(e?.message??e)); }
   }
   async function createOrganization() {
@@ -225,7 +240,15 @@ export default function App() {
     } catch(e:any) { setError(readableError(e?.message ?? e)); }
   }
   useEffect(()=>{ if(accessToken) loadCore().catch(()=>{accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh")}); },[]);
-  useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
+  useEffect(()=>{
+    if(!user)return;
+    const url=new URL(window.location.href);
+    const inviteToken=url.searchParams.get("workspace_invite");
+    if(!inviteToken)return;
+    api("/workspace-invites/accept",{method:"POST",body:JSON.stringify({token:inviteToken})})
+      .then(async()=>{url.searchParams.delete("workspace_invite");window.history.replaceState({}, "", url.pathname+url.search+url.hash);await loadCore();setStatus("Workspace invitation accepted.");})
+      .catch((e:any)=>{url.searchParams.delete("workspace_invite");window.history.replaceState({}, "", url.pathname+url.search+url.hash);setError(readableError(e?.message??e));});
+  },[user]);\n  useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
   useEffect(()=>{if(user&&tab==="teams"&&activeTeamId)loadTeamWorkspace(activeTeamId);},[activeTeamId,tab,user]);
   useEffect(()=>()=>{collabSocket.current?.close();if(collabPollTimer.current!==null)window.clearInterval(collabPollTimer.current);},[]);
   useEffect(()=>{
@@ -766,7 +789,7 @@ export default function App() {
       <div className="sidebar-bottom"><div className="user-mini"><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div><div><b>{user.full_name||user.email}</b><small>{user.plan?.toUpperCase()} PLAN</small></div></div><button className="logout" onClick={logout}><LogOut size={16}/> Sign out</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createWorkspace}>New workspace</button><button className="secondary" onClick={inviteWorkspaceMember}>Add member</button><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createWorkspace}>New workspace</button><button className="secondary" onClick={inviteWorkspaceMember}>Invite member</button><button className="secondary" onClick={manageWorkspaceInvites}>Pending invites</button><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
       {error&&<div className="alert error">{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
       {status&&<div className="alert success">{status}<button onClick={()=>setStatus("")}><X size={14}/></button></div>}
 
