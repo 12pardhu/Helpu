@@ -40,7 +40,8 @@ def test_workspace_admin_context_binds_only_after_both_memberships_are_checked()
     source = ast.unparse(fn)
     assert "WorkspaceMembership" in source
     assert "OrganizationMembership" in source
-    assert source.index("raise HTTPException(403") < call.lineno
+    guard_lines = [node.lineno for node in ast.walk(fn) if isinstance(node, ast.Raise)]
+    assert guard_lines and call.lineno > max(guard_lines)
     assert call.lineno < next(
         node.lineno for node in ast.walk(fn)
         if isinstance(node, ast.Return)
@@ -80,10 +81,13 @@ def test_workspace_invite_admin_routes_bind_context_after_authorization():
 def test_invite_acceptance_binds_workspace_after_token_and_email_validation():
     fn = _functions()["accept_workspace_invite"]
     call = _context_call(fn)
-    source = ast.unparse(fn)
-    assert source.index("invite.token_hash") < call.lineno
-    assert source.index("invite.invited_email") < call.lineno
-    assert source.index("workspace.status") < call.lineno
+    lines = APP.read_text(encoding="utf-8").splitlines()
+    token_line = next(i + 1 for i, line in enumerate(lines) if "invite.token_hash" in line)
+    email_line = next(i + 1 for i, line in enumerate(lines) if "invite.invited_email" in line)
+    status_line = next(i + 1 for i, line in enumerate(lines) if "workspace.status" in line and i + 1 > fn.lineno)
+    assert token_line < call.lineno
+    assert email_line < call.lineno
+    assert status_line < call.lineno
     assert call.lineno < next(
         node.lineno for node in ast.walk(fn)
         if isinstance(node, ast.Call)
