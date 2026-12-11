@@ -156,14 +156,14 @@ jobs:
           GRANT SELECT, INSERT, UPDATE ON public.account_tokens TO nova_auth_runtime;
           GRANT SELECT, INSERT, UPDATE ON public.refresh_tokens TO nova_auth_runtime;
           GRANT SELECT, UPDATE ON public.email_status TO nova_auth_runtime;
-          DO $
+          DO $body$
           DECLARE seq_name text;
           BEGIN
             seq_name := pg_get_serial_sequence('public.account_tokens', 'id');
             IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
             seq_name := pg_get_serial_sequence('public.refresh_tokens', 'id');
             IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
-          END $;
+          END $body$;
           SQL
       - name: Verify least-privilege pre-authentication role grants
         run: python scripts/postgres_auth_role_preflight.py
