@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, Fil
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
 from pydantic import BaseModel,EmailStr,Field
-from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,Boolean,select,func
+from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,Boolean,UniqueConstraint,select,func
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,sessionmaker,Session
 from helpu_services.intelligence import retrieve, classify_question, extract_resume_fields, response_style_guidance, interview_continuation_guidance
 from helpu_services.providers import complete_chat
@@ -40,6 +40,48 @@ class User(Base):
  password:Mapped[str]=mapped_column(String(255))
  token_version:Mapped[int]=mapped_column(Integer,default=0)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class Organization(Base):
+ __tablename__="organizations"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ name:Mapped[str]=mapped_column(String(160))
+ slug:Mapped[str]=mapped_column(String(180),unique=True,index=True)
+ status:Mapped[str]=mapped_column(String(20),default="active")
+ created_by_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="RESTRICT"),index=True)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class Workspace(Base):
+ __tablename__="workspaces"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ organization_id:Mapped[int]=mapped_column(ForeignKey("organizations.id",ondelete="CASCADE"),index=True)
+ name:Mapped[str]=mapped_column(String(120))
+ slug:Mapped[str]=mapped_column(String(140))
+ kind:Mapped[str]=mapped_column(String(20),default="team")
+ status:Mapped[str]=mapped_column(String(20),default="active")
+ created_by_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="RESTRICT"),index=True)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+ __table_args__=(UniqueConstraint("organization_id","slug",name="uq_workspace_org_slug"),)
+
+class OrganizationMembership(Base):
+ __tablename__="organization_memberships"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ organization_id:Mapped[int]=mapped_column(ForeignKey("organizations.id",ondelete="CASCADE"),index=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ role:Mapped[str]=mapped_column(String(20),default="member")
+ status:Mapped[str]=mapped_column(String(20),default="active")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+ __table_args__=(UniqueConstraint("organization_id","user_id",name="uq_org_membership_user"),)
+
+class WorkspaceMembership(Base):
+ __tablename__="workspace_memberships"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ workspace_id:Mapped[int]=mapped_column(ForeignKey("workspaces.id",ondelete="CASCADE"),index=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ role:Mapped[str]=mapped_column(String(20),default="member")
+ status:Mapped[str]=mapped_column(String(20),default="active")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+ __table_args__=(UniqueConstraint("workspace_id","user_id",name="uq_workspace_membership_user"),)
+
 class CopilotSession(Base):
  __tablename__="copilot_sessions"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
