@@ -1,6 +1,6 @@
-# HELPU
+# NOVA
 
-HELPU is an AI-assisted interview, meeting and technical-work copilot. Development follows the HELPU V4.0 specification in staged, testable milestones.
+NOVA is an AI-assisted interview, meeting and technical-work copilot. Development follows the NOVA V4.0 specification in staged, testable milestones.
 
 ## Live beta
 - Web beta: https://helpu-ksa1.onrender.com
