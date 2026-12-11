@@ -131,3 +131,12 @@ def test_auth_login_and_refresh_load_plan_view_only_after_principal_validation()
     assert refresh.index("row.user_id") < refresh.index("load_user_plan_view")
     assert "ensure_user_plan" not in login
     assert "ensure_user_plan" not in refresh
+
+
+def test_dedicated_auth_database_requires_expected_nonprivileged_postgres_role():
+    source = APP.read_text(encoding="utf-8")
+    assert 'os.getenv("NOVA_AUTH_RUNTIME_ROLE"' in source
+    assert "NOVA_AUTH_DATABASE_URL must use PostgreSQL" in source
+    assert "NOVA_AUTH_DATABASE_URL connected as an unexpected PostgreSQL role" in source
+    assert "auth_identity[1] or auth_identity[2]" in source
+    assert "auth_identity[0] == primary_role" in source
