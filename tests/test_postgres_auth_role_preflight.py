@@ -22,7 +22,12 @@ def test_auth_role_preflight_requires_distinct_auth_and_migration_roles():
 
 def test_auth_role_preflight_checks_narrow_user_column_updates():
     source = SCRIPT.read_text(encoding="utf-8")
+    assert 'REQUIRED_USER_COLUMN_SELECTS = ("id", "email", "name", "password", "token_version")' in source
     assert 'REQUIRED_USER_COLUMN_UPDATES = ("password", "token_version")' in source
+    assert "has_column_privilege" in source
+    assert "table-wide SELECT on users" in source
+    assert "unexpected {privilege} on public.users" in source
+    assert "has_schema_privilege" in source
     assert "has_column_privilege" in source
     assert "has_table_privilege(:role, 'public.users', 'UPDATE')" in source
     assert "authentication role has table-wide UPDATE on users" in source
