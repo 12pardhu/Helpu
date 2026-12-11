@@ -359,3 +359,12 @@ This batch does not activate RLS or change production database policy. The conte
 - Invitation acceptance binds the workspace only after token hash lookup, expiry/revocation state, invited-email match, and active workspace validation.
 - Added `tests/test_workspace_admin_context_binding.py` to guard the authorization-before-context sequence.
 - Authentication lifecycle paths remain deliberately unbound to end-user context until a separate least-privilege pre-authentication strategy is designed. No application-table RLS policies have been installed or enabled.
+
+
+## Pre-authentication RLS design gate (2026-12-11)
+
+- Audited the current authentication endpoints and documented the exact database access performed by registration, login, refresh, logout, password reset, email verification and the disabled Stripe webhook.
+- Added a least-privilege design matrix to `docs/security/NOVA_RLS_POLICY_MATRIX.md`, including the registration tenant-bootstrap exception and the token-hash-based recovery/rotation flows.
+- Confirmed that the application currently uses a shared SQLAlchemy engine/session factory; no separate authentication, webhook, worker or migration database roles have been provisioned.
+- Kept application-table RLS disabled. A caller-supplied user/workspace ID is not an acceptable substitute for an authenticated context, and a broad BYPASSRLS role is not an acceptable default.
+- Next design gate: choose and test the narrow pre-auth operation boundary before writing policies or changing runtime database roles.
