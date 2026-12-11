@@ -272,3 +272,12 @@ Not implemented in this batch: PostgreSQL RLS, recipient membership foreign keys
 - Updated the security review to explicitly state that no RLS policies are enabled yet and list the prerequisites for safe activation.
 
 This batch does not activate RLS or change production database policy. The context helper is preparatory plumbing; RLS remains a separate implementation and validation phase.
+
+
+## Tenant context transaction lifecycle (2026-12-11)
+
+- Context is now stored in request-scoped SQLAlchemy Session info and applied to the active PostgreSQL transaction.
+- Added an `after_begin` listener to restore `app.user_id` and `app.workspace_id` after commits/rollbacks create a new transaction in the same Session.
+- Expanded unit coverage for restoration and workspace clearing.
+- Added `scripts/postgres_tenant_context_smoke.py` to verify context application, post-commit restoration, and no identity leakage into a fresh Session on a disposable PostgreSQL database.
+- No RLS policy or production database setting was enabled. The PostgreSQL smoke test remains to be run against staging.
