@@ -34,11 +34,11 @@ def main() -> int:
 
     try:
         with psycopg.connect(url) as first:
-            first.execute(
+            first_row = first.execute(
                 f"SELECT token_hash FROM {quoted} WHERE token_hash=%s AND revoked=false FOR UPDATE",
                 ("synthetic-token",),
-            )
-            if first.fetchone() is None:
+            ).fetchone()
+            if first_row is None:
                 raise AssertionError("first transaction failed to lock available token")
 
             def competing_rotation():
