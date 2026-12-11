@@ -471,10 +471,12 @@ def issue_refresh_token(user:User,s:Session,commit:bool=True)->str:
 
 
 
-def ensure_user_plan(user:User,s:Session)->UserPlan:
+def ensure_user_plan(user:User,s:Session,commit:bool=True)->UserPlan:
  row=s.scalar(select(UserPlan).where(UserPlan.user_id==user.id))
  if not row:
-  row=UserPlan(user_id=user.id,plan="free",status="active"); s.add(row); s.commit()
+  row=UserPlan(user_id=user.id,plan="free",status="active"); s.add(row)
+  if commit:
+   s.commit()
  user.plan=row.plan; user.plan_status=row.status
  return row
 def current_month_audio_usage(user:User,s:Session)->int:
@@ -669,7 +671,8 @@ def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
  set_tenant_context(s,row.user_id)
  user=s.get(User,row.user_id)
  if not user: raise HTTPException(401,"Account not found")
- ensure_user_plan(user,s)
+ # Keep every write inside the locked refresh-token transaction.
+ ensure_user_plan(user,s,commit=False)
  row.revoked=1
  access=token(user); new_refresh=issue_refresh_token(user,s,commit=False)
  # Revoke the old token and persist its replacement atomically.
