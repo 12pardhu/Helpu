@@ -260,3 +260,15 @@ This is preflight detection, not database enforcement. It does not create constr
 - Updated the tenant-isolation review with staging, backup, downgrade and coverage limitations.
 
 Not implemented in this batch: PostgreSQL RLS, recipient membership foreign keys, tenant integrity for all other child tables, or production migration execution. No production database, deployment, secrets or payments were changed.
+
+
+## Transaction-local tenant context (2026-12-11)
+
+- Added `helpu_services/tenant_context.py` with a PostgreSQL-only helper that sets `app.user_id` and `app.workspace_id` using transaction-local `set_config`.
+- HTTP authentication binds the authenticated user to the current database transaction after token/email-verification checks.
+- Live transcription WebSocket authentication does the same; when a workspace is selected, it binds that workspace after membership/write-role validation.
+- SQLite remains unchanged through a no-op helper.
+- Added unit tests for PostgreSQL settings, empty workspace context, and SQLite no-op behavior.
+- Updated the security review to explicitly state that no RLS policies are enabled yet and list the prerequisites for safe activation.
+
+This batch does not activate RLS or change production database policy. The context helper is preparatory plumbing; RLS remains a separate implementation and validation phase.
