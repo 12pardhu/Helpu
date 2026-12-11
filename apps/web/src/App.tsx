@@ -109,6 +109,7 @@ export default function App() {
   const [receivedSharedResumes,setReceivedSharedResumes]=useState<any[]>([]);
   const [receivedSharedSessions,setReceivedSharedSessions]=useState<any[]>([]);
   const [activeSharedDocument,setActiveSharedDocument]=useState<any|null>(null);
+  const [sharedResourceViewer,setSharedResourceViewer]=useState<{kind:"resume"|"session";title:string;content:string}|null>(null);
   const [collections,setCollections]=useState<CollectionItem[]>([]);
   const [activeCollectionId,setActiveCollectionId]=useState("");
   const [selectedDocs,setSelectedDocs]=useState<number[]>([]);
@@ -614,8 +615,19 @@ export default function App() {
   }
   async function refreshSharedResumes(){try{const rows=await api<any[]>("/shared/resumes");setReceivedSharedResumes(rows);setStatus(rows.length+" shared resumes found.");}catch(e:any){setError(e.message)}}
   async function refreshSharedSessions(){try{const rows=await api<any[]>("/shared/sessions");setReceivedSharedSessions(rows);setStatus(rows.length+" shared sessions found.");}catch(e:any){setError(e.message)}}
-  async function openSharedResume(id:number){try{const item=await api<any>("/shared/resumes/"+id);window.alert(item.filename+"\n\n"+item.content);}catch(e:any){setError(e.message)}}
-  async function openSharedSession(id:number){try{const item=await api<any>("/shared/sessions/"+id);window.alert(item.title+"\n\n"+item.messages.map((m:any)=>m.role.toUpperCase()+": "+m.content).join("\n\n"));}catch(e:any){setError(e.message)}}
+  async function openSharedResume(id:number){
+    try{
+      const item=await api<any>("/shared/resumes/"+id);
+      setSharedResourceViewer({kind:"resume",title:item.filename||"Shared resume",content:item.content||"No resume text is available."});
+    }catch(e:any){setError(e.message)}
+  }
+  async function openSharedSession(id:number){
+    try{
+      const item=await api<any>("/shared/sessions/"+id);
+      const transcript=(item.messages||[]).map((m:any)=>String(m.role||"message").toUpperCase()+"\n"+String(m.content||"")).join("\n\n");
+      setSharedResourceViewer({kind:"session",title:item.title||"Shared session",content:transcript||"This session has no messages."});
+    }catch(e:any){setError(e.message)}
+  }
   async function loadReceivedSharedDocuments() {
     try{setReceivedSharedDocuments(await api<any[]>("/shared/documents"));setStatus("Shared documents refreshed.");}
     catch(e:any){setError(e.message)}
@@ -964,6 +976,13 @@ export default function App() {
       {tab==="plans"&&<section className="page-panel"><div className="panel current-plan"><span className="eyebrow">YOUR SUBSCRIPTION</span><h3>{subscription?.plan?.toUpperCase()||user.plan?.toUpperCase()} plan</h3><p>{subscription?.status||"active"} · Payments are disabled for the NOVA launch.</p></div><div className="stats-grid"><div className="panel stat-card"><span>AI requests this month</span><b>{usageSummary?.ai_quota?.used_requests??usageSummary?.request_count??0} / {usageSummary?.ai_quota?.limit_requests??"—"}</b><small>{usageSummary?.ai_quota?.remaining_requests??"—"} remaining</small></div><div className="panel stat-card"><span>Audio trial minutes used</span><b>{Math.ceil((usageSummary?.audio_quota?.used_seconds||0)/60)} / {Math.floor((usageSummary?.audio_quota?.limit_seconds||0)/60)}</b><small>{Math.floor((usageSummary?.audio_quota?.remaining_seconds||0)/60)} trial minutes remaining</small></div><div className="panel stat-card"><span>Personal audio credits</span><b>{Math.floor((credits?.personal_credit_seconds||0)/60)} min</b><small>Existing audio credit balance</small></div></div><div className="row-actions"><button className="secondary" onClick={()=>loadTab("plans")}>Refresh usage</button></div><p className="muted">Payments and credit purchases are excluded from this launch. Free usage allowances remain available; existing credits, if any, are displayed for reference.</p><div className="plan-grid">{plans.map(p=><div className="panel plan-card" key={p.id}><span className="eyebrow">{p.status}</span><h3>{p.name}</h3><p>{p.id==="free"?"Includes a configurable monthly AI request allowance and audio trial.": "Higher usage allowances can be configured by the workspace owner."}</p>{(p.features||[]).map((f:string)=><div className="feature-line" key={f}><Check size={14}/>{f}</div>)}</div>)}</div></section>}
 
       {tab==="admin"&&<section className="panel page-panel"><span className="eyebrow">ADMINISTRATION</span><h3>System overview</h3><div className="stats-grid"><div className="panel stat-card"><span>Users</span><b>{analytics?.users??"—"}</b></div><div className="panel stat-card"><span>Sessions</span><b>{analytics?.sessions??"—"}</b></div><div className="panel stat-card"><span>AI requests</span><b>{analytics?.ai_requests??"—"}</b></div></div><h3>User management</h3><div className="resource-list">{adminUsers.map(u=><div className="resource-row" key={u.id}><div className="resource-meta"><b>{u.full_name||u.email}</b><small>{u.email} · {u.status}</small></div><select id={"plan-"+u.id} defaultValue={u.plan}><option value="free">Free</option><option value="pro">Pro</option><option value="premium">Premium</option></select><button className="secondary" disabled={user.role!=="super_admin"} onClick={()=>updatePlan(u.id)}>Update</button></div>)}</div>{user.role!=="super_admin"&&<p className="muted">Only super administrators can change plan assignments.</p>}</section>}
+      {sharedResourceViewer&&<div className="nova-modal-backdrop" role="presentation" onClick={()=>setSharedResourceViewer(null)}>
+        <section className="nova-modal" role="dialog" aria-modal="true" aria-labelledby="shared-resource-title" onClick={event=>event.stopPropagation()}>
+          <div className="nova-modal-head"><div><span className="eyebrow">SHARED WITH YOU · READ ONLY</span><h3 id="shared-resource-title">{sharedResourceViewer.title}</h3><p className="muted">This content is shared for viewing. Editing and re-sharing are not available from this view.</p></div><button className="icon-btn" aria-label="Close shared resource" onClick={()=>setSharedResourceViewer(null)}><X size={18}/></button></div>
+          <pre className="nova-shared-content">{sharedResourceViewer.content}</pre>
+          <div className="nova-modal-actions"><span className="muted">Access is checked by NOVA whenever this item is opened.</span><button className="primary" onClick={()=>setSharedResourceViewer(null)}>Close</button></div>
+        </section>
+      </div>}
       <footer>NOVA beta · AI responses may be inaccurate. Verify important information before acting. <span className="shortcut-hint">Shortcuts: Ctrl/⌘ + Enter to send · Ctrl/⌘ + Shift + N for a new session</span></footer>
     </main>
   </div>;
