@@ -115,3 +115,15 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - All workspace-aware update/delete, AI retrieval, export, WebSocket, background job, analytics, cache and object-storage paths still need route-by-route review.
 - PostgreSQL RLS and Neon staging validation remain release gates. No production migration or deployment is authorized by this change.
 
+
+
+## Workspace member administration and audit (2026-12-11)
+
+- Added admin-only workspace member listing, role updates and soft suspension endpoints.
+- Workspace owners cannot be demoted or removed through ordinary member administration; self-suspension is rejected. Admins cannot promote another member to admin.
+- Suspending a non-owner also suspends their organization membership for the organization, revoking access to its workspaces. Reactivation restores organization membership.
+- Added append-only workspace audit events and migration revision 0014 for membership additions, role/status changes, invitation creation/revocation and acceptance.
+- Added admin-only workspace audit history API and web controls for member management and audit review.
+- Corrected two test assertions to target the intended member rather than whichever membership row happened to be returned first.
+- Added regression tests for member listing, role changes, suspension, audit history and owner/self-protection.
+- These changes are on the feature branch and require the current CI run to pass. The API/UI do not implement ownership transfer; owner removal remains blocked.
