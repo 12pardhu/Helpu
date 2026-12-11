@@ -303,3 +303,9 @@ This batch does not activate RLS or change production database policy. The conte
 - Added docs/security/NOVA_RLS_POLICY_MATRIX.md covering all 36 SQLAlchemy model tables, intended owner/recipient/team/workspace/service access paths, child-resource inheritance, and rollout requirements.
 - Added scripts/check_rls_policy_matrix.py and tests/test_rls_policy_matrix.py. The guard parses SQLAlchemy model declarations and fails if a table is missing from or stale in the security matrix.
 - This is an inventory/documentation guard only. It does not install or validate PostgreSQL RLS policies. RLS remains disabled pending policy SQL, restricted-role integration tests, and staging validation.
+
+
+## Expanded PostgreSQL relation inventory (2026-12-11)
+
+- Expanded scripts/postgres_rls_inventory.py to enumerate ordinary tables, partitioned tables, views, materialized views, and foreign tables in public, including relation owner, tenant-like columns, RLS/FORCE flags, and policy counts.
+- Catalog predicates explicitly cast PostgreSQL catalog types for safe array comparisons. The tool remains read-only.
