@@ -6,9 +6,10 @@ role are configured. Never run this against production or a shared database.
 import os
 import secrets
 import sys
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def main() -> int:
