@@ -1,0 +1,68 @@
+# NOVA PostgreSQL RLS policy matrix
+
+Status: design inventory only. No RLS policies are installed by this document. The application currently performs authorization in FastAPI and service code; do not enable RLS until policy SQL, role grants, transaction-context coverage, and PostgreSQL integration tests are reviewed together.
+
+## Authorization rules to preserve
+
+1. **Owner access:** a resource owner may read and mutate their own resource, subject to account status and existing route-level checks.
+2. **Explicit recipient access:** a document, resume, or session recipient receives only the permission recorded by an active share row. Revocation must take effect immediately. A recipient grant must not imply access to sibling resources.
+3. **Capability-link access:** `session_shares` is a bearer-token capability. It must only expose the exact session after token hash, expiry, and revoked-state validation. Never treat possession of an arbitrary session ID as a share.
+4. **Legacy team access:** `team_*` grants remain a separate legacy authorization path. Require active team membership and the exact resource grant; do not infer organization/workspace access from a team ID.
+5. **Workspace membership:** workspace membership authorizes workspace administration and workspace-scoped operations where the current API explicitly permits them. It does not automatically make every owner's resource visible to every workspace member.
+6. **Child inheritance:** messages, meeting insights, action items, and document chunks inherit access from their parent and must also satisfy owner-consistency constraints. A child row must never be independently visible just because its `user_id` matches.
+7. **Private account data:** settings, tokens, plan and usage records are user-private. Authentication/reset/refresh flows may require narrowly scoped service access before a user context exists.
+8. **Webhook/system data:** payment event ingestion and other trusted background operations need a dedicated least-privilege service path, not a permissive end-user policy.
+
+## Table-by-table inventory
+
+| Table | Classification | Intended RLS access predicate | Key caveat |
+|---|---|---|---|
+| `users` | Identity | Self-read/update; narrowly scoped account lifecycle service operations | Password and token-version fields must not be exposed through broad reads |
+| `organizations` | Tenant control plane | Active organization members; owner/admin writes | Check organization status and membership status |
+| `workspaces` | Tenant control plane | Active workspace and organization members; role-gated writes | Workspace and organization membership must both be active |
+| `organization_memberships` | Tenant control plane | Self plus organization owner/admin administration | Avoid recursive policy lookups; use hardened helpers or carefully tested joins |
+| `workspace_memberships` | Tenant control plane | Self plus workspace owner/admin administration | Role changes and suspension must be immediately effective |
+| `workspace_audit_events` | Audit | Active workspace admins; append by authorized actor | Prefer append-only; restrict update/delete |
+| `workspace_invites` | Invitation secret | Workspace admins; token acceptance via narrow service path | Never expose token hashes; enforce expiry and revocation |
+| `copilot_sessions` | Primary resource | Owner, active explicit session recipient, valid legacy team grant, or validated capability-link path | Workspace membership alone is not a share |
+| `messages` | Child of session | Same principal authorization as parent `copilot_sessions` | Parent session owner and child linkage must be consistent |
+| `meeting_insights` | Child of session | Same access as parent session | Require `meeting_insights.user_id = copilot_sessions.user_id` |
+| `meeting_action_items` | Child of session | Same access as parent session | Require `meeting_action_items.user_id = copilot_sessions.user_id` |
+| `knowledge_collections` | Primary resource | Owner; workspace access only where an explicit API grants it | Collection links must not cross owner/workspace boundaries |
+| `documents` | Primary resource | Owner, active `document_shares` recipient, valid legacy `team_document_access` grant | Share owner must match document owner; recheck recipient membership and revocation |
+| `document_chunks` | Child of document | Same access as parent document | Require chunk owner to match document owner; embedding/content are sensitive |
+| `resumes` | Primary resource | Owner or active `resume_shares` recipient | Share permission and revocation must be checked on every query |
+| `user_settings` | User-private | `user_id` equals authenticated principal | No cross-user administrative reads by default |
+| `usage_records` | User-private | `user_id` equals authenticated principal; service writes | Aggregates must not leak another user's usage |
+| `audio_usage_records` | User-private | `user_id` equals authenticated principal; service writes | Team-credit accounting is separate from this table |
+| `account_tokens` | Authentication secret | Narrow token lifecycle service access; no general user listing | Store hashes only; constrain purpose, expiry, and one-time use |
+| `email_status` | User-private | Self-read; verified-state updates by verification service | Users must not be able to self-assert verification |
+| `refresh_tokens` | Authentication secret | Narrow token lifecycle service access; self-scoped revocation | Never expose token hashes |
+| `user_plans` | User-private / billing | Self-read; billing or trusted service writes | Payments are disabled by default; no client-side plan escalation |
+| `session_shares` | Capability secret | Session owner manages; token validation uses narrow capability function | Token hash, expiry, and revoked flag are mandatory; no general recipient-user column |
+| `document_shares` | Explicit grant | Resource owner manages; recipient reads own grant; policy joins target document | Recipient must be active in same organization/workspace per current share service rules |
+| `resume_shares` | Explicit grant | Resource owner manages; recipient reads own grant; policy joins target resume | Recipient must be active in same organization/workspace per current share service rules |
+| `session_member_shares` | Explicit grant | Session owner manages; recipient reads own grant; policy joins target session | Recipient must be active in same organization/workspace per current share service rules |
+| `teams` | Legacy tenant control plane | Team owner and active team members | Keep separate from organizations/workspaces until migration is complete |
+| `team_members` | Legacy tenant control plane | Self plus team owner/admin | Suspension must immediately remove downstream access |
+| `team_invites` | Legacy invitation secret | Team owner/admin; narrow token acceptance path | Hide token hashes; enforce expiry and one-time acceptance |
+| `team_document_access` | Legacy explicit grant | Active team members for exact document; owner/admin grant management | Must join active membership and validate document owner/grantor |
+| `team_session_access` | Legacy explicit grant | Active team members for exact session; owner/admin grant management | Role must remain viewer/read-only where configured |
+| `team_session_events` | Legacy session child/audit | Authorized team session viewers; append by authorized actor | Inherit exact session grant; restrict mutation/deletion |
+| `team_audit_events` | Legacy audit | Team owner/admin; append by authorized actor | Append-only and prevent cross-team reads |
+| `credit_ledger` | Financial/accounting | Self rows and narrowly scoped team-credit service access | Idempotency and team membership must be checked; immutable ledger semantics |
+| `payment_events` | Webhook/system | Trusted payment webhook/service role only | No end-user table access; payments feature remains disabled by default |
+
+## Context and policy implementation requirements
+
+- `app.user_id` and `app.workspace_id` are transaction-local PostgreSQL settings set through the request-scoped SQLAlchemy `Session`. Verify every HTTP route, WebSocket, background worker, scheduled task, and CLI entry point that queries protected data.
+- A policy must fail closed when either setting is absent, empty, malformed, or stale. Never trust a caller-supplied workspace ID without the existing membership/role validation.
+- A policy helper implemented as `SECURITY DEFINER` must have a fixed safe `search_path`, a non-login owner, narrowly granted EXECUTE privileges, no dynamic SQL, and tests for recursion and privilege escalation. Prefer invoker-safe joins when possible.
+- The migration role and runtime role must be distinct. Runtime role must not be superuser, must not have `BYPASSRLS`, and must not own protected tables. Use `FORCE ROW LEVEL SECURITY` where ownership could otherwise bypass policies.
+- Include partitioned tables and inherited child tables in inventory. Include views/materialized views and their underlying-table security behavior in the release review.
+- Test owner, unrelated user, active recipient, revoked recipient, suspended recipient, expired capability, active team member, suspended team member, workspace viewer, and missing-context cases under the actual restricted runtime role.
+- Validate both `USING` and `WITH CHECK` for every policy. A correct read predicate does not prevent cross-tenant inserts or ownership reassignment.
+
+## Rollout gate
+
+RLS remains **not enabled**. Do not create a partial policy migration. First reconcile this matrix with all SQL queries and service entry points, then implement policies in a staging-only migration with rollback, and run the restricted-role integration suite against PostgreSQL. The existing read-only tools `scripts/postgres_rls_inventory.py` and `scripts/postgres_rls_role_preflight.py` are necessary checks, not a certification.
