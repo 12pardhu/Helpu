@@ -45,6 +45,39 @@ CHECKS: dict[str, str] = {
         WHERE wm.status = 'active' AND om.id IS NULL
         ORDER BY wm.id LIMIT 100
     """,
+    "document_share_recipient_membership": """
+        SELECT s.id FROM document_shares AS s
+        JOIN documents AS d ON d.id = s.document_id
+        LEFT JOIN workspaces AS w ON w.id = d.workspace_id
+        LEFT JOIN workspace_memberships AS wm
+          ON wm.workspace_id = w.id AND wm.user_id = s.recipient_user_id AND wm.status = 'active'
+        LEFT JOIN organization_memberships AS om
+          ON om.organization_id = w.organization_id AND om.user_id = s.recipient_user_id AND om.status = 'active'
+        WHERE d.workspace_id IS NULL OR wm.id IS NULL OR om.id IS NULL
+        ORDER BY s.id LIMIT 100
+    """,
+    "resume_share_recipient_membership": """
+        SELECT s.id FROM resume_shares AS s
+        JOIN resumes AS r ON r.id = s.resume_id
+        LEFT JOIN workspaces AS w ON w.id = r.workspace_id
+        LEFT JOIN workspace_memberships AS wm
+          ON wm.workspace_id = w.id AND wm.user_id = s.recipient_user_id AND wm.status = 'active'
+        LEFT JOIN organization_memberships AS om
+          ON om.organization_id = w.organization_id AND om.user_id = s.recipient_user_id AND om.status = 'active'
+        WHERE r.workspace_id IS NULL OR wm.id IS NULL OR om.id IS NULL
+        ORDER BY s.id LIMIT 100
+    """,
+    "session_share_recipient_membership": """
+        SELECT s.id FROM session_member_shares AS s
+        JOIN copilot_sessions AS cs ON cs.id = s.session_id
+        LEFT JOIN workspaces AS w ON w.id = cs.workspace_id
+        LEFT JOIN workspace_memberships AS wm
+          ON wm.workspace_id = w.id AND wm.user_id = s.recipient_user_id AND wm.status = 'active'
+        LEFT JOIN organization_memberships AS om
+          ON om.organization_id = w.organization_id AND om.user_id = s.recipient_user_id AND om.status = 'active'
+        WHERE cs.workspace_id IS NULL OR wm.id IS NULL OR om.id IS NULL
+        ORDER BY s.id LIMIT 100
+    """,
     "document_share_owner_mismatch": """
         SELECT s.id
         FROM document_shares AS s
@@ -111,8 +144,11 @@ def run_preflight(connection) -> dict[str, Any]:
             "workspace_memberships", "workspaces", "organization_memberships"
         },
         "document_share_owner_mismatch": {"document_shares", "documents"},
+        "document_share_recipient_membership": {"document_shares", "documents", "workspaces", "workspace_memberships", "organization_memberships"},
         "resume_share_owner_mismatch": {"resume_shares", "resumes"},
+        "resume_share_recipient_membership": {"resume_shares", "resumes", "workspaces", "workspace_memberships", "organization_memberships"},
         "session_share_owner_mismatch": {"session_member_shares", "copilot_sessions"},
+        "session_share_recipient_membership": {"session_member_shares", "copilot_sessions", "workspaces", "workspace_memberships", "organization_memberships"},
         "meeting_insight_owner_mismatch": {"meeting_insights", "copilot_sessions"},
         "meeting_action_owner_mismatch": {"meeting_action_items", "copilot_sessions"},
     }
