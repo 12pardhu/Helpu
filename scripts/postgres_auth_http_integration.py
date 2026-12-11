@@ -72,6 +72,12 @@ def main() -> int:
         assert after_logout.status_code == 401, f"post-logout refresh status={after_logout.status_code}"
         checks.append("logout revocation")
 
+        # Start a fresh authenticated session so password reset must revoke a live refresh token.
+        reset_session = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert reset_session.status_code == 200, f"pre-reset login status={reset_session.status_code}"
+        access_before_reset = reset_session.json()["access_token"]
+        refresh_before_reset = reset_session.json()["refresh_token"]
+
         reset_secret = secrets.token_urlsafe(36)
         with api.SessionDB() as primary:
             primary.add(api.AccountToken(
@@ -97,7 +103,9 @@ def main() -> int:
         assert old_password_login.status_code == 401, f"old password status={old_password_login.status_code}"
         stale_access = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_before_reset}"})
         assert stale_access.status_code == 401, f"pre-reset access token status={stale_access.status_code}"
-        checks.append("password reset, owner binding, one-time token, and session invalidation")
+        stale_refresh = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_before_reset})
+        assert stale_refresh.status_code == 401, f"pre-reset refresh token status={stale_refresh.status_code}"
+        checks.append("password reset, owner binding, one-time token, and access/refresh session invalidation")
 
         new_login = client.post("/api/v1/auth/login", json={"email": email, "password": new_password})
         assert new_login.status_code == 200, f"new-password login status={new_login.status_code}"
