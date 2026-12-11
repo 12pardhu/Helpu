@@ -409,3 +409,11 @@ This batch does not activate RLS or change production database policy. The conte
 - Added `scripts/postgres_account_token_lock_probe.py` and wired it into the disposable PostgreSQL CI job. The probe verifies row-lock serialization for a synthetic one-time token table.
 - Scope note: the probe tests PostgreSQL locking semantics, not the full HTTP handlers. Email-based user discovery still occurs before token validation; a separate narrowly privileged pre-authentication database path is required before application-table RLS can be enabled.
 - No production database, deployment, secrets, or RLS settings changed.
+
+## Secret-first account-token validation and password-reset session revocation (2026-12-11)
+
+- Password reset and both email-verification consumers now locate the one-time token by its SHA-256 token hash and purpose under `SELECT FOR UPDATE`, then load the account using the token row's `user_id`. The submitted email is checked against the resolved account only after the secret has identified its owner.
+- This removes the prior account-email lookup as the first identity selector in token-consumption endpoints. It does not remove the need for a narrowly privileged pre-authentication token-lookup path before RLS.
+- Password reset now increments `users.token_version` and revokes all existing refresh tokens in the same transaction as the password update and token consumption. Existing access JWTs fail token-version validation; refresh sessions are invalidated.
+- Added source-level regression tests for secret-first lookup, token-row locking, and session invalidation.
+- CI execution remains pending; no production database, deployment, secret, or RLS changes were made.
