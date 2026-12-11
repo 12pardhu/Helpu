@@ -630,3 +630,12 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Added API regression coverage for workspace role-change notification delivery and team document/session share notifications.
 - Notification delivery remains in-app for these events; no email-provider configuration or production settings were changed.
 - Verified the previous branch head `164d25415a8b20b85b996273596f574e6149d141` passed GitHub Actions run `48793855012`; this new batch requires its own CI run.
+
+
+## Account experience and UI refinement (2026-12-11)
+
+- Expanded the Plans page into a subscription and usage dashboard backed by the existing subscription, usage, billing overview, and credit APIs.
+- Added visual progress meters for AI requests and audio minutes, personal audio credit balance, team credit pools, plan availability labels, billing-provider state, and a clear payments-disabled launch notice.
+- Added a notification unread-count indicator to the Settings navigation item.
+- Added responsive styles for desktop, tablet, and mobile and light-theme overrides. No checkout, payment or production configuration was enabled.
+- This UI batch is committed for CI validation; it is not marked release-ready until the web and full CI checks pass.

@@ -45,6 +45,7 @@ Deliver NOVA as an independently implemented product with equivalent user outcom
 
 ### Phase 5 — Verification and release
 - [x] Restore green CI on commit `164d254` (GitHub Actions run `48793855012` succeeded); re-run after each subsequent implementation batch.
+- [x] Refine the subscription/usage dashboard with live quota progress, personal/team credit balances, billing state, and responsive plan cards; payments remain disabled by default.
 - [ ] Verify the complete Alembic upgrade chain against a disposable PostgreSQL database.
 - [ ] Run full authenticated browser user journeys and multi-user collaboration tests.
 - [ ] Run provider-backed AI, transcription and vision smoke tests.
