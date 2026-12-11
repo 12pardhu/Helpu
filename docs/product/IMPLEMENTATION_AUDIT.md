@@ -114,3 +114,12 @@ Status values: **Documented** = described in current repository docs; **Partial*
 - Do not implement anti-cheat bypass, process concealment or claims of undetectability.
 - No payment collection or payment-provider integration in the current scope.
 - Final product name/domain and customer-facing rebrand are pending owner confirmation.
+
+
+## NOVA follow-up audit correction
+
+A deeper read of `docs/PHASE10_HUDDLEMATE_PARITY.md` and the current source shows that the repository already contains more Phase 10 functionality than older status documents suggest: visible opt-in continuous screen sampling, structured coding response guidance, usage allowances, credit-ledger code, Stripe webhook idempotency, team document/session sharing, collaboration events, and macOS packaging workflow. These are implemented foundations, not proof of production readiness; the Phase 10 document still lists E2E, provider, device and production persistence verification as open gates.
+
+The existing Teams + TeamMember model provides team membership and explicit sharing, but does not yet constitute a fully generalized tenant/workspace model for all records. The NOVA architecture must formalize tenant boundaries and verify every route, WebSocket, background job, document chunk, usage record and artifact before broad commercial multi-tenancy is claimed.
+
+Payments are explicitly excluded from the NOVA launch. Server-side checkout and webhook handlers now require `NOVA_PAYMENTS_ENABLED=true` in addition to provider credentials; the default is false, and Render Blueprint configuration sets it to false. This branch does not deploy or change production secrets.
