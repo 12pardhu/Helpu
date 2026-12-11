@@ -510,6 +510,14 @@ class Register(BaseModel):
 class Login(BaseModel): email:EmailStr; password:str=Field(min_length=1,max_length=72)
 class RefreshRequest(BaseModel):
  refresh_token:str=Field(min_length=20,max_length=200)
+class OrganizationCreate(BaseModel):
+ name:str=Field(min_length=2,max_length=160)
+class WorkspaceCreate(BaseModel):
+ name:str=Field(min_length=2,max_length=120)
+class WorkspaceMemberCreate(BaseModel):
+ email:EmailStr
+ role:str=Field(default="member",pattern="^(admin|member|viewer)$")
+
 class NewSession(BaseModel):
  title:str=Field(min_length=1,max_length=200)
  session_type:str=Field(pattern="^(interview|meeting|coding|general)$")
@@ -1432,14 +1440,6 @@ class CheckoutCreate(BaseModel):
 class TeamSessionEventCreate(BaseModel):
  event_type:str=Field(default="message",pattern="^(message|note)$")
  content:str=Field(min_length=1,max_length=10000)
-class OrganizationCreate(BaseModel):
- name:str=Field(min_length=2,max_length=160)
-class WorkspaceCreate(BaseModel):
- name:str=Field(min_length=2,max_length=120)
-class WorkspaceMemberCreate(BaseModel):
- email:EmailStr
- role:str=Field(default="member",pattern="^(admin|member|viewer)$")
-
 class SessionRename(BaseModel):
  title:str=Field(min_length=1,max_length=200)
 
