@@ -291,3 +291,52 @@ def test_workspace_invite_revocation_and_expiry_are_enforced():
     expired = asyncio.run(req("POST", "/api/v1/workspace-invites/accept", headers=member, json={"token": issued2.json()["token"]}))
     assert expired.status_code == 410
 
+
+
+def test_workspace_member_admin_controls_and_audit_history():
+    from helpu import SessionDB, User, WorkspaceMembership
+
+    owner, owner_email = auth()
+    member, member_email = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Member Admin QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+    added = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"}))
+    assert added.status_code == 201
+
+    members = asyncio.run(req("GET", f"/api/v1/workspaces/{workspace_id}/members", headers=owner))
+    assert members.status_code == 200
+    member_row = next(row for row in members.json() if row["email"] == member_email)
+    assert member_row["role"] == "member" and member_row["status"] == "active"
+
+    changed = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{member_row['user_id']}", headers=owner, json={"role": "viewer"}))
+    assert changed.status_code == 200 and changed.json()["role"] == "viewer"
+    suspended = asyncio.run(req("DELETE", f"/api/v1/workspaces/{workspace_id}/members/{member_row['user_id']}", headers=owner))
+    assert suspended.status_code == 204
+    assert asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={created.json()['id']}", headers=member)).json() == []
+
+    audit = asyncio.run(req("GET", f"/api/v1/workspaces/{workspace_id}/audit", headers=owner))
+    assert audit.status_code == 200
+    actions = [row["action"] for row in audit.json()]
+    assert "member.added" in actions and "member.updated" in actions and "member.suspended" in actions
+
+    with SessionDB() as session:
+        member_user = session.query(User).filter_by(email=member_email).first()
+        membership = session.query(WorkspaceMembership).filter_by(workspace_id=workspace_id, user_id=member_user.id).first()
+        assert membership.status == "suspended"
+
+
+def test_workspace_member_admin_cannot_change_owner_or_self_suspend():
+    from helpu import SessionDB, User, WorkspaceMembership
+
+    owner, owner_email = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Owner Guard QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+    with SessionDB() as session:
+        owner_user = session.query(User).filter_by(email=owner_email).first()
+        owner_membership = session.query(WorkspaceMembership).filter_by(workspace_id=workspace_id, user_id=owner_user.id).first()
+        assert owner_membership.role == "owner"
+
+    changed = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{owner_user.id}", headers=owner, json={"role": "viewer"}))
+    assert changed.status_code == 409
+    self_suspend = asyncio.run(req("DELETE", f"/api/v1/workspaces/{workspace_id}/members/{owner_user.id}", headers=owner))
+    assert self_suspend.status_code == 409
