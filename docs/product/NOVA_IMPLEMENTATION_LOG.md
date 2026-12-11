@@ -532,3 +532,13 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Reworked the tests to use savepoints and assert that each invalid owner reassignment raises an integrity error while the original owner value remains unchanged. This directly tests the database invariant without weakening it.
 - Corrected fixture cleanup to delete workspace-scoped documents, resumes, sessions, and knowledge collections before deleting the creator's workspace membership, as required by the restrictive composite workspace-owner foreign keys.
 - CI had already confirmed that the web and desktop builds passed; the PostgreSQL HTTP job failed only during this test-fixture path. The corrected integration run is pending.
+
+
+## Knowledge collection and document-chunk isolation (2026-12-11)
+
+- Added PostgreSQL migration `0019_knowledge_child_integrity`, chained after migration 0018. It preflights existing data and fails without repair if document chunks have a different owner from their parent document or a document links to another user's collection. It then enforces composite owner relationships for chunks and collection links.
+- Knowledge collection listing is now owner-private and excludes suspended/inactive workspaces and organizations. Rename/delete validates active workspace membership before mutation. AI collection selection verifies active workspace membership and scopes documents to the same owner and workspace.
+- Document listing, collection moves, deletion and reindexing now require active workspace membership for workspace-bound documents. Legacy unscoped documents remain owner-only.
+- Both standard and streaming AI retrieval now join document chunks to their parent documents and require matching owner IDs, preventing chunk rows from being retrieved solely by an authorized document ID.
+- Extended the read-only tenant preflight with document-chunk and document-collection owner mismatch checks. Expanded PostgreSQL HTTP integration coverage for private collections within a shared workspace, cross-owner collection assignment rejection at API and database levels, mismatched chunk insertion rejection, and visibility loss when an organization is suspended.
+- No production database migration, deployment, data, grants, or secrets were changed. Migration 0019 will be exercised by CI against its disposable PostgreSQL database.
