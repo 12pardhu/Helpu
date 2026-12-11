@@ -289,3 +289,10 @@ This batch does not activate RLS or change production database policy. The conte
 - Added `scripts/postgres_tenant_context_smoke.py` for context transaction lifecycle checks on a disposable PostgreSQL database.
 - Updated the security review with run instructions and the current validation limitation.
 - RLS policies remain intentionally uninstalled: policy design must cover all table families, explicit share grants, service/worker access, and a restricted runtime role before enabling RLS.
+
+
+## RLS runtime-role gate (2026-12-11)
+
+- Added scripts/postgres_rls_role_preflight.py, a read-only staging check for the configured runtime role, superuser/BYPASSRLS attributes, table ownership, RLS enablement, and policy presence on the four primary resource tables.
+- The gate intentionally fails until a separately reviewed policy migration and restricted runtime role are configured.
+- No RLS policies, database roles, production settings, or production data were changed.
