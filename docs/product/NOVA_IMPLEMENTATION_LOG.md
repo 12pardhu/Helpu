@@ -491,3 +491,11 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Added a post-suspension resource read check to ensure a suspended member cannot continue querying the workspace through the sessions API.
 - Corrected fixture teardown order so the disposable workspace and organization are removed before their creator user, preserving the restrictive creator foreign key.
 - These are disposable PostgreSQL/HTTP integration checks. Their results remain pending until the workflow for the final commit completes. No application-table RLS policies have been enabled, and no production data, grants, secrets, or hosting configuration have been changed.
+
+
+## Cross-tenant workspace IDOR regression coverage (2026-12-11)
+
+- Added a second disposable organization and workspace to the PostgreSQL HTTP fixture. The existing member belongs only to the first organization; the fixture owner has explicit membership in both.
+- The member now attempts to list sessions using the foreign workspace ID and must receive HTTP 404. This exercises the actual authenticated API resolver rather than only testing ORM-level filters.
+- Extended fixture cleanup to remove the second workspace, its memberships, and its organization before deleting the creator account.
+- The check is intentionally deny-by-default and does not enable application-table RLS policies. CI must pass on the final branch head before this coverage is considered verified.
