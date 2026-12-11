@@ -221,10 +221,12 @@ def test_workspace_readding_member_reactivates_organization_membership_and_route
     visible = asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={organization_id}", headers=member))
     assert visible.status_code == 200 and any(row["id"] == workspace_id for row in visible.json())
 
-    route_paths = [route.path for route in app.routes if hasattr(route, "path")]
-    assert route_paths.count("/api/v1/organizations") == 1
-    assert route_paths.count("/api/v1/workspaces") == 1
-    assert route_paths.count("/api/v1/workspaces/{workspace_id}/members") == 1
+    route_keys = [(route.path, tuple(sorted(route.methods or ()))) for route in app.routes if hasattr(route, "path") and hasattr(route, "methods")]
+    assert len(route_keys) == len(set(route_keys)), "Duplicate HTTP method + route path registration detected"
+    assert ("/api/v1/organizations", ("GET",)) in route_keys
+    assert ("/api/v1/organizations", ("POST",)) in route_keys
+    assert ("/api/v1/workspaces", ("GET",)) in route_keys
+    assert ("/api/v1/workspaces/{workspace_id}/members", ("POST",)) in route_keys
 
 def test_workspace_invite_lifecycle_email_binding_acceptance_and_replay_protection():
     from helpu import SessionDB, WorkspaceInvite, WorkspaceMembership, User
