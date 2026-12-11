@@ -151,7 +151,7 @@ jobs:
           CREATE ROLE nova_auth_runtime LOGIN;
           GRANT CONNECT ON DATABASE nova_test TO nova_auth_runtime;
           GRANT USAGE ON SCHEMA public TO nova_auth_runtime;
-          GRANT SELECT ON public.users TO nova_auth_runtime;
+          GRANT SELECT (id, email, name, password, token_version) ON public.users TO nova_auth_runtime;
           GRANT UPDATE (password, token_version) ON public.users TO nova_auth_runtime;
           GRANT SELECT, INSERT, UPDATE ON public.account_tokens TO nova_auth_runtime;
           GRANT SELECT, INSERT, UPDATE ON public.refresh_tokens TO nova_auth_runtime;
