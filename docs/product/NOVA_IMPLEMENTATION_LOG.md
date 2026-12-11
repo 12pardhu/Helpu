@@ -386,3 +386,11 @@ This batch does not activate RLS or change production database policy. The conte
 - Added AST regression coverage in `tests/test_refresh_token_rotation.py` for row locking and deferred commit behavior.
 - This prevents a successful refresh response from being issued before the rotation transaction commits. PostgreSQL concurrency behavior still needs a live disposable-DB integration test; the source-level test alone does not prove concurrent behavior.
 - No production database or deployment changes; RLS remains disabled.
+
+## Refresh rotation transaction boundary correction (2026-12-11)
+
+- Follow-up review found `ensure_user_plan()` could commit internally while the refresh-token row lock was held, releasing the lock before old-token revocation and replacement-token insertion. That would have broken the intended atomic rotation guarantee for accounts missing a plan row.
+- Added a `commit` option to `ensure_user_plan()` (default `true` for existing call sites); refresh now uses `commit=False`, so plan bootstrap, old-token revocation and replacement-token insertion are committed together.
+- Added regression tests asserting refresh passes `commit=False` and the helper gates its commit.
+- This is a source-level transaction-boundary regression check. A PostgreSQL concurrent replay integration test is still required before claiming race behavior is empirically verified.
+- No production database or deployment changes; RLS remains disabled.
