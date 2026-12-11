@@ -5,8 +5,8 @@ bypass RLS, query protected tables, or enable any row-level security policy.
 """
 from alembic import op
 
-revision = "0018_rls_context_helpers"
-down_revision = "0017_tenant_integrity_constraints"
+revision = "0018_rls_ctx_helpers"
+down_revision = "0017_tenant_integrity"
 branch_labels = None
 depends_on = None
 
