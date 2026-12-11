@@ -32,7 +32,7 @@ def main() -> int:
         print("FAIL: dedicated auth engine was not configured")
         return 2
 
-    email = f"nova-http-auth-{secrets.token_hex(8)}@example.invalid"
+    email = f"nova-http-auth-{secrets.token_hex(8)}@example.com"
     password = "Initial-Probe-Password-2026!"
     new_password = "Rotated-Probe-Password-2026!"
     user_id = None
@@ -51,7 +51,7 @@ def main() -> int:
 
         client = TestClient(api.app)
         bad_login = client.post("/api/v1/auth/login", json={"email": email, "password": "incorrect"})
-        assert bad_login.status_code == 401, f"wrong password status={bad_login.status_code}"
+        assert bad_login.status_code == 401, f"wrong password status={bad_login.status_code}: {bad_login.text}"
         checks.append("wrong-password rejection")
 
         # Recovery endpoints must not reveal whether an account exists.
@@ -60,7 +60,7 @@ def main() -> int:
             ("/api/v1/auth/request-verification", {"email": email}),
         ):
             known = client.post(path, json=payload)
-            unknown_payload = {"email": f"absent-{secrets.token_hex(6)}@example.invalid"}
+            unknown_payload = {"email": f"absent-{secrets.token_hex(6)}@example.com"}
             unknown = client.post(path, json=unknown_payload)
             assert known.status_code == unknown.status_code == 200, f"{path} status mismatch"
             assert known.json() == unknown.json(), f"{path} leaks account existence"
@@ -135,7 +135,7 @@ def main() -> int:
         assert expired_reset.status_code == 400, f"expired reset token status={expired_reset.status_code}"
 
         mismatch = client.post("/api/v1/auth/reset-password", json={
-            "email": "wrong-owner@example.invalid", "token": reset_secret, "new_password": new_password,
+            "email": "wrong-owner@example.com", "token": reset_secret, "new_password": new_password,
         })
         assert mismatch.status_code == 400, f"reset email mismatch status={mismatch.status_code}"
         def reset_in_isolated_client(_):
@@ -182,7 +182,7 @@ def main() -> int:
         assert expired_verify.status_code == 400, f"expired verification token status={expired_verify.status_code}"
 
         verify_mismatch = client.get("/api/v1/auth/verify-email", params={
-            "email": "wrong-owner@example.invalid", "token": verify_secret,
+            "email": "wrong-owner@example.com", "token": verify_secret,
         })
         assert verify_mismatch.status_code == 400, f"verification email mismatch status={verify_mismatch.status_code}"
         verified = client.get("/api/v1/auth/verify-email", params={"email": email, "token": verify_secret})
@@ -194,7 +194,7 @@ def main() -> int:
         checks.append("email verification, owner binding, replay rejection, and access restoration")
 
         # Exercise real tenant membership lifecycle through authenticated APIs.
-        member_email = f"nova-http-member-{secrets.token_hex(8)}@example.invalid"
+        member_email = f"nova-http-member-{secrets.token_hex(8)}@example.com"
         with api.SessionDB() as primary:
             primary_user = primary.get(api.User, user_id)
             primary_status = primary.scalar(
