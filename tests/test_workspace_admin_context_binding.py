@@ -81,16 +81,30 @@ def test_workspace_invite_admin_routes_bind_context_after_authorization():
 def test_invite_acceptance_binds_workspace_after_token_and_email_validation():
     fn = _functions()["accept_workspace_invite"]
     call = _context_call(fn)
-    lines = APP.read_text(encoding="utf-8").splitlines()
-    token_line = next(i + 1 for i, line in enumerate(lines) if "invite.token_hash" in line)
-    email_line = next(i + 1 for i, line in enumerate(lines) if "invite.invited_email" in line)
-    status_line = next(i + 1 for i, line in enumerate(lines) if "workspace.status" in line and i + 1 > fn.lineno)
+    nodes = list(ast.walk(fn))
+    token_line = next(
+        node.lineno for node in nodes
+        if isinstance(node, ast.Attribute)
+        and node.attr == "token_hash"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "WorkspaceInvite"
+    )
+    email_line = next(
+        node.lineno for node in nodes
+        if isinstance(node, ast.Attribute)
+        and node.attr == "invited_email"
+    )
+    status_line = next(
+        node.lineno for node in nodes
+        if isinstance(node, ast.If) and "workspace.status" in ast.unparse(node.test)
+    )
+    commit_line = next(
+        node.lineno for node in nodes
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "commit"
+    )
     assert token_line < call.lineno
     assert email_line < call.lineno
     assert status_line < call.lineno
-    assert call.lineno < next(
-        node.lineno for node in ast.walk(fn)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "commit"
-    )
+    assert call.lineno < commit_line
