@@ -100,3 +100,31 @@ def test_user_plan_helper_supports_deferred_commit():
         if isinstance(node, ast.If) and commit_calls[0] in list(ast.walk(node))
     )
     assert isinstance(parent_if.test, ast.Name) and parent_if.test.id == "commit"
+
+def test_one_time_account_token_consumers_lock_the_token_row():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    for name in ("reset_password", "verify_email", "verify_email_link"):
+        function = _function(tree, name)
+        calls = [
+            node for node in ast.walk(function)
+            if isinstance(node, ast.Call)
+        ]
+        assert any(
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "with_for_update"
+            for node in calls
+        ), f"{name} must lock its one-time token row"
+
+
+def test_account_token_issuance_is_not_mistaken_for_token_consumption():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    issuer = _function(tree, "issue_account_token")
+    calls = [
+        node for node in ast.walk(issuer)
+        if isinstance(node, ast.Call)
+    ]
+    assert not any(
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "with_for_update"
+        for node in calls
+    )
