@@ -48,3 +48,10 @@ A regression test was added to increment a user's token version and verify that 
 ## Release rule
 
 Do not describe NOVA as production-ready multi-tenant SaaS until the tenant model, migration, authorization matrix, cross-tenant tests, PostgreSQL policy, backup/restore and operational controls have all passed. Keep payments disabled. Do not deploy or mutate production infrastructure as part of this review.
+
+
+## Cross-organization regression coverage
+
+The collaboration test suite now includes a negative isolation scenario spanning two independently created organizations. It verifies that a user from another organization cannot read guessed session, resume or document IDs, cannot use a foreign workspace as their active query scope, cannot obtain shared-resource access without an explicit same-workspace grant, and receives no AI-retrieval documents for another tenant's private document. Organization membership administration remains restricted to organization administrators.
+
+These are API/application-layer regression tests; they do not establish PostgreSQL RLS or certify every export, WebSocket, background-job, cache or storage path. Those surfaces remain separate release gates.
