@@ -26,8 +26,8 @@ Status: staged foundation. Migration `0018_rls_context_helpers` installs invoker
 | `workspace_invites` | Invitation secret | Workspace admins; token acceptance via narrow service path | Never expose token hashes; enforce expiry and revocation |
 | `copilot_sessions` | Primary resource | Owner, active explicit session recipient, valid legacy team grant, or validated capability-link path | Workspace membership alone is not a share |
 | `messages` | Child of session | Same principal authorization as parent `copilot_sessions` | Parent session owner and child linkage must be consistent |
-| `meeting_insights` | Child of session | Same access as parent session | Require `meeting_insights.user_id = copilot_sessions.user_id` |
-| `meeting_action_items` | Child of session | Same access as parent session | Require `meeting_action_items.user_id = copilot_sessions.user_id` |
+| `meeting_insights` | Child of session | Same access as parent session | Migration `0020` enforces `(session_id,user_id)` against the parent session owner |
+| `meeting_action_items` | Child of session | Same access as parent session | Migration `0020` enforces `(session_id,user_id)` against the parent session owner |
 | `knowledge_collections` | Primary resource | Owner with active organization/workspace membership; no implicit workspace-wide collection visibility | Collection links must match collection owner; collection list/rename/delete and AI collection selection must honor active workspace/org state |
 | `documents` | Primary resource | Owner with active workspace/org membership, active `document_shares` recipient, or valid legacy `team_document_access` grant | Collection link must match document owner; share owner must match document owner; workspace/org state and recipient membership are rechecked |
 | `document_chunks` | Child of document | Same access as parent document; retrieval joins chunks to the authorized parent and enforces chunk/document owner equality | Composite FK requires `document_chunks(document_id,user_id)` to match `documents(id,user_id)`; never query chunks by document ID alone |
@@ -167,3 +167,6 @@ This remains a privilege-boundary smoke test, not a full FastAPI authentication-
 - Both AI answer paths retrieve chunks by joining the authorized document and requiring `document_chunks.user_id = documents.user_id`; a chunk cannot be pulled into a response solely because its `document_id` was included in an authorized ID list.
 - `scripts/tenant_integrity_preflight.py` now reports document-chunk owner mismatches and document/collection owner mismatches. PostgreSQL HTTP integration tests verify that same-workspace membership does not reveal another user's private collection, API and database checks reject cross-owner collection links, mismatched chunk inserts fail, and organization suspension hides workspace documents and collections.
 - These checks complement RLS staging; they do not enable application-table RLS.
+
+
+- Migration `0020_session_child_integrity` adds composite foreign keys for meeting insights and action items. It checks for owner mismatches first and refuses to install over inconsistent rows. Message rows do not contain a separate `user_id`; they inherit authorization through their parent session relationship.
