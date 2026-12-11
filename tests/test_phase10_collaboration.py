@@ -737,6 +737,8 @@ def test_transcription_websocket_enforces_workspace_membership_and_write_role(mo
 
 
 def test_meeting_and_session_exports_do_not_cross_user_boundaries():
+    from helpu import SessionDB, User, CopilotSession, Message
+
     owner_headers, owner_email = auth()
     outsider_headers, _ = auth()
     organization = asyncio.run(req(
