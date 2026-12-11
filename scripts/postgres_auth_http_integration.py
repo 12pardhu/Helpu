@@ -338,6 +338,48 @@ def main() -> int:
         assert shared_read.status_code == 200 and shared_read.json()["read_only"] is True, (
             f"shared document read status={shared_read.status_code}: {shared_read.text}"
         )
+
+        # Organization suspension must invalidate an otherwise-active workspace
+        # share on the very next request.
+        with api.SessionDB() as primary:
+            primary.query(api.Organization).filter(api.Organization.id == organization_id).update(
+                {"status": "suspended"}, synchronize_session=False
+            )
+            primary.commit()
+        org_suspended_shared_list = client.get("/api/v1/shared/documents", headers=member_headers)
+        org_suspended_shared_read = client.get(
+            f"/api/v1/shared/documents/{document_id}", headers=member_headers
+        )
+        assert org_suspended_shared_list.status_code == 200 and all(
+            item["id"] != document_id for item in org_suspended_shared_list.json()
+        ), "organization suspension did not hide shared document"
+        assert org_suspended_shared_read.status_code == 404, (
+            f"organization suspension left shared document readable: {org_suspended_shared_read.status_code}"
+        )
+        with api.SessionDB() as primary:
+            primary.query(api.Organization).filter(api.Organization.id == organization_id).update(
+                {"status": "active"}, synchronize_session=False
+            )
+            primary.commit()
+
+        # A malformed grant whose recorded owner no longer matches the resource
+        # owner must not authorize recipient reads.
+        with api.SessionDB() as primary:
+            primary.query(api.DocumentShare).filter(
+                api.DocumentShare.id == shared.json()["id"]
+            ).update({"owner_user_id": member_user_id}, synchronize_session=False)
+            primary.commit()
+        owner_mismatch_read = client.get(
+            f"/api/v1/shared/documents/{document_id}", headers=member_headers
+        )
+        assert owner_mismatch_read.status_code == 404, (
+            f"share-owner mismatch granted document access: {owner_mismatch_read.status_code}"
+        )
+        with api.SessionDB() as primary:
+            primary.query(api.DocumentShare).filter(
+                api.DocumentShare.id == shared.json()["id"]
+            ).update({"owner_user_id": user_id}, synchronize_session=False)
+            primary.commit()
         revoked_share = client.delete(
             f"/api/v1/documents/{document_id}/shares/{shared.json()['id']}",
             headers=owner_headers,
