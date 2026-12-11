@@ -397,6 +397,10 @@ def main() -> int:
                         {"collection_id": member_collection_id}, synchronize_session=False
                     )
                     primary.flush()
+                    # The collection-owner FK is deferred so account deletion can
+                    # cascade through both parent tables. Force it now inside the
+                    # savepoint to verify the cross-owner write is rejected.
+                    primary.execute(api.text("SET CONSTRAINTS fk_documents_collection_owner IMMEDIATE"))
             except IntegrityError:
                 pass
             else:
