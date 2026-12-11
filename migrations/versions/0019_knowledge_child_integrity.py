@@ -127,7 +127,5 @@ def downgrade():
         op.drop_constraint("fk_document_chunks_document_owner", "document_chunks", type_="foreignkey")
     if "fk_documents_collection_owner" in _constraint_names(bind, "documents", "foreignkey"):
         op.drop_constraint("fk_documents_collection_owner", "documents", type_="foreignkey")
-    if "uq_documents_id_user" in _constraint_names(bind, "documents", "unique"):
-        op.drop_constraint("uq_documents_id_user", "documents", type_="unique")
     if "uq_knowledge_collections_id_user" in _constraint_names(bind, "knowledge_collections", "unique"):
         op.drop_constraint("uq_knowledge_collections_id_user", "knowledge_collections", type_="unique")
