@@ -463,3 +463,8 @@ This batch does not activate RLS or change production database policy. The conte
 - Routed login, refresh, logout, password-reset request/consumption and email-verification request/consumption through `auth_db` when configured.
 - Kept registration and authenticated product/API operations on the primary DB because account provisioning and plan/workspace operations exceed the narrow auth role. Login/refresh no longer bootstrap plans; the first authenticated primary-session request does that.
 - Added AST regression tests for dependency routing and documented the shared-session compatibility fallback. No Render secrets, production credentials, grants, schema or deployment were changed.
+
+
+### Dedicated authentication-role runtime probe
+
+Added `scripts/postgres_auth_role_integration.py` and a PostgreSQL CI step that connects through the restricted `nova_auth_runtime` role using a separate `NOVA_AUTH_DATABASE_URL`. The probe verifies the allowed authentication-table reads and credential-column update while asserting that billing-plan/tenant-control reads and unauthorized email/token mutations fail. This validates database privilege boundaries only; full HTTP auth-flow testing and staging connection configuration remain follow-up gates.
