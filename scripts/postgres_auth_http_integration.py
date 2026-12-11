@@ -52,7 +52,12 @@ def main() -> int:
         client = TestClient(api.app)
         bad_login = client.post("/api/v1/auth/login", json={"email": email, "password": "incorrect"})
         assert bad_login.status_code == 401, f"wrong password status={bad_login.status_code}: {bad_login.text}"
-        checks.append("wrong-password rejection")
+        unknown_login = client.post("/api/v1/auth/login", json={
+            "email": f"absent-{secrets.token_hex(6)}@example.com", "password": "incorrect",
+        })
+        assert unknown_login.status_code == bad_login.status_code
+        assert unknown_login.json() == bad_login.json(), "login response leaks account existence"
+        checks.append("wrong-password rejection and login account-enumeration resistance")
 
         # Recovery endpoints must not reveal whether an account exists.
         for path, payload in (
@@ -70,6 +75,24 @@ def main() -> int:
         assert login.status_code == 200, f"login status={login.status_code}: {login.text}"
         access_before_reset = login.json()["access_token"]
         refresh_initial = login.json()["refresh_token"]
+        tampered_access = client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {access_before_reset}.tampered"},
+        )
+        assert tampered_access.status_code == 401, f"tampered access token status={tampered_access.status_code}"
+
+        expired_refresh_secret = secrets.token_urlsafe(48)
+        with api.SessionDB() as primary:
+            primary.add(api.RefreshToken(
+                user_id=user_id,
+                token_hash=api.hashlib.sha256(expired_refresh_secret.encode()).hexdigest(),
+                expires=datetime.now(timezone.utc) - timedelta(minutes=1),
+                revoked=0,
+            ))
+            primary.commit()
+        expired_refresh = client.post("/api/v1/auth/refresh", json={"refresh_token": expired_refresh_secret})
+        assert expired_refresh.status_code == 401, f"expired refresh token status={expired_refresh.status_code}"
+
         gated = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_before_reset}"})
         assert gated.status_code == 403, f"unverified account gate status={gated.status_code}"
         checks.append("login and unverified-account access gate")
