@@ -248,7 +248,8 @@ export default function App() {
     api("/workspace-invites/accept",{method:"POST",body:JSON.stringify({token:inviteToken})})
       .then(async()=>{url.searchParams.delete("workspace_invite");window.history.replaceState({}, "", url.pathname+url.search+url.hash);await loadCore();setStatus("Workspace invitation accepted.");})
       .catch((e:any)=>{url.searchParams.delete("workspace_invite");window.history.replaceState({}, "", url.pathname+url.search+url.hash);setError(readableError(e?.message??e));});
-  },[user]);\n  useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
+  },[user]);
+  useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
   useEffect(()=>{if(user&&tab==="teams"&&activeTeamId)loadTeamWorkspace(activeTeamId);},[activeTeamId,tab,user]);
   useEffect(()=>()=>{collabSocket.current?.close();if(collabPollTimer.current!==null)window.clearInterval(collabPollTimer.current);},[]);
   useEffect(()=>{
