@@ -585,7 +585,7 @@ def accessible_session(session_id:int,user:User,s:Session,team_id:int|None=None,
  sess=s.get(CopilotSession,session_id)
  if not sess: return None
  if sess.user_id==user.id:
-  if sess.workspace_id is not None and s.scalar(select(Workspace.id).where(Workspace.id==sess.workspace_id,active_session_owner_filter(user.id))) is None:
+  if sess.workspace_id is not None and s.scalar(select(Workspace.id).where(Workspace.id==sess.workspace_id,Workspace.id.in_(active_workspace_ids_query(user.id)))) is None:
    return None
   return sess
  query=select(TeamSessionAccess).join(TeamMember,TeamMember.team_id==TeamSessionAccess.team_id).where(TeamSessionAccess.session_id==session_id,TeamMember.user_id==user.id,TeamMember.status=="active")
