@@ -47,7 +47,7 @@ class Organization(Base):
  name:Mapped[str]=mapped_column(String(160))
  slug:Mapped[str]=mapped_column(String(180),unique=True,index=True)
  status:Mapped[str]=mapped_column(String(20),default="active")
- created_by_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="RESTRICT"),index=True)
+ created_by_user_id:Mapped[int|None]=mapped_column(ForeignKey("users.id",ondelete="SET NULL"),nullable=True,index=True)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
 class Workspace(Base):
