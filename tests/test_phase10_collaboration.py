@@ -507,3 +507,36 @@ def test_resume_and_session_member_shares_are_read_only_revocable_and_membership
     assert asyncio.run(req("GET", f"/api/v1/shared/resumes/{resume_id}", headers=member)).status_code == 404
     assert asyncio.run(req("GET", f"/api/v1/shared/sessions/{session_id}", headers=member)).status_code == 404
 
+
+
+def test_workspace_member_role_status_controls_and_owner_protection():
+    owner, _ = auth()
+    admin, admin_email = auth()
+    member, member_email = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Member Governance QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+
+    added_admin = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": admin_email, "role": "member"}))
+    added_member = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"}))
+    assert added_admin.status_code == 201 and added_member.status_code == 201
+
+    promoted = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{added_admin.json()['user_id']}", headers=owner, json={"role": "admin"}))
+    assert promoted.status_code == 200 and promoted.json()["role"] == "admin"
+
+    # Admins may manage ordinary member roles, but only the owner may grant admin.
+    denied_admin_promotion = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{added_member.json()['user_id']}", headers=admin, json={"role": "admin"}))
+    assert denied_admin_promotion.status_code == 403
+    changed_to_viewer = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{added_member.json()['user_id']}", headers=admin, json={"role": "viewer"}))
+    assert changed_to_viewer.status_code == 200 and changed_to_viewer.json()["role"] == "viewer"
+
+    suspended = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{added_member.json()['user_id']}", headers=owner, json={"status": "suspended"}))
+    assert suspended.status_code == 200 and suspended.json()["status"] == "suspended"
+    reactivated = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{added_member.json()['user_id']}", headers=owner, json={"status": "active"}))
+    assert reactivated.status_code == 200 and reactivated.json()["status"] == "active"
+
+    owner_row = asyncio.run(req("GET", f"/api/v1/workspaces/{workspace_id}/members", headers=owner)).json()
+    owner_member = next(row for row in owner_row if row["role"] == "owner")
+    owner_change = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{owner_member['user_id']}", headers=owner, json={"role": "member"}))
+    assert owner_change.status_code == 409
+    self_suspend = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{owner_member['user_id']}", headers=owner, json={"status": "suspended"}))
+    assert self_suspend.status_code == 409
