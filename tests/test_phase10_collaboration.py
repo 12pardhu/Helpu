@@ -600,10 +600,11 @@ def test_transcription_websocket_enforces_email_verification_policy(monkeypatch)
             message = websocket.receive_json()
             assert message["type"] == "error"
             assert "Verify your email" in message["message"]
+            from starlette.websockets import WebSocketDisconnect
             try:
                 websocket.receive_json()
                 assert False, "WebSocket should close after verification rejection"
-            except Exception:
+            except WebSocketDisconnect:
                 pass
 
 
