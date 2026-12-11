@@ -120,3 +120,27 @@ def test_stripe_webhook_is_disabled_for_nova_launch_by_default(monkeypatch):
     response = asyncio.run(req("POST", "/api/v1/webhooks/stripe", content=b"{}", headers={"Content-Type": "application/json"}))
     assert response.status_code == 503
     assert "disabled for the NOVA launch" in response.json()["detail"]
+
+
+def test_subscription_catalog_exposes_real_limits_and_keeps_paid_plans_unavailable(monkeypatch):
+    monkeypatch.delenv("NOVA_PAYMENTS_ENABLED", raising=False)
+    response = asyncio.run(req("GET", "/api/v1/subscription/plans"))
+    assert response.status_code == 200
+    payload = response.json()
+    free = next(item for item in payload["plans"] if item["id"] == "free")
+    pro = next(item for item in payload["plans"] if item["id"] == "pro")
+    assert free["limits"] == {"audio_minutes_per_month": 30, "ai_requests_per_month": 100}
+    assert pro["status"] == "coming_soon"
+    assert payload["payment_configured"] is False
+
+
+def test_subscription_status_reports_current_entitlements(monkeypatch):
+    monkeypatch.delenv("NOVA_PAYMENTS_ENABLED", raising=False)
+    headers = auth()
+    response = asyncio.run(req("GET", "/api/v1/subscription/status", headers=headers))
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["plan"] == "free"
+    assert payload["payment_configured"] is False
+    assert payload["ai_quota"]["limit_requests"] == 100
+    assert payload["audio_quota"]["limit_seconds"] == 1800

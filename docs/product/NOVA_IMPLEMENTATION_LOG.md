@@ -561,3 +561,12 @@ A separate FastAPI TestClient suite now runs with the application configured for
 
 - Extended active workspace membership enforcement to session rename, public/member share management, team-share creation, and account session export, in addition to list/detail/delete and AI/session resolver paths.
 - The PostgreSQL integration suite now attempts meeting summarization both before and after a valid read-only member share; both non-owner attempts must be denied, including a recipient with an active share grant.
+
+
+## Commercial entitlement and platform operations batch (2026-12-11)
+
+- Replaced placeholder subscription plan limits with a single plan catalogue sourced from the same configurable audio-minute and AI-request allowance functions used by quota enforcement. The public plan endpoint now exposes actual limits and paid-plan availability instead of returning null limits.
+- Subscription status now returns the authenticated user's live AI/audio quota snapshots and accurately reflects whether the complete Stripe configuration is enabled; it no longer hardcodes payment configuration to false.
+- Expanded platform-admin overview with aggregate organization/workspace counts, plan distribution, daily signups for the last 30 days, and usage categories for the last 7 days. The response contains aggregate metadata only and does not expose customer prompts, transcripts, or document contents.
+- Added tests for default and environment-overridden plan limits, paid-plan availability, subscription entitlement reporting, and payments remaining disabled by default.
+- No payment activation, production secret changes, production database changes, or deployment actions were performed.

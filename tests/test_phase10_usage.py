@@ -53,3 +53,19 @@ def test_ai_request_quota_is_enforced_by_api(monkeypatch):
     }))
     assert response.status_code == 429
     assert "monthly AI request allowance" in response.json()["detail"]
+
+
+def test_plan_catalog_uses_the_enforced_quota_defaults_and_environment_overrides():
+    from helpu_services.usage import plan_catalog
+    plans = {item["id"]: item for item in plan_catalog({})}
+    assert plans["free"]["status"] == "available"
+    assert plans["free"]["limits"] == {"audio_minutes_per_month": 30, "ai_requests_per_month": 100}
+    assert plans["pro"]["status"] == "coming_soon"
+    configured = {item["id"]: item for item in plan_catalog({
+        "FREE_TRIAL_AUDIO_MINUTES": "15",
+        "FREE_MONTHLY_AI_REQUESTS": "75",
+        "PRO_AUDIO_MINUTES": "600",
+        "PRO_MONTHLY_AI_REQUESTS": "2500",
+    })}
+    assert configured["free"]["limits"] == {"audio_minutes_per_month": 15, "ai_requests_per_month": 75}
+    assert configured["pro"]["limits"] == {"audio_minutes_per_month": 600, "ai_requests_per_month": 2500}

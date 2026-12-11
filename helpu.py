@@ -20,7 +20,7 @@ from helpu_services.email import send_email
 from helpu_services.embeddings import embed_texts
 from helpu_services.retrieval import rank_embedded
 from helpu_services.coding import coding_interview_guidance
-from helpu_services.usage import audio_allowance_seconds, remaining_allowance_seconds, ai_request_allowance, remaining_requests
+from helpu_services.usage import audio_allowance_seconds, remaining_allowance_seconds, ai_request_allowance, remaining_requests, plan_catalog
 from helpu_services.tenant_context import set_tenant_context
 
 DB=os.getenv("DATABASE_URL","sqlite:///./helpu.db")
@@ -2386,7 +2386,25 @@ def analytics(u:User=Depends(current),s:Session=Depends(db)):
 @app.get("/api/v1/admin/overview")
 def admin_overview(u:User=Depends(current),s:Session=Depends(db)):
  if not is_admin(u): raise HTTPException(403,"Administrator access required")
- return {"users":s.scalar(select(func.count(User.id))) or 0,"sessions":s.scalar(select(func.count(CopilotSession.id))) or 0,"ai_requests":s.scalar(select(func.count(UsageRecord.id))) or 0,"ai_provider_configured":bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="anthropic" else os.getenv("GEMINI_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="gemini" else os.getenv("OPENAI_API_KEY"))),"transcription_configured":bool(os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY"))}
+ now=datetime.now(timezone.utc); since=now-timedelta(days=30); recent_since=now-timedelta(days=7)
+ plan_rows=s.execute(select(UserPlan.plan,func.count(UserPlan.user_id)).group_by(UserPlan.plan)).all()
+ signup_rows=s.execute(select(func.date(User.created),func.count(User.id)).where(User.created>=since).group_by(func.date(User.created)).order_by(func.date(User.created))).all()
+ usage_rows=s.execute(select(UsageRecord.category,func.count(UsageRecord.id)).where(UsageRecord.created>=recent_since).group_by(UsageRecord.category)).all()
+ return {
+  "users":s.scalar(select(func.count(User.id))) or 0,
+  "sessions":s.scalar(select(func.count(CopilotSession.id))) or 0,
+  "ai_requests":s.scalar(select(func.count(UsageRecord.id))) or 0,
+  "organizations":s.scalar(select(func.count(Organization.id))) or 0,
+  "active_organizations":s.scalar(select(func.count(Organization.id)).where(Organization.status=="active")) or 0,
+  "workspaces":s.scalar(select(func.count(Workspace.id))) or 0,
+  "active_workspaces":s.scalar(select(func.count(Workspace.id)).where(Workspace.status=="active")) or 0,
+  "users_by_plan":{str(name):int(count) for name,count in plan_rows},
+  "signups_last_30_days":{str(day):int(count) for day,count in signup_rows},
+  "usage_by_category_last_7_days":{str(category):int(count) for category,count in usage_rows},
+  "ai_provider_configured":bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="anthropic" else os.getenv("GEMINI_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="gemini" else os.getenv("OPENAI_API_KEY"))),
+  "transcription_configured":bool(os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY")),
+  "payments_enabled":nova_payments_enabled()
+ }
 @app.get("/api/v1/ai/providers")
 def ai_providers(u:User=Depends(current)):
  provider=os.getenv("AI_PROVIDER","openai").lower()
@@ -2512,11 +2530,13 @@ def admin_update_plan(uid:int,x:PlanUpdate,u:User=Depends(current),s:Session=Dep
 @app.get("/api/v1/subscription/status")
 def subscription_status(u:User=Depends(current),s:Session=Depends(db)):
  plan=ensure_user_plan(u,s)
- return {"plan":plan.plan,"status":plan.status,"payment_configured":False,"renewal_date":None}
+ configured=nova_payments_enabled() and bool(os.getenv("STRIPE_SECRET_KEY") and os.getenv("STRIPE_AUDIO_CREDIT_PRICE_ID") and os.getenv("STRIPE_WEBHOOK_SECRET"))
+ return {"plan":plan.plan,"status":plan.status,"payment_configured":configured,"renewal_date":None,"ai_quota":ai_quota_snapshot(u,s),"audio_quota":audio_quota_snapshot(u,s)}
 
 @app.get("/api/v1/subscription/plans")
 def plans():
- return {"payment_configured":False,"plans":[{"id":"free","name":"Free","status":"available","features":["Web copilot","Windows desktop beta","Document and resume upload","Meeting summary","Basic usage analytics"],"limits":None},{"id":"pro","name":"Pro","status":"coming_soon","features":[],"limits":None},{"id":"premium","name":"Premium","status":"coming_soon","features":[],"limits":None}],"message":"Paid checkout is disabled until a payment provider and verified webhook secrets are configured."}
+ configured=nova_payments_enabled() and bool(os.getenv("STRIPE_SECRET_KEY") and os.getenv("STRIPE_AUDIO_CREDIT_PRICE_ID") and os.getenv("STRIPE_WEBHOOK_SECRET"))
+ return {"payment_configured":configured,"plans":plan_catalog(),"message":"Paid plans are not available for self-service purchase in this release. Free usage is available; paid checkout remains disabled unless explicitly configured."}
 @app.get("/api/v1/export/sessions")
 def export_sessions(u:User=Depends(current),s:Session=Depends(db)):
  rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id,active_session_owner_filter(u.id)).order_by(CopilotSession.created)).all()
