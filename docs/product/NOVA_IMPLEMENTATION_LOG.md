@@ -417,3 +417,10 @@ This batch does not activate RLS or change production database policy. The conte
 - Password reset now increments `users.token_version` and revokes all existing refresh tokens in the same transaction as the password update and token consumption. Existing access JWTs fail token-version validation; refresh sessions are invalidated.
 - Added source-level regression tests for secret-first lookup, token-row locking, and session invalidation.
 - CI execution remains pending; no production database, deployment, secret, or RLS changes were made.
+
+## Account-recovery abuse throttling (2026-12-11)
+
+- Added a dedicated 15-minute recovery limiter on password-reset and email-verification request endpoints. Each request is checked against both a per-account bucket (HMAC-SHA256 of normalized email; raw email is never placed in the limiter key) and a per-IP bucket.
+- Limits are five requests per account/purpose and twenty requests per IP/purpose per 15 minutes. The limiter runs before account lookup and returns HTTP 429 with `Retry-After` when exceeded. The existing broad API limiter remains in place as a separate layer.
+- Added AST regression checks for endpoint ordering and privacy-safe identity keys, plus deterministic `RateLimitStore` window/limit tests.
+- Limiter is process-local, like the existing general limiter. It is not a cross-instance quota; a shared Redis/Valkey implementation is required before relying on global production limits across multiple app instances. No database, deployment, or secrets were changed.
