@@ -516,3 +516,11 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Expanded the PostgreSQL HTTP lifecycle suite to suspend an organization while its workspace and membership remain active, verify the shared document disappears and becomes unreadable immediately, then restore it. The suite also corrupts a disposable share's owner reference and verifies the recipient receives 404 before restoring the fixture for normal revocation coverage.
 - Updated the RLS policy matrix to record these additional application-level invariants. Application-table RLS remains disabled; no production schema, permissions, secrets, data, or deployment settings were changed.
 - CI verification is pending for the final branch head.
+
+
+## Shared resume and session authorization regression expansion (2026-12-11)
+
+- Extended the PostgreSQL HTTP integration fixture to create and share a workspace resume and a workspace session with a second active member.
+- Verifies recipients can read each resource through its dedicated shared endpoint in read-only mode, then verifies a deliberately mismatched grant-owner ID cannot authorize access (HTTP 404).
+- Restores each disposable grant and verifies explicit revocation immediately removes direct shared-resource access.
+- Together with the document checks, the integration suite now covers the owner/resource binding and revocation lifecycle across all three member-shared resource types: documents, resumes, and sessions.
