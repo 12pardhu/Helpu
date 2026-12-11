@@ -562,7 +562,6 @@ def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)
   if u and int(claims.get("ver",0))!=int(u.token_version or 0): raise ValueError()
  except Exception: raise HTTPException(401,"Invalid or expired session")
  if not u: raise HTTPException(401,"Account not found")
- set_tenant_context(s,u.id)
  ensure_user_plan(u,s)
  if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
   status=s.scalar(select(EmailStatus).where(EmailStatus.user_id==u.id))
@@ -1352,8 +1351,8 @@ async def websocket_transcription(ws:WebSocket):
    h,p,sig=raw_token.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),(h+"."+p).encode(),hashlib.sha256).digest()); claims=json.loads(unb64(p))
    if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
    principal_id=int(claims["sub"])
-    set_tenant_context(dbs,principal_id)
-    user=dbs.get(User,principal_id)
+   set_tenant_context(dbs,principal_id)
+   user=dbs.get(User,principal_id)
    if not user or int(claims.get("ver",0))!=int(user.token_version or 0): raise ValueError()
   except Exception:
    await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
@@ -1363,7 +1362,6 @@ async def websocket_transcription(ws:WebSocket):
     await ws.send_json({"type":"error","message":"Verify your email before using live transcription."})
     await ws.close(code=4403)
     return
-  set_tenant_context(dbs,user.id)
   if requested_team is not None:
    try:
     credit_team_id=int(requested_team)
@@ -2074,11 +2072,12 @@ async def team_session_socket(ws:WebSocket,team_id:int,session_id:int):
    h,p,sig=raw.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),(h+"."+p).encode(),hashlib.sha256).digest()); claims=json.loads(unb64(p))
    if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
    principal_id=int(claims["sub"])
-    set_tenant_context(dbs,principal_id)
-    user=dbs.get(User,principal_id)
+   set_tenant_context(dbs,principal_id)
+   user=dbs.get(User,principal_id)
    if not user or int(claims.get("ver",0))!=int(user.token_version or 0): raise ValueError()
   except Exception:
    await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
+  set_tenant_context(dbs,user.id)
   membership=active_team_membership(team_id,user.id,dbs)
   access=dbs.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
   if not membership or not access:
