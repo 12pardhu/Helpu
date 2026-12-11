@@ -20,7 +20,7 @@ function saveToken(token) {
 }
 function clearToken() { try { fs.rmSync(tokenFile(), { force: true }); } catch {} return true; }
 function options(floating) {
-  return { width: floating ? 430 : 1120, height: floating ? 640 : 800, minWidth: floating ? 360 : 780, minHeight: floating ? 480 : 620, show: false, frame: !floating, resizable: true, alwaysOnTop: floating, backgroundColor: "#080d18", title: floating ? "HELPU Quick Copilot" : "HELPU", webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } };
+  return { width: floating ? 430 : 1120, height: floating ? 640 : 800, minWidth: floating ? 360 : 780, minHeight: floating ? 480 : 620, show: false, frame: !floating, resizable: true, alwaysOnTop: floating, backgroundColor: "#080d18", title: floating ? "NOVA Quick Copilot" : "NOVA", webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } };
 }
 function loadAppWindow(win, floating) {
   if (process.env.VITE_DEV_SERVER_URL) win.loadURL(process.env.VITE_DEV_SERVER_URL + (floating ? "?floating=1" : ""));
