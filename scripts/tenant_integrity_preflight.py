@@ -113,6 +113,21 @@ CHECKS: dict[str, str] = {
         WHERE ma.user_id <> cs.user_id
         ORDER BY ma.id LIMIT 100
     """,
+    "document_chunk_owner_mismatch": """
+        SELECT c.id
+        FROM document_chunks AS c
+        JOIN documents AS d ON d.id = c.document_id
+        WHERE c.user_id <> d.user_id
+        ORDER BY c.id LIMIT 100
+    """,
+    "document_collection_owner_mismatch": """
+        SELECT d.id
+        FROM documents AS d
+        LEFT JOIN knowledge_collections AS k
+          ON k.id = d.collection_id AND k.user_id = d.user_id
+        WHERE d.collection_id IS NOT NULL AND k.id IS NULL
+        ORDER BY d.id LIMIT 100
+    """,
 }
 
 
@@ -151,6 +166,8 @@ def run_preflight(connection) -> dict[str, Any]:
         "session_share_recipient_membership": {"session_member_shares", "copilot_sessions", "workspaces", "workspace_memberships", "organization_memberships"},
         "meeting_insight_owner_mismatch": {"meeting_insights", "copilot_sessions"},
         "meeting_action_owner_mismatch": {"meeting_action_items", "copilot_sessions"},
+        "document_chunk_owner_mismatch": {"document_chunks", "documents"},
+        "document_collection_owner_mismatch": {"documents", "knowledge_collections"},
     }
     for name, required in required_tables.items():
         if not required.issubset(tables):
