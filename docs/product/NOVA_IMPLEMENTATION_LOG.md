@@ -281,3 +281,11 @@ This batch does not activate RLS or change production database policy. The conte
 - Expanded unit coverage for restoration and workspace clearing.
 - Added `scripts/postgres_tenant_context_smoke.py` to verify context application, post-commit restoration, and no identity leakage into a fresh Session on a disposable PostgreSQL database.
 - No RLS policy or production database setting was enabled. The PostgreSQL smoke test remains to be run against staging.
+
+
+## PostgreSQL RLS readiness tooling (2026-12-11)
+
+- Added `scripts/postgres_rls_inventory.py`, a read-only public-schema inventory of tenant-like columns, RLS enabled/FORCE flags, and policy counts.
+- Added `scripts/postgres_tenant_context_smoke.py` for context transaction lifecycle checks on a disposable PostgreSQL database.
+- Updated the security review with run instructions and the current validation limitation.
+- RLS policies remain intentionally uninstalled: policy design must cover all table families, explicit share grants, service/worker access, and a restricted runtime role before enabling RLS.
