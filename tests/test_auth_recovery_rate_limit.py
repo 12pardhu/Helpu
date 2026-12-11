@@ -45,8 +45,22 @@ def test_recovery_limiter_uses_longer_window_and_hmac_identity():
     assert "hmac.new" in source
     assert "email.strip().lower()" in source
     assert "status_code=429" in source
-    assert 'purpose + ":email:" + identity' in source
-    assert 'purpose + ":ip:" + ip_identity' in source
+    def concatenations(node):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return concatenations(node.left) + concatenations(node.right)
+        if isinstance(node, ast.Name):
+            return [node.id]
+        if isinstance(node, ast.Constant):
+            return [node.value]
+        return [None]
+
+    parts = [
+        concatenations(node)
+        for node in ast.walk(function)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+    ]
+    assert ["purpose", ":email:", "identity"] in parts
+    assert ["purpose", ":ip:", "ip_identity"] in parts
 
 
 def test_rate_limit_store_blocks_at_limit_and_expires_old_entries():
