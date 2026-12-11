@@ -424,3 +424,11 @@ This batch does not activate RLS or change production database policy. The conte
 - Limits are five requests per account/purpose and twenty requests per IP/purpose per 15 minutes. The limiter runs before account lookup and returns HTTP 429 with `Retry-After` when exceeded. The existing broad API limiter remains in place as a separate layer.
 - Added AST regression checks for endpoint ordering and privacy-safe identity keys, plus deterministic `RateLimitStore` window/limit tests.
 - Limiter is process-local, like the existing general limiter. It is not a cross-instance quota; a shared Redis/Valkey implementation is required before relying on global production limits across multiple app instances. No database, deployment, or secrets were changed.
+
+## Shared Redis/Valkey rate limiting (2026-12-11)
+
+- Added an atomic Redis sorted-set sliding-window backend using a Lua script. It prunes expired entries, checks the current count, inserts an accepted request, and refreshes key expiry in one Redis operation.
+- `REDIS_URL` selects the shared backend for both the general API limiter and account-recovery limiter. When unset, the existing bounded process-local limiter remains the development/single-instance fallback.
+- Redis client connection and socket timeouts are set to two seconds. If shared storage is configured but unavailable, API middleware and recovery endpoints return HTTP 503 rather than silently falling back to per-process counters.
+- Client IPs and recovery email identities are HMAC-SHA256 keyed before becoming Redis keys. The Redis URL must be supplied as a secret in the hosting environment; no connection string is committed and no Render service or database was changed.
+- Added tests for backend selection, atomic Lua invocation arguments, and sliding-window store behavior. CI execution is still required to validate the full suite.
