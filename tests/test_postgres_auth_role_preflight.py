@@ -35,6 +35,7 @@ def test_auth_role_preflight_requires_column_only_grants_for_every_auth_table():
     assert required["email_status"]["UPDATE"] == ("verified", "verified_at")
     assert set(required) == {"users", "account_tokens", "refresh_tokens", "email_status"}
     assert "DELETE" in constants["FORBIDDEN_TABLE_PRIVILEGES"]
+    assert '("account_tokens", "refresh_tokens", "email_status")' in source
     source = SCRIPT.read_text(encoding="utf-8")
     assert "has_column_privilege" in source
     assert "has_table_privilege" in source
