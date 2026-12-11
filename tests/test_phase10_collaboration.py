@@ -454,3 +454,56 @@ def test_ai_retrieval_honors_explicit_document_shares_and_revocation():
         recipient = session.query(User).filter_by(email=member_email).first()
         assert ai_accessible_documents([document_id], recipient, session) == []
 
+def test_resume_and_session_member_shares_are_read_only_revocable_and_membership_bound():
+    from helpu import SessionDB, User, Resume, CopilotSession, WorkspaceMembership, OrganizationMembership
+
+    owner, owner_email = auth()
+    member, member_email = auth()
+    outsider, _ = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Resume Session Share QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+    added = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"}))
+    assert added.status_code == 201
+
+    with SessionDB() as session:
+        owner_user = session.query(User).filter_by(email=owner_email).first()
+        resume = Resume(user_id=owner_user.id, workspace_id=workspace_id, filename="shared-cv.txt", content="Resume confidential text", extracted='{"skills":["Python"]}')
+        copilot_session = CopilotSession(user_id=owner_user.id, workspace_id=workspace_id, title="Architecture review", kind="meeting")
+        session.add_all([resume, copilot_session])
+        session.commit()
+        resume_id, session_id = resume.id, copilot_session.id
+        recipient = session.query(User).filter_by(email=member_email).first()
+        recipient_id = recipient.id
+
+    assert asyncio.run(req("GET", f"/api/v1/shared/resumes/{resume_id}", headers=member)).status_code == 404
+    assert asyncio.run(req("GET", f"/api/v1/shared/sessions/{session_id}", headers=member)).status_code == 404
+
+    resume_grant = asyncio.run(req("POST", f"/api/v1/resumes/{resume_id}/shares", headers=owner, json={"recipient_user_id": recipient_id, "permission": "viewer"}))
+    session_grant = asyncio.run(req("POST", f"/api/v1/sessions/{session_id}/member-shares", headers=owner, json={"recipient_user_id": recipient_id, "permission": "viewer"}))
+    assert resume_grant.status_code == 201 and session_grant.status_code == 201
+
+    resume_read = asyncio.run(req("GET", f"/api/v1/shared/resumes/{resume_id}", headers=member))
+    session_read = asyncio.run(req("GET", f"/api/v1/shared/sessions/{session_id}", headers=member))
+    assert resume_read.status_code == 200 and resume_read.json()["read_only"] is True
+    assert resume_read.json()["content"] == "Resume confidential text"
+    assert session_read.status_code == 200 and session_read.json()["read_only"] is True
+    assert session_read.json()["title"] == "Architecture review"
+    assert asyncio.run(req("GET", f"/api/v1/shared/resumes/{resume_id}", headers=outsider)).status_code == 404
+    assert asyncio.run(req("GET", f"/api/v1/shared/sessions/{session_id}", headers=outsider)).status_code == 404
+    assert any(row["id"] == resume_id for row in asyncio.run(req("GET", "/api/v1/shared/resumes", headers=member)).json())
+    assert any(row["id"] == session_id for row in asyncio.run(req("GET", "/api/v1/shared/sessions", headers=member)).json())
+
+    revoked_resume = asyncio.run(req("DELETE", f"/api/v1/resumes/{resume_id}/shares/{resume_grant.json()['id']}", headers=owner))
+    revoked_session = asyncio.run(req("DELETE", f"/api/v1/sessions/{session_id}/member-shares/{session_grant.json()['id']}", headers=owner))
+    assert revoked_resume.status_code == 204 and revoked_session.status_code == 204
+    assert asyncio.run(req("GET", f"/api/v1/shared/resumes/{resume_id}", headers=member)).status_code == 404
+    assert asyncio.run(req("GET", f"/api/v1/shared/sessions/{session_id}", headers=member)).status_code == 404
+
+    # Re-grant and then suspend workspace membership: the membership check must still block access.
+    resume_grant = asyncio.run(req("POST", f"/api/v1/resumes/{resume_id}/shares", headers=owner, json={"recipient_user_id": recipient_id, "permission": "viewer"}))
+    session_grant = asyncio.run(req("POST", f"/api/v1/sessions/{session_id}/member-shares", headers=owner, json={"recipient_user_id": recipient_id, "permission": "viewer"}))
+    suspended = asyncio.run(req("DELETE", f"/api/v1/workspaces/{workspace_id}/members/{recipient_id}", headers=owner))
+    assert suspended.status_code == 204
+    assert asyncio.run(req("GET", f"/api/v1/shared/resumes/{resume_id}", headers=member)).status_code == 404
+    assert asyncio.run(req("GET", f"/api/v1/shared/sessions/{session_id}", headers=member)).status_code == 404
+
