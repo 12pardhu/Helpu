@@ -300,7 +300,7 @@ This batch does not activate RLS or change production database policy. The conte
 
 ## RLS policy matrix and coverage guard (2026-12-11)
 
-- Added docs/security/NOVA_RLS_POLICY_MATRIX.md covering all 36 SQLAlchemy model tables, intended owner/recipient/team/workspace/service access paths, child-resource inheritance, and rollout requirements.
+- Added docs/security/NOVA_RLS_POLICY_MATRIX.md covering all 35 SQLAlchemy model tables, intended owner/recipient/team/workspace/service access paths, child-resource inheritance, and rollout requirements.
 - Added scripts/check_rls_policy_matrix.py and tests/test_rls_policy_matrix.py. The guard parses SQLAlchemy model declarations and fails if a table is missing from or stale in the security matrix.
 - This is an inventory/documentation guard only. It does not install or validate PostgreSQL RLS policies. RLS remains disabled pending policy SQL, restricted-role integration tests, and staging validation.
 
