@@ -126,6 +126,7 @@ export default function App() {
   const [activeWorkspaceId,setActiveWorkspaceId]=useState<number|null>(null);
   const [workspaceManagerOpen,setWorkspaceManagerOpen]=useState(false);
   const [workspaceMembers,setWorkspaceMembers]=useState<any[]>([]);
+  const [organizationMembers,setOrganizationMembers]=useState<any[]>([]);
   const [workspaceInvites,setWorkspaceInvites]=useState<any[]>([]);
   const [workspaceAudit,setWorkspaceAudit]=useState<any[]>([]);
   const [workspaceManagerBusy,setWorkspaceManagerBusy]=useState(false);
@@ -209,12 +210,14 @@ export default function App() {
     if(!activeWorkspaceId)return;
     setWorkspaceManagerBusy(true);
     try {
-      const [members,invites,audit]=await Promise.all([
+      const currentWorkspace=workspaces.find((row:any)=>row.id===activeWorkspaceId);
+      const [members,invites,audit,orgMembers]=await Promise.all([
         api<any[]>("/workspaces/"+activeWorkspaceId+"/members"),
         api<any[]>("/workspaces/"+activeWorkspaceId+"/invites"),
-        api<any[]>("/workspaces/"+activeWorkspaceId+"/audit")
+        api<any[]>("/workspaces/"+activeWorkspaceId+"/audit"),
+        currentWorkspace?.organization_id?api<any[]>("/organizations/"+currentWorkspace.organization_id+"/members"):Promise.resolve([])
       ]);
-      setWorkspaceMembers(members);setWorkspaceInvites(invites);setWorkspaceAudit(audit);
+      setWorkspaceMembers(members);setWorkspaceInvites(invites);setWorkspaceAudit(audit);setOrganizationMembers(orgMembers);
     } catch(e:any) { setError(readableError(e?.message??e)); }
     finally { setWorkspaceManagerBusy(false); }
   }
@@ -227,6 +230,14 @@ export default function App() {
     try {
       await api("/workspaces/"+activeWorkspaceId+"/members/"+userId,{method:"PATCH",body:JSON.stringify(change)});
       setStatus("Workspace member updated.");await loadWorkspaceManager();
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function updateOrganizationMember(userId:number,change:{role?:string;status?:string}) {
+    const currentWorkspace=workspaces.find((row:any)=>row.id===activeWorkspaceId);
+    if(!currentWorkspace?.organization_id)return;
+    try {
+      await api("/organizations/"+currentWorkspace.organization_id+"/members/"+userId,{method:"PATCH",body:JSON.stringify(change)});
+      setStatus("Organization member updated.");await loadWorkspaceManager();
     } catch(e:any) { setError(readableError(e?.message??e)); }
   }
   async function revokeWorkspaceInvite(inviteId:number) {
@@ -892,6 +903,14 @@ export default function App() {
         <section className="nova-modal workspace-manager-modal" role="dialog" aria-modal="true" aria-labelledby="workspace-manager-title" onClick={event=>event.stopPropagation()}>
           <div className="nova-modal-head"><div><span className="eyebrow">WORKSPACE GOVERNANCE</span><h3 id="workspace-manager-title">{workspaces.find((w:any)=>w.id===activeWorkspaceId)?.name||"Workspace"} · Members & access</h3><p className="muted">Manage active membership, roles, pending invitations and recent audit activity.</p></div><button className="icon-btn" aria-label="Close workspace manager" onClick={()=>setWorkspaceManagerOpen(false)}><X size={18}/></button></div>
           <div className="workspace-manager-toolbar"><button className="primary" onClick={inviteWorkspaceMember}>Invite member</button><button className="secondary" onClick={loadWorkspaceManager} disabled={workspaceManagerBusy}><RefreshCw size={14}/> Refresh</button></div>
+          <div className="workspace-manager-section"><div className="panel-head"><div><h4>Organization members</h4><p className="muted">{organizationMembers.length} organization memberships · suspending a member revokes access to all organization workspaces</p></div></div>
+            <div className="resource-list">{organizationMembers.map((member:any)=><div className="resource-row workspace-member-row" key={member.user_id}>
+              <div className="resource-meta"><b>{member.name||member.email}</b><small>{member.email} · {member.status}</small></div>
+              <div className="workspace-member-actions"><select aria-label={"Organization role for "+member.email} value={member.role} disabled={member.role==="owner"||member.status!=="active"} onChange={e=>updateOrganizationMember(member.user_id,{role:e.target.value})}><option value="admin" disabled={workspaces.find((w:any)=>w.id===activeWorkspaceId)?.role!=="owner"&&member.role!=="admin"}>Admin</option><option value="member">Member</option><option value="owner">Owner</option></select>
+                {member.role!=="owner"&&<button className="text-btn" onClick={()=>updateOrganizationMember(member.user_id,{status:member.status==="active"?"suspended":"active"})}>{member.status==="active"?"Suspend org access":"Reactivate org access"}</button>}
+              </div>
+            </div>)}{!organizationMembers.length&&<p className="muted">No organization members found.</p>}</div>
+          </div>
           <div className="workspace-manager-section"><div className="panel-head"><div><h4>Members</h4><p className="muted">{workspaceMembers.length} workspace memberships</p></div></div>
             <div className="resource-list">{workspaceMembers.map((member:any)=><div className="resource-row workspace-member-row" key={member.user_id}>
               <div className="resource-meta"><b>{member.name||member.email}</b><small>{member.email} · #{member.user_id} · {member.status}</small></div>
