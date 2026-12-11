@@ -585,6 +585,56 @@ def logout_auth(x:RefreshRequest,s:Session=Depends(db)):
  if row: row.revoked=1; s.commit()
  return {"message":"Signed out."}
 
+@app.get("/api/v1/organizations")
+def list_organizations(u:User=Depends(current),s:Session=Depends(db)):
+ rows=s.scalars(select(Organization).join(OrganizationMembership,OrganizationMembership.organization_id==Organization.id).where(OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active",Organization.status=="active").order_by(Organization.name)).all()
+ return [{"id":x.id,"name":x.name,"slug":x.slug,"role":s.scalar(select(OrganizationMembership.role).where(OrganizationMembership.organization_id==x.id,OrganizationMembership.user_id==u.id))} for x in rows]
+
+@app.post("/api/v1/organizations",status_code=201)
+def create_organization(x:OrganizationCreate,u:User=Depends(current),s:Session=Depends(db)):
+ slug=re.sub(r"[^a-z0-9]+","-",x.name.lower()).strip("-")[:120] or "workspace"
+ slug=slug+"-"+secrets.token_hex(4)
+ org=Organization(name=x.name.strip(),slug=slug,created_by_user_id=u.id,status="active");s.add(org);s.flush()
+ workspace=Workspace(organization_id=org.id,name="General",slug="general",kind="team",created_by_user_id=u.id,status="active");s.add(workspace);s.flush()
+ s.add(OrganizationMembership(organization_id=org.id,user_id=u.id,role="owner",status="active"))
+ s.add(WorkspaceMembership(workspace_id=workspace.id,user_id=u.id,role="owner",status="active"));s.commit()
+ return {"id":org.id,"name":org.name,"slug":org.slug,"default_workspace":{"id":workspace.id,"name":workspace.name}}
+
+@app.get("/api/v1/workspaces")
+def list_workspaces(organization_id:int|None=None,u:User=Depends(current),s:Session=Depends(db)):
+ query=select(Workspace).join(WorkspaceMembership,WorkspaceMembership.workspace_id==Workspace.id).join(OrganizationMembership,OrganizationMembership.organization_id==Workspace.organization_id).where(WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active",OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active",Workspace.status=="active")
+ if organization_id is not None: query=query.where(Workspace.organization_id==organization_id)
+ rows=s.scalars(query.order_by(Workspace.name)).all()
+ return [{"id":w.id,"organization_id":w.organization_id,"name":w.name,"slug":w.slug,"kind":w.kind,"role":s.scalar(select(WorkspaceMembership.role).where(WorkspaceMembership.workspace_id==w.id,WorkspaceMembership.user_id==u.id))} for w in rows]
+
+@app.post("/api/v1/organizations/{organization_id}/workspaces",status_code=201)
+def create_workspace(organization_id:int,x:WorkspaceCreate,u:User=Depends(current),s:Session=Depends(db)):
+ membership=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
+ if not membership: raise HTTPException(404,"Organization not found")
+ if membership.role not in ("owner","admin"): raise HTTPException(403,"Organization admin access required")
+ slug=re.sub(r"[^a-z0-9]+","-",x.name.lower()).strip("-")[:100] or "workspace"
+ if s.scalar(select(Workspace).where(Workspace.organization_id==organization_id,Workspace.slug==slug)): slug=slug+"-"+secrets.token_hex(3)
+ row=Workspace(organization_id=organization_id,name=x.name.strip(),slug=slug,kind="team",created_by_user_id=u.id,status="active");s.add(row);s.flush()
+ s.add(WorkspaceMembership(workspace_id=row.id,user_id=u.id,role="owner",status="active"));s.commit()
+ return {"id":row.id,"organization_id":row.organization_id,"name":row.name,"slug":row.slug,"role":"owner"}
+
+@app.post("/api/v1/workspaces/{workspace_id}/members",status_code=201)
+def add_workspace_member(workspace_id:int,x:WorkspaceMemberCreate,u:User=Depends(current),s:Session=Depends(db)):
+ workspace=s.get(Workspace,workspace_id)
+ if not workspace: raise HTTPException(404,"Workspace not found")
+ actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
+ org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
+ if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ target=s.scalar(select(User).where(User.email==str(x.email).lower()))
+ if not target: raise HTTPException(404,"User must register before being added to a workspace")
+ org_member=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==target.id))
+ if not org_member: s.add(OrganizationMembership(organization_id=workspace.organization_id,user_id=target.id,role="member",status="active"))
+ member=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==target.id))
+ if member: member.role=x.role;member.status="active"
+ else: s.add(WorkspaceMembership(workspace_id=workspace_id,user_id=target.id,role=x.role,status="active"))
+ s.commit()
+ return {"workspace_id":workspace_id,"user_id":target.id,"role":x.role,"status":"active"}
+
 @app.get("/api/v1/auth/me")
 def me(u:User=Depends(current)): return userview(u)
 @app.get("/api/v1/dashboard/summary")
@@ -1331,6 +1381,14 @@ class CheckoutCreate(BaseModel):
 class TeamSessionEventCreate(BaseModel):
  event_type:str=Field(default="message",pattern="^(message|note)$")
  content:str=Field(min_length=1,max_length=10000)
+class OrganizationCreate(BaseModel):
+ name:str=Field(min_length=2,max_length=160)
+class WorkspaceCreate(BaseModel):
+ name:str=Field(min_length=2,max_length=120)
+class WorkspaceMemberCreate(BaseModel):
+ email:EmailStr
+ role:str=Field(default="member",pattern="^(admin|member|viewer)$")
+
 class SessionRename(BaseModel):
  title:str=Field(min_length=1,max_length=200)
 
