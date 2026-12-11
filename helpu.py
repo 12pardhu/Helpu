@@ -1525,7 +1525,7 @@ async def request_password_reset(x:PasswordResetRequest,s:Session=Depends(db)):
 def reset_password(x:PasswordReset,s:Session=Depends(db)):
  user=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if not user: raise HTTPException(400,"Invalid or expired reset token")
- row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="reset",AccountToken.token_hash==account_token_hash(x.token),AccountToken.used==0))
+ row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="reset",AccountToken.token_hash==account_token_hash(x.token),AccountToken.used==0).with_for_update())
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired reset token")
  user.password=hashpw(x.new_password); row.used=1
  for old in s.scalars(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="reset",AccountToken.id!=row.id)).all(): old.used=1
@@ -1542,7 +1542,7 @@ async def request_verification(x:VerificationRequest,s:Session=Depends(db)):
 def verify_email(x:PasswordResetRequestWithToken,s:Session=Depends(db)):
  user=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if not user: raise HTTPException(400,"Invalid or expired verification token")
- row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(x.token),AccountToken.used==0))
+ row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(x.token),AccountToken.used==0).with_for_update())
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired verification token")
  row.used=1
  status=s.scalar(select(EmailStatus).where(EmailStatus.user_id==user.id))
@@ -1555,7 +1555,7 @@ def verify_email(x:PasswordResetRequestWithToken,s:Session=Depends(db)):
 def verify_email_link(email:EmailStr,token:str,s:Session=Depends(db)):
  user=s.scalar(select(User).where(User.email==str(email).lower()))
  if not user: raise HTTPException(400,"Invalid or expired verification token")
- row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(token),AccountToken.used==0))
+ row=s.scalar(select(AccountToken).where(AccountToken.user_id==user.id,AccountToken.purpose=="verify",AccountToken.token_hash==account_token_hash(token),AccountToken.used==0).with_for_update())
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,"Invalid or expired verification token")
  row.used=1
  status=s.scalar(select(EmailStatus).where(EmailStatus.user_id==user.id))
