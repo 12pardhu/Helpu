@@ -221,3 +221,14 @@ This is application/API regression coverage, not PostgreSQL RLS certification or
 - Added regression coverage for cross-organization workspace access and viewer-role rejection.
 
 Legacy `team_id` credit selection remains a separate, backward-compatible TeamMember authorization path; it is not treated as a Workspace identifier. Clients must send `workspace_id` to request workspace-scoped live transcription. No production deployment, database migration or payment setting was changed.
+
+
+## Export isolation audit (2026-12-11)
+
+- Confirmed meeting Markdown export filters by authenticated owner and meeting kind.
+- Confirmed full-session JSON export filters by authenticated owner and does not implicitly export workspace peers' sessions or shared sessions.
+- Added regression tests for guessed meeting export IDs and cross-user session export isolation.
+- Reviewed the current application entrypoint for asynchronous job infrastructure; no Celery/RQ worker or queue-backed job path is configured there.
+- Documented why ordinary foreign keys do not enforce resource-owner/workspace membership or same-tenant share invariants, and recorded PostgreSQL constraints/RLS as a separate migration workstream.
+
+No production database migration, RLS policy, background queue, deployment or payment activation was introduced in this batch.
