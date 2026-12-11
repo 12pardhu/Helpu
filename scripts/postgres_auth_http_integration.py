@@ -39,6 +39,8 @@ def main() -> int:
     member_user_id = None
     organization_id = None
     workspace_id = None
+    foreign_organization_id = None
+    foreign_workspace_id = None
     checks = []
 
     try:
@@ -267,6 +269,34 @@ def main() -> int:
             primary.add(api.WorkspaceMembership(
                 workspace_id=workspace.id, user_id=member_user_id, role="member", status="active"
             ))
+            # A second tenant owned by the same account, but with no membership
+            # for the member, provides a real cross-tenant IDOR regression fixture.
+            foreign_org = api.Organization(
+                name="NOVA Foreign Tenant Probe",
+                slug=f"nova-foreign-tenant-{secrets.token_hex(5)}",
+                created_by_user_id=user_id,
+                status="active",
+            )
+            primary.add(foreign_org)
+            primary.flush()
+            foreign_organization_id = foreign_org.id
+            foreign_workspace = api.Workspace(
+                organization_id=foreign_org.id,
+                name="Foreign Security Workspace",
+                slug="foreign-security",
+                kind="team",
+                created_by_user_id=user_id,
+                status="active",
+            )
+            primary.add(foreign_workspace)
+            primary.flush()
+            foreign_workspace_id = foreign_workspace.id
+            primary.add(api.OrganizationMembership(
+                organization_id=foreign_org.id, user_id=user_id, role="owner", status="active"
+            ))
+            primary.add(api.WorkspaceMembership(
+                workspace_id=foreign_workspace.id, user_id=user_id, role="owner", status="active"
+            ))
             primary.commit()
 
         owner_headers = {"Authorization": f"Bearer {new_access}"}
@@ -274,6 +304,13 @@ def main() -> int:
         member_workspaces = client.get("/api/v1/workspaces", headers=member_headers)
         assert member_workspaces.status_code == 200, f"member workspace list status={member_workspaces.status_code}"
         assert any(item["id"] == workspace_id for item in member_workspaces.json()), "active member cannot see workspace"
+        foreign_workspace_read = client.get(
+            f"/api/v1/sessions?workspace_id={foreign_workspace_id}", headers=member_headers
+        )
+        assert foreign_workspace_read.status_code == 404, (
+            f"cross-tenant workspace ID was not rejected: {foreign_workspace_read.status_code}"
+        )
+        checks.append("cross-tenant workspace identifier is rejected by authenticated API")
 
         # Verify the document-sharing grant is live only while the owner keeps it active.
         uploaded = client.post(
@@ -383,6 +420,20 @@ def main() -> int:
                     ).delete(synchronize_session=False)
                     primary.query(api.Workspace).filter(
                         api.Workspace.id == workspace_id
+                    ).delete(synchronize_session=False)
+                if foreign_workspace_id is not None:
+                    primary.query(api.WorkspaceMembership).filter(
+                        api.WorkspaceMembership.workspace_id == foreign_workspace_id
+                    ).delete(synchronize_session=False)
+                    primary.query(api.Workspace).filter(
+                        api.Workspace.id == foreign_workspace_id
+                    ).delete(synchronize_session=False)
+                if foreign_organization_id is not None:
+                    primary.query(api.OrganizationMembership).filter(
+                        api.OrganizationMembership.organization_id == foreign_organization_id
+                    ).delete(synchronize_session=False)
+                    primary.query(api.Organization).filter(
+                        api.Organization.id == foreign_organization_id
                     ).delete(synchronize_session=False)
                 if organization_id is not None:
                     primary.query(api.OrganizationMembership).filter(
