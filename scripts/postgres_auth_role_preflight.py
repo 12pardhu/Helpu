@@ -111,6 +111,17 @@ def main() -> int:
                 if not ok:
                     failures.append(f"missing UPDATE on public.users.{column}")
 
+            for table in ("account_tokens", "refresh_tokens"):
+                sequence_name = connection.execute(text("""
+                    SELECT pg_get_serial_sequence(:table_name, 'id')
+                """), {"table_name": "public." + table}).scalar_one()
+                if sequence_name:
+                    can_use = connection.execute(text("""
+                        SELECT has_sequence_privilege(:role, :sequence_name, 'USAGE')
+                    """), {"role": auth_role, "sequence_name": sequence_name}).scalar_one()
+                    if not can_use:
+                        failures.append(f"missing USAGE on sequence for public.{table}.id")
+
             broad_update = connection.execute(text("""
                 SELECT has_table_privilege(:role, 'public.users', 'UPDATE')
             """), {"role": auth_role}).scalar_one()
