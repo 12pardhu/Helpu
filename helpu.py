@@ -701,8 +701,9 @@ def summary(u:User=Depends(current),s:Session=Depends(db)):
  rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id).order_by(CopilotSession.created.desc()).limit(5)).all()
  return {"total_sessions":s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id)) or 0,"recent_sessions":[sessionview(x) for x in rows],"ai_provider_configured":bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="anthropic" else os.getenv("GEMINI_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="gemini" else os.getenv("OPENAI_API_KEY")))}
 @app.get("/api/v1/sessions")
-def sessions(u:User=Depends(current),s:Session=Depends(db),q:str="",session_type:str|None=None):
+def sessions(u:User=Depends(current),s:Session=Depends(db),q:str="",session_type:str|None=None,workspace_id:int|None=None):
  query=select(CopilotSession).where(CopilotSession.user_id==u.id)
+ if workspace_id is not None: query=query.where(CopilotSession.workspace_id==resolve_workspace(u,s,workspace_id).id)
  if q.strip(): query=query.where(CopilotSession.title.ilike("%"+q.strip()+"%"))
  if session_type in ("interview","meeting","coding","general"): query=query.where(CopilotSession.kind==session_type)
  return [sessionview(x) for x in s.scalars(query.order_by(CopilotSession.created.desc())).all()]
@@ -732,8 +733,10 @@ def create_collection(payload:dict,u:User=Depends(current),s:Session=Depends(db)
  workspace=resolve_workspace(u,s,int(payload["workspace_id"]) if payload.get("workspace_id") else None); row=KnowledgeCollection(user_id=u.id,workspace_id=workspace.id,name=name,description=description); s.add(row); s.commit(); s.refresh(row)
  return {"id":row.id,"name":row.name,"description":row.description,"document_count":0,"created_at":row.created.isoformat()}
 @app.get("/api/v1/collections")
-def list_collections(u:User=Depends(current),s:Session=Depends(db)):
- rows=s.scalars(select(KnowledgeCollection).where(KnowledgeCollection.user_id==u.id).order_by(KnowledgeCollection.name)).all()
+def list_collections(workspace_id:int|None=None,u:User=Depends(current),s:Session=Depends(db)):
+ query=select(KnowledgeCollection).where(KnowledgeCollection.user_id==u.id)
+ if workspace_id is not None: query=query.where(KnowledgeCollection.workspace_id==resolve_workspace(u,s,workspace_id).id)
+ rows=s.scalars(query.order_by(KnowledgeCollection.name)).all()
  return [{"id":row.id,"name":row.name,"description":row.description,"document_count":s.scalar(select(func.count(Document.id)).where(Document.user_id==u.id,Document.collection_id==row.id)) or 0,"created_at":row.created.isoformat()} for row in rows]
 @app.patch("/api/v1/collections/{cid}")
 def rename_collection(cid:int,payload:dict,u:User=Depends(current),s:Session=Depends(db)):
@@ -760,7 +763,7 @@ def delete_collection(cid:int,u:User=Depends(current),s:Session=Depends(db)):
  s.delete(row); s.commit()
 
 @app.post("/api/v1/documents",status_code=201)
-async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),u:User=Depends(current),s:Session=Depends(db)):
+async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),workspace_id:int|None=Form(None),u:User=Depends(current),s:Session=Depends(db)):
  if collection_id is not None and not s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==collection_id,KnowledgeCollection.user_id==u.id)): raise HTTPException(404,"Collection not found")
  raw=await file.read()
  if not raw or len(raw)>15*1024*1024: raise HTTPException(413,"File is empty or exceeds 15 MB")
@@ -776,7 +779,7 @@ async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),u:U
   content="\n".join(p.text for p in Doc(io.BytesIO(raw)).paragraphs)
  else: raise HTTPException(415,"Upload PDF, DOCX, TXT or MD")
  if not content.strip(): raise HTTPException(422,"No readable text found")
- workspace=resolve_workspace(u,s); d=Document(user_id=u.id,workspace_id=workspace.id,collection_id=collection_id,filename=name[:255],content=content[:500000]); s.add(d); s.commit(); s.refresh(d)
+ workspace=resolve_workspace(u,s,workspace_id); d=Document(user_id=u.id,workspace_id=workspace.id,collection_id=collection_id,filename=name[:255],content=content[:500000]); s.add(d); s.commit(); s.refresh(d)
  from helpu_services.intelligence import split_text
  pieces=split_text(d.content,size=1100,overlap=140)[:500]
  rows=[DocumentChunk(document_id=d.id,user_id=u.id,filename=d.filename,chunk_index=i,content=piece) for i,piece in enumerate(pieces)]
@@ -792,8 +795,10 @@ async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),u:U
   embedding_status="lexical_only"
  return {"id":d.id,"filename":d.filename,"characters":len(d.content),"chunks":len(rows),"retrieval":embedding_status}
 @app.get("/api/v1/documents")
-def documents(u:User=Depends(current),s:Session=Depends(db)):
- return [{"id":d.id,"filename":d.filename,"characters":len(d.content),"collection_id":d.collection_id} for d in s.scalars(select(Document).where(Document.user_id==u.id)).all()]
+def documents(workspace_id:int|None=None,u:User=Depends(current),s:Session=Depends(db)):
+ query=select(Document).where(Document.user_id==u.id)
+ if workspace_id is not None: query=query.where(Document.workspace_id==resolve_workspace(u,s,workspace_id).id)
+ return [{"id":d.id,"filename":d.filename,"characters":len(d.content),"collection_id":d.collection_id,"workspace_id":d.workspace_id} for d in s.scalars(query).all()]
 @app.patch("/api/v1/documents/{did}")
 def move_document(did:int,payload:dict,u:User=Depends(current),s:Session=Depends(db)):
  d=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
@@ -1447,7 +1452,7 @@ def is_admin(u:User) -> bool:
  return str(u.email).lower() in {x.strip().lower() for x in os.getenv("ADMIN_EMAILS","").split(",") if x.strip()} or is_super_admin(u)
 
 @app.post("/api/v1/resumes",status_code=201)
-async def create_resume(file:UploadFile=File(...),u:User=Depends(current),s:Session=Depends(db)):
+async def create_resume(file:UploadFile=File(...),workspace_id:int|None=Form(None),u:User=Depends(current),s:Session=Depends(db)):
  raw=await file.read()
  if not raw or len(raw)>15*1024*1024: raise HTTPException(413,"Resume is empty or exceeds 15 MB")
  name=Path(file.filename or "resume").name
@@ -1463,7 +1468,7 @@ async def create_resume(file:UploadFile=File(...),u:User=Depends(current),s:Sess
  else: raise HTTPException(415,"Upload PDF, DOCX or TXT")
  if not content.strip(): raise HTTPException(422,"No readable text found in resume")
  extracted=extract_resume_fields(content)
- workspace=resolve_workspace(u,s); obj=Resume(user_id=u.id,workspace_id=workspace.id,filename=name[:255],content=content[:500000],extracted=json.dumps(extracted))
+ workspace=resolve_workspace(u,s,workspace_id); obj=Resume(user_id=u.id,workspace_id=workspace.id,filename=name[:255],content=content[:500000],extracted=json.dumps(extracted))
  s.add(obj); s.commit(); s.refresh(obj)
  return {"id":obj.id,"filename":obj.filename,"extracted":extracted,"created_at":obj.created.isoformat()}
 @app.post("/api/v1/resumes/{rid}/analyze")
@@ -1492,8 +1497,10 @@ async def analyze_resume_with_ai(rid:int,x:ResumeAIAnalyzeIn,u:User=Depends(curr
  return {"id":obj.id,"filename":obj.filename,"analysis":extracted,"provider":provider,"model":model,"human_review_required":True}
 
 @app.get("/api/v1/resumes")
-def list_resumes(u:User=Depends(current),s:Session=Depends(db)):
- return [{"id":x.id,"filename":x.filename,"extracted":json.loads(x.extracted or "{}"),"created_at":x.created.isoformat()} for x in s.scalars(select(Resume).where(Resume.user_id==u.id).order_by(Resume.created.desc())).all()]
+def list_resumes(workspace_id:int|None=None,u:User=Depends(current),s:Session=Depends(db)):
+ query=select(Resume).where(Resume.user_id==u.id)
+ if workspace_id is not None: query=query.where(Resume.workspace_id==resolve_workspace(u,s,workspace_id).id)
+ return [{"id":x.id,"filename":x.filename,"extracted":json.loads(x.extracted or "{}"),"created_at":x.created.isoformat(),"workspace_id":x.workspace_id} for x in s.scalars(query.order_by(Resume.created.desc())).all()]
 @app.get("/api/v1/resumes/{rid}")
 def get_resume(rid:int,u:User=Depends(current),s:Session=Depends(db)):
  x=s.scalar(select(Resume).where(Resume.id==rid,Resume.user_id==u.id))
