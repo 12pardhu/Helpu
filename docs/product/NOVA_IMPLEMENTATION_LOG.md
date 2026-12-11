@@ -179,3 +179,13 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Aligned organization and workspace administrator grants during role updates because the existing admin authorization guard checks both membership records. Demotion returns the organization membership to the standard member role; suspension/reactivation updates both active-status records.
 - Added regression coverage for owner protection, owner-only admin promotion, admin role management, and suspend/reactivate lifecycle.
 - Validation for this change is pending on the latest GitHub Actions run; do not treat the earlier successful run as validation of these new changes.
+
+
+## Organization member governance APIs (2026-12-11)
+
+- Added an organization administrator authorization guard and an organization member directory endpoint.
+- Added owner/admin-controlled organization membership role and status updates. Only organization owners can promote administrators; organization ownership and self-suspension are protected.
+- Organization suspension/reactivation is propagated to the member's workspace memberships so access is revoked consistently across the organization's workspaces and can be restored by an authorized owner/admin.
+- Organization membership changes are recorded in each affected workspace's append-only audit history.
+- Added regression coverage for member listing, non-admin denial, owner-only administrator promotion, suspension/reactivation propagation, and owner protection.
+- This is the API foundation; the organization administration UI and broader cross-organization tenant-isolation review remain follow-up work. No production deployment or migration was performed.
