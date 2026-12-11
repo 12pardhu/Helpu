@@ -1342,6 +1342,7 @@ async def websocket_transcription(ws:WebSocket):
  try:
   hello=await ws.receive_json()
   requested_team=hello.get("team_id") if isinstance(hello,dict) else None
+  requested_workspace=hello.get("workspace_id") if isinstance(hello,dict) else None
   raw_token=hello.get("token","") if isinstance(hello,dict) else ""
   try:
    h,p,sig=raw_token.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),(h+"."+p).encode(),hashlib.sha256).digest()); claims=json.loads(unb64(p))
@@ -1364,6 +1365,20 @@ async def websocket_transcription(ws:WebSocket):
      await ws.send_json({"type":"error","message":"You do not have permission to use this team's audio credits."}); await ws.close(code=4403); return
    except Exception:
     await ws.send_json({"type":"error","message":"Invalid team credit selection"}); await ws.close(code=4403); return
+  if requested_workspace is not None:
+   try:
+    workspace=resolve_workspace(user,dbs,int(requested_workspace),write=True)
+   except HTTPException as exc:
+    await ws.send_json({"type":"error","message":exc.detail if exc.status_code in (403,404) else "Workspace authorization failed"})
+    await ws.close(code=4403 if exc.status_code==403 else 4404)
+    return
+   except Exception:
+    await ws.send_json({"type":"error","message":"Invalid workspace selection"})
+    await ws.close(code=4404)
+    return
+  # Keep WebSocket authentication parity with the HTTP dependency: expired
+  # sessions are cleaned up before the audio stream is allowed to start.
+  enforce_session_retention(user,dbs)
   provider=os.getenv("TRANSCRIPTION_PROVIDER","openai").lower()
   key=os.getenv("TRANSCRIPTION_API_KEY") or os.getenv("OPENAI_API_KEY")
   if not key:
