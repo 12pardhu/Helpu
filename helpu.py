@@ -399,14 +399,18 @@ recovery_rate_limit_store=RateLimitStore(window_seconds=900,max_keys=50000)
 def enforce_recovery_rate_limit(request:Request,email:str,purpose:str)->None:
  ip=request.client.host if request.client else "unknown"
  identity=hmac.new(JWT_SECRET.encode(),email.strip().lower().encode(),hashlib.sha256).hexdigest()
- allowed,retry_after,remaining=recovery_rate_limit_store.check(
-  ip+":"+purpose+":"+identity,5
- )
- if not allowed:
+ checks=[
+  recovery_rate_limit_store.check(purpose+":email:"+identity,5),
+  recovery_rate_limit_store.check(purpose+":ip:"+ip,20),
+ ]
+ blocked=[result for result in checks if not result[0]]
+ if blocked:
+  retry_after=max(result[1] for result in blocked)
+  limit="5" if checks[0] in blocked else "20"
   raise HTTPException(
    status_code=429,
    detail="Too many recovery requests. Please wait before trying again.",
-   headers={"Retry-After":str(retry_after),"X-RateLimit-Limit":"5","X-RateLimit-Remaining":"0"},
+   headers={"Retry-After":str(retry_after),"X-RateLimit-Limit":limit,"X-RateLimit-Remaining":"0"},
   )
 @app.middleware("http")
 async def best_effort_rate_limit(request,call_next):
