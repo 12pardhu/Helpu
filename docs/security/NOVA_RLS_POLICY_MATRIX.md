@@ -1,6 +1,6 @@
 # NOVA PostgreSQL RLS policy matrix
 
-Status: design inventory only. No RLS policies are installed by this document. The application currently performs authorization in FastAPI and service code; do not enable RLS until policy SQL, role grants, transaction-context coverage, and PostgreSQL integration tests are reviewed together.
+Status: staged foundation. Migration `0018_rls_context_helpers` installs invoker-safe parsers for transaction-local user/workspace settings; it installs no row policies and does not enable RLS. The application still performs authorization in FastAPI and service code. Do not enable RLS until policy SQL, role grants, transaction-context coverage, and restricted-role PostgreSQL integration tests are reviewed together.
 
 ## Authorization rules to preserve
 
@@ -55,7 +55,10 @@ Status: design inventory only. No RLS policies are installed by this document. T
 
 ## Context and policy implementation requirements
 
-- `app.user_id` and `app.workspace_id` are transaction-local PostgreSQL settings set through the request-scoped SQLAlchemy `Session`. Verify every HTTP route, WebSocket, background worker, scheduled task, and CLI entry point that queries protected data.
+- `public.nova_current_user_id()` and `public.nova_current_workspace_id()` parse `app.user_id` and `app.workspace_id`; malformed, empty, zero, negative, and out-of-range values resolve to NULL. These are ordinary invoker SQL functions, not `SECURITY DEFINER` helpers, and do not read protected tables. Migration `0018_rls_context_helpers` is PostgreSQL-only and has a downgrade path.
+- HTTP bearer authentication and both WebSocket authentication paths now set the user context before loading the authenticated `users` row. Workspace-aware transcription sets the selected workspace only after `resolve_workspace(..., write=True)` succeeds. The team-session WebSocket binds the authenticated user before team membership and session-grant reads.
+- This is not complete entry-point coverage: login, registration, token lifecycle, email verification, webhook, and worker/CLI paths require a separately designed narrowly scoped pre-auth/service-role strategy. HTTP workspace-aware endpoints also need per-route context binding after workspace authorization before any workspace-dependent policy can be relied on.
+- A disposable PostgreSQL CI service upgrades the full Alembic chain and runs `scripts/postgres_rls_context_smoke.py`; this validates migration/helper behavior, not RLS isolation under the production runtime role.
 - A policy must fail closed when either setting is absent, empty, malformed, or stale. Never trust a caller-supplied workspace ID without the existing membership/role validation.
 - A policy helper implemented as `SECURITY DEFINER` must have a fixed safe `search_path`, a non-login owner, narrowly granted EXECUTE privileges, no dynamic SQL, and tests for recursion and privilege escalation. Prefer invoker-safe joins when possible.
 - The migration role and runtime role must be distinct. Runtime role must not be superuser, must not have `BYPASSRLS`, and must not own protected tables. Use `FORCE ROW LEVEL SECURITY` where ownership could otherwise bypass policies.
