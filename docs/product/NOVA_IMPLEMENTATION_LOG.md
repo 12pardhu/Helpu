@@ -368,3 +368,12 @@ This batch does not activate RLS or change production database policy. The conte
 - Confirmed that the application currently uses a shared SQLAlchemy engine/session factory; no separate authentication, webhook, worker or migration database roles have been provisioned.
 - Kept application-table RLS disabled. A caller-supplied user/workspace ID is not an acceptable substitute for an authenticated context, and a broad BYPASSRLS role is not an acceptable default.
 - Next design gate: choose and test the narrow pre-auth operation boundary before writing policies or changing runtime database roles.
+
+## Authentication context binding hardening (2026-12-11)
+
+- Registration binds the new principal after user creation and before account-owned records/workspace bootstrap.
+- Login binds only after password verification; refresh binds after a valid refresh-token lookup and before loading the user; logout binds after resolving the token owner and before revocation.
+- Added AST ordering regressions in `tests/test_auth_context_binding.py`.
+- Updated the RLS policy matrix to explicitly retain pre-authentication lookups on a separate future authentication-role path. Initial email/password and refresh-token lookups are still pre-context and are not certified by this change.
+- Validation: no GitHub Actions run or combined status was returned for the latest documentation commit at inspection time. Treat this batch as unvalidated until a PR workflow runs.
+- No application-table RLS policies enabled; no deployment, production database, secret, or payment changes.
