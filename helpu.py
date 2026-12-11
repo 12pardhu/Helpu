@@ -1350,6 +1350,12 @@ async def websocket_transcription(ws:WebSocket):
    if not user or int(claims.get("ver",0))!=int(user.token_version or 0): raise ValueError()
   except Exception:
    await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
+  if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
+   email_status=dbs.scalar(select(EmailStatus).where(EmailStatus.user_id==user.id))
+   if not email_status or not email_status.verified:
+    await ws.send_json({"type":"error","message":"Verify your email before using live transcription."})
+    await ws.close(code=4403)
+    return
   if requested_team is not None:
    try:
     credit_team_id=int(requested_team)
