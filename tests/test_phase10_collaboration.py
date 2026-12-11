@@ -417,3 +417,40 @@ def test_document_shares_are_explicit_read_only_and_revocable():
     revoked = asyncio.run(req("DELETE", f"/api/v1/documents/{document_id}/shares/{shared.json()['id']}", headers=owner))
     assert revoked.status_code == 204
     assert asyncio.run(req("GET", f"/api/v1/shared/documents/{document_id}", headers=member)).status_code == 404
+
+def test_ai_retrieval_honors_explicit_document_shares_and_revocation():
+    from helpu import SessionDB, Document, User, ai_accessible_documents
+
+    owner, owner_email = auth()
+    member, member_email = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA AI Share Retrieval QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+    added = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"}))
+    assert added.status_code == 201
+
+    with SessionDB() as session:
+        owner_user = session.query(User).filter_by(email=owner_email).first()
+        recipient = session.query(User).filter_by(email=member_email).first()
+        doc = Document(user_id=owner_user.id, workspace_id=workspace_id, filename="ai-shared.txt", content="NOVA retrieval access control.")
+        session.add(doc)
+        session.commit()
+        document_id = doc.id
+        recipient_id = recipient.id
+
+    with SessionDB() as session:
+        recipient = session.query(User).filter_by(email=member_email).first()
+        assert ai_accessible_documents([document_id], recipient, session) == []
+
+    grant = asyncio.run(req("POST", f"/api/v1/documents/{document_id}/shares", headers=owner, json={"recipient_user_id": recipient_id, "permission": "viewer"}))
+    assert grant.status_code == 201
+    with SessionDB() as session:
+        recipient = session.query(User).filter_by(email=member_email).first()
+        allowed = ai_accessible_documents([document_id], recipient, session)
+        assert [doc.id for doc in allowed] == [document_id]
+
+    revoked = asyncio.run(req("DELETE", f"/api/v1/documents/{document_id}/shares/{grant.json()['id']}", headers=owner))
+    assert revoked.status_code == 204
+    with SessionDB() as session:
+        recipient = session.query(User).filter_by(email=member_email).first()
+        assert ai_accessible_documents([document_id], recipient, session) == []
+
