@@ -764,7 +764,8 @@ def delete_collection(cid:int,u:User=Depends(current),s:Session=Depends(db)):
 
 @app.post("/api/v1/documents",status_code=201)
 async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),workspace_id:int|None=Form(None),u:User=Depends(current),s:Session=Depends(db)):
- if collection_id is not None and not s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==collection_id,KnowledgeCollection.user_id==u.id)): raise HTTPException(404,"Collection not found")
+ workspace=resolve_workspace(u,s,workspace_id)
+ if collection_id is not None and not s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==collection_id,KnowledgeCollection.user_id==u.id,KnowledgeCollection.workspace_id==workspace.id)): raise HTTPException(404,"Collection not found")
  raw=await file.read()
  if not raw or len(raw)>15*1024*1024: raise HTTPException(413,"File is empty or exceeds 15 MB")
  name=Path(file.filename or "document").name
@@ -779,7 +780,7 @@ async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),wor
   content="\n".join(p.text for p in Doc(io.BytesIO(raw)).paragraphs)
  else: raise HTTPException(415,"Upload PDF, DOCX, TXT or MD")
  if not content.strip(): raise HTTPException(422,"No readable text found")
- workspace=resolve_workspace(u,s,workspace_id); d=Document(user_id=u.id,workspace_id=workspace.id,collection_id=collection_id,filename=name[:255],content=content[:500000]); s.add(d); s.commit(); s.refresh(d)
+ d=Document(user_id=u.id,workspace_id=workspace.id,collection_id=collection_id,filename=name[:255],content=content[:500000]); s.add(d); s.commit(); s.refresh(d)
  from helpu_services.intelligence import split_text
  pieces=split_text(d.content,size=1100,overlap=140)[:500]
  rows=[DocumentChunk(document_id=d.id,user_id=u.id,filename=d.filename,chunk_index=i,content=piece) for i,piece in enumerate(pieces)]
@@ -808,7 +809,7 @@ def move_document(did:int,payload:dict,u:User=Depends(current),s:Session=Depends
  else:
   try: cid=int(raw)
   except (TypeError,ValueError): raise HTTPException(422,"Invalid collection id")
-  if not s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==cid,KnowledgeCollection.user_id==u.id)): raise HTTPException(404,"Collection not found")
+  if not s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==cid,KnowledgeCollection.user_id==u.id,KnowledgeCollection.workspace_id==d.workspace_id)): raise HTTPException(404,"Collection not found")
   d.collection_id=cid
  s.commit()
  return {"id":d.id,"collection_id":d.collection_id}
