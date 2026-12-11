@@ -1024,7 +1024,7 @@ def get_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
  return sessionview(z)
 @app.delete("/api/v1/sessions/{sid}",status_code=204)
 def delete_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
- z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id,active_session_owner_filter(u.id)))
  if not z: raise HTTPException(404,"Session not found")
  for item in s.scalars(select(MeetingActionItem).where(MeetingActionItem.session_id==sid,MeetingActionItem.user_id==u.id)).all(): s.delete(item)
  insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==sid,MeetingInsight.user_id==u.id))
@@ -1732,7 +1732,7 @@ async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session
  # session events, but must not replace the owner's transcript or action items.
  sess=None
  if x.session_id:
-  sess=s.scalar(select(CopilotSession).where(CopilotSession.id==x.session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+  sess=s.scalar(select(CopilotSession).where(CopilotSession.id==x.session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting",active_session_owner_filter(u.id)))
   if not sess: raise HTTPException(404,"Meeting session not found")
  enforce_ai_quota(u,s)
  provider=os.getenv("AI_PROVIDER","openai").lower()
@@ -1953,7 +1953,7 @@ def revoke_resume_share(rid:int,share_id:int,u:User=Depends(current),s:Session=D
 
 @app.post("/api/v1/sessions/{sid}/member-shares",status_code=201)
 def share_session_with_member(sid:int,x:DocumentShareCreate,u:User=Depends(current),s:Session=Depends(db)):
- obj=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ obj=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id,active_session_owner_filter(u.id)))
  if not obj: raise HTTPException(404,"Session not found")
  workspace,recipient=validate_member_share(obj.workspace_id,x.recipient_user_id,u,s)
  row=s.scalar(select(SessionMemberShare).where(SessionMemberShare.session_id==sid,SessionMemberShare.recipient_user_id==recipient.id))
@@ -1967,14 +1967,14 @@ def share_session_with_member(sid:int,x:DocumentShareCreate,u:User=Depends(curre
 
 @app.get("/api/v1/sessions/{sid}/member-shares")
 def list_session_member_shares(sid:int,u:User=Depends(current),s:Session=Depends(db)):
- obj=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ obj=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id,active_session_owner_filter(u.id)))
  if not obj: raise HTTPException(404,"Session not found")
  rows=s.scalars(select(SessionMemberShare).where(SessionMemberShare.session_id==sid,SessionMemberShare.owner_user_id==u.id,SessionMemberShare.revoked_at.is_(None))).all()
  return [{"id":r.id,"recipient_user_id":r.recipient_user_id,"permission":r.permission,"created_at":r.created.isoformat()} for r in rows]
 
 @app.delete("/api/v1/sessions/{sid}/member-shares/{share_id}",status_code=204)
 def revoke_session_member_share(sid:int,share_id:int,u:User=Depends(current),s:Session=Depends(db)):
- obj=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ obj=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id,active_session_owner_filter(u.id)))
  if not obj: raise HTTPException(404,"Session not found")
  row=s.scalar(select(SessionMemberShare).where(SessionMemberShare.id==share_id,SessionMemberShare.session_id==sid,SessionMemberShare.owner_user_id==u.id,SessionMemberShare.revoked_at.is_(None)))
  if not row: raise HTTPException(404,"Active session share not found")
@@ -2018,7 +2018,7 @@ def remove_resume(rid:int,u:User=Depends(current),s:Session=Depends(db)):
 
 @app.post("/api/v1/sessions/{sid}/share",status_code=201)
 def create_session_share(sid:int,x:SessionShareCreate,request:Request,u:User=Depends(current),s:Session=Depends(db)):
- row=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ row=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id,active_session_owner_filter(u.id)))
  if not row: raise HTTPException(404,"Session not found")
  raw=secrets.token_urlsafe(36)
  share=SessionShare(session_id=sid,owner_user_id=u.id,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires=datetime.now(timezone.utc)+timedelta(hours=x.expires_hours),revoked=0)
@@ -2131,7 +2131,7 @@ def share_session_with_team(team_id:int,session_id:int,role:str="viewer",u:User=
  membership=active_team_membership(team_id,u.id,s)
  if not membership: raise HTTPException(404,"Team not found.")
  if role not in ("viewer","editor"): raise HTTPException(422,"Role must be viewer or editor.")
- sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id))
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,active_session_owner_filter(u.id)))
  if not sess: raise HTTPException(404,"Session not found in your personal workspace.")
  access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
  if access: access.role=role
@@ -2519,11 +2519,11 @@ def plans():
  return {"payment_configured":False,"plans":[{"id":"free","name":"Free","status":"available","features":["Web copilot","Windows desktop beta","Document and resume upload","Meeting summary","Basic usage analytics"],"limits":None},{"id":"pro","name":"Pro","status":"coming_soon","features":[],"limits":None},{"id":"premium","name":"Premium","status":"coming_soon","features":[],"limits":None}],"message":"Paid checkout is disabled until a payment provider and verified webhook secrets are configured."}
 @app.get("/api/v1/export/sessions")
 def export_sessions(u:User=Depends(current),s:Session=Depends(db)):
- rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id).order_by(CopilotSession.created)).all()
+ rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id,active_session_owner_filter(u.id)).order_by(CopilotSession.created)).all()
  return {"exported_at":datetime.now(timezone.utc).isoformat(),"sessions":[sessionview(x) for x in rows]}
 @app.patch("/api/v1/sessions/{sid}")
 def rename_session(sid:int,x:SessionRename,u:User=Depends(current),s:Session=Depends(db)):
- row=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ row=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id,active_session_owner_filter(u.id)))
  if not row: raise HTTPException(404,"Session not found")
  row.title=x.title.strip(); s.commit(); return sessionview(row)
 

@@ -566,6 +566,14 @@ def main() -> int:
             headers=owner_headers,
         )
         assert session_share.status_code == 201, f"session share status={session_share.status_code}: {session_share.text}"
+        shared_member_meeting = client.post(
+            "/api/v1/meetings/summarize",
+            json={"session_id": session_id, "transcript": "A sufficiently long meeting transcript for shared owner authorization."},
+            headers=member_headers,
+        )
+        assert shared_member_meeting.status_code == 404, (
+            f"shared member could overwrite meeting intelligence: {shared_member_meeting.status_code}: {shared_member_meeting.text}"
+        )
         shared_session = client.get(
             f"/api/v1/shared/sessions/{session_id}", headers=member_headers
         )

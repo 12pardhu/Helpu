@@ -555,3 +555,9 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - The migration checks existing child rows before adding constraints and fails without rewriting inconsistent data. Deletes cascade with the parent session.
 - Expanded the PostgreSQL HTTP integration fixture to verify that a different user's meeting insight or action item cannot be attached to the owner's session.
 - Messages have no independent user_id column and continue to inherit access through their parent session relationship.
+
+
+## Session authorization sweep completion (2026-12-11)
+
+- Extended active workspace membership enforcement to session rename, public/member share management, team-share creation, and account session export, in addition to list/detail/delete and AI/session resolver paths.
+- The PostgreSQL integration suite now attempts meeting summarization both before and after a valid read-only member share; both non-owner attempts must be denied, including a recipient with an active share grant.
