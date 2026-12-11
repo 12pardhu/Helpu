@@ -506,3 +506,13 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - The latest disposable PostgreSQL HTTP integration run exposed a detached SQLAlchemy ORM instance in the test harness: the member JWT was generated after the fixture session had closed.
 - The test now generates and stores the member JWT while the member ORM instance is still attached to its primary database session. This changes only test-fixture lifetime handling; application authentication behavior is unchanged.
 - The same integration suite now also includes a second organization/workspace and verifies that a member cannot use its foreign workspace ID to list sessions (expected HTTP 404).
+
+
+## Organization-state and share-owner authorization hardening (2026-12-11)
+
+- Workspace resolution now requires the organization to be active, not just the workspace and both membership rows. The implicit personal-workspace resolver also checks active organization membership and active organization/workspace state before binding tenant context.
+- Document, resume, and session member-share creation now requires the recipient's organization to be active.
+- Shared document, resume, and member-shared session list/read queries now enforce active organization state and verify that the grant's recorded owner matches the actual resource owner. AI document-context retrieval applies the same document-share integrity predicate.
+- Expanded the PostgreSQL HTTP lifecycle suite to suspend an organization while its workspace and membership remain active, verify the shared document disappears and becomes unreadable immediately, then restore it. The suite also corrupts a disposable share's owner reference and verifies the recipient receives 404 before restoring the fixture for normal revocation coverage.
+- Updated the RLS policy matrix to record these additional application-level invariants. Application-table RLS remains disabled; no production schema, permissions, secrets, data, or deployment settings were changed.
+- CI verification is pending for the final branch head.
