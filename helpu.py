@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, Fil
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
 from pydantic import BaseModel,EmailStr,Field
-from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,Boolean,UniqueConstraint,select,func,and_
+from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,Boolean,UniqueConstraint,select,func,and_,text
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,sessionmaker,Session
 from helpu_services.intelligence import retrieve, classify_question, extract_resume_fields, response_style_guidance, interview_continuation_guidance
 from helpu_services.providers import complete_chat
@@ -37,6 +37,25 @@ elif AUTH_DB.startswith("postgresql://"): AUTH_DB=AUTH_DB.replace("postgresql://
 if AUTH_DB and AUTH_DB == DB:
  raise RuntimeError("NOVA_AUTH_DATABASE_URL must use a distinct database credential/role from DATABASE_URL")
 auth_engine=create_engine(AUTH_DB,connect_args={"check_same_thread":False} if AUTH_DB.startswith("sqlite") else {},pool_pre_ping=True) if AUTH_DB else None
+if auth_engine:
+ if not AUTH_DB.startswith(("postgresql://","postgresql+psycopg://")):
+  raise RuntimeError("NOVA_AUTH_DATABASE_URL must use PostgreSQL when dedicated authentication is enabled")
+ expected_auth_role=os.getenv("NOVA_AUTH_RUNTIME_ROLE","").strip()
+ if not expected_auth_role:
+  raise RuntimeError("Set NOVA_AUTH_RUNTIME_ROLE when NOVA_AUTH_DATABASE_URL is configured")
+ # Fail closed at startup if a privileged or incorrectly wired credential is supplied.
+ with engine.connect() as primary_connection, auth_engine.connect() as auth_connection:
+  primary_role=primary_connection.execute(text("SELECT current_user")).scalar_one()
+  auth_identity=auth_connection.execute(text(
+   "SELECT current_user, r.rolsuper, r.rolbypassrls "
+   "FROM pg_roles r WHERE r.rolname=current_user"
+  )).one()
+  if auth_identity[0] != expected_auth_role:
+   raise RuntimeError("NOVA_AUTH_DATABASE_URL connected as an unexpected PostgreSQL role")
+  if auth_identity[0] == primary_role:
+   raise RuntimeError("NOVA_AUTH_DATABASE_URL must use a role distinct from DATABASE_URL")
+  if auth_identity[1] or auth_identity[2]:
+   raise RuntimeError("NOVA_AUTH_RUNTIME_ROLE must not be superuser or BYPASSRLS")
 AuthSessionDB=sessionmaker(auth_engine,autoflush=False,autocommit=False) if auth_engine else SessionDB
 WEB_DIST = Path(__file__).resolve().parent / "web_dist"
 JWT_SECRET=os.getenv("JWT_SECRET","local-only-change-this-before-deploying")
