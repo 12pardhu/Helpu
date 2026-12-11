@@ -59,7 +59,7 @@ def main() -> int:
             workspace_id = connection.scalar(
                 text("SELECT public.nova_current_workspace_id()")
             )
-            if user_id is not None or workspace_id is not None:
+            if user_id not in (None, "") or workspace_id not in (None, ""):
                 raise AssertionError("Transaction-local tenant context leaked")
     finally:
         engine.dispose()
