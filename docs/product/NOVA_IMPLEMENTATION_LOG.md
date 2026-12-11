@@ -34,16 +34,15 @@
 | Object storage and backup/restore | Not configured/verified |
 | Live AI/STT/vision provider validation | Requires configured credentials and real provider smoke tests |
 | Windows/macOS device runtime acceptance | Pending |
-| CI for current branch head | Pending; do not merge until green |
+| CI on NOVA base implementation (run 489) | Passed all five jobs; subsequent authorization hardening commit awaits its own CI run |
 | Production deployment | Not performed; Render auto-deploy remains disabled |
 | Payments | Explicitly excluded; no checkout or payment webhook should be enabled |
 
 ## Next engineering sequence
 
-1. Confirm the latest CI run passes: backend tests, Alembic upgrade, Docker build, web build, desktop build, Windows installer and macOS packaging.
-2. Fix any failures and rerun only after inspecting the failing job output.
-3. Complete a route-by-route authorization matrix for users, teams, shared documents, sessions, WebSockets, usage and artifacts.
-4. Design and implement the generalized tenant/workspace boundary without breaking existing personal-account data.
+1. Validate the latest WebSocket token-revocation hardening commit with a fresh CI run.
+2. Complete and test the route-by-route authorization matrix for users, teams, shared documents, sessions, WebSockets, usage and artifacts.
+3. Design and implement the generalized tenant/workspace boundary without breaking existing personal-account data.
 5. Provision a dedicated Neon database only after checking existing resource ownership; never reuse another product's database.
 6. Implement and test a reversible migration plan from the current SQLite schema to PostgreSQL, including backup and restore.
 7. Add object storage, retention enforcement, verified deletion and operational telemetry.
@@ -69,3 +68,11 @@ The first Phase 1 implementation run (GitHub Actions run 478) produced:
 - Windows installer and macOS package jobs were still running when inspected.
 
 Revision 0011 has been corrected to inspect existing tables and indexes before creating them. A rerun against the corrected branch head is still required; do not treat this as a green CI result.
+
+
+## Follow-up authorization review
+
+- GitHub Actions run 489 on commit `f9454da1a2e2af7469e7006540c1ee3aba272709` passed all five jobs: backend (including Alembic upgrade, pytest and Docker build), web build, desktop build, Windows installer and macOS package.
+- Added `docs/security/TENANT_ISOLATION_REVIEW.md` with the current ownership model, reviewed authorization surfaces, remaining verification and commercial multi-tenancy release controls.
+- Hardened the transcription WebSocket to check JWT token version, matching HTTP authentication and team collaboration WebSocket behavior.
+- Added a regression test for rejection of a stale/revoked transcription WebSocket token. This follow-up commit still needs a fresh CI result; do not merge until it passes.
