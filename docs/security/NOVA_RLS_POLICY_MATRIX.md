@@ -122,3 +122,10 @@ A read-only checker, `scripts/postgres_auth_role_preflight.py`, now evaluates a 
 PostgreSQL CI creates a disposable role and narrowly grants the expected privileges before running this checker. This verifies PostgreSQL grant semantics and the preflight's fail-closed checks only. **The FastAPI application still uses the single `DATABASE_URL` / `SessionDB` connection; no separate authentication engine or role is wired into request handling yet.** Do not point production at this role or claim pre-auth isolation until a separate auth-session dependency is implemented and integration-tested for login, registration, refresh/logout, verification, and password reset. Registration provisioning and other account-owned writes still need an explicit service boundary.
 
 The checker is read-only and does not create roles, grant privileges, alter schema, or enable RLS. The CI role fixture exists only in its disposable PostgreSQL service.
+
+
+## Authentication role column-level boundary
+
+The read-only pre-authentication role preflight now rejects table-wide `SELECT` on `public.users`. It requires column-level `SELECT` only for `id`, `email`, `name`, `password` and `token_version`, and column-level `UPDATE` only for `password` and `token_version`. It also rejects table-level `INSERT`, `DELETE`, `TRUNCATE`, `REFERENCES` and `TRIGGER` on `users`, plus `CREATE` on the public schema. The PostgreSQL CI fixture mirrors these narrow grants.
+
+This is still a grant-eligibility check, not runtime isolation: FastAPI continues to use the shared `DATABASE_URL` / `SessionDB`; no separate authentication engine or session dependency is wired. The preflight does not grant or revoke privileges and must be run against a disposable/staging database before considering any runtime rollout.
