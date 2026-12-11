@@ -169,3 +169,13 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - The API remains the authorization boundary: the viewer fetches each resource through the recipient-specific shared-resource endpoint, so revocation or membership suspension is enforced at open time.
 - No edit, re-share, or permission-escalation controls are exposed to recipients.
 - GitHub Actions run 48689068789 on commit 3ecf1ff passed all five jobs: backend (compile, Alembic upgrade, pytest, Docker build), web build, desktop build, macOS package and Windows installer. The new viewer commits require their own CI run.
+
+
+## Workspace governance manager (2026-12-11)
+
+- Replaced prompt-only workspace member administration with an in-app governance panel.
+- Added member directory with role selection and suspend/reactivate actions, pending invitation management with revoke controls, and recent audit activity.
+- Added responsive layout and explicit owner protections in the interface; backend authorization remains authoritative.
+- Aligned organization and workspace administrator grants during role updates because the existing admin authorization guard checks both membership records. Demotion returns the organization membership to the standard member role; suspension/reactivation updates both active-status records.
+- Added regression coverage for owner protection, owner-only admin promotion, admin role management, and suspend/reactivate lifecycle.
+- Validation for this change is pending on the latest GitHub Actions run; do not treat the earlier successful run as validation of these new changes.
