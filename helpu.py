@@ -462,10 +462,11 @@ def checkpw(p,v):
  except Exception: return False
 def token(u):
  h=b64(b'{"alg":"HS256","typ":"JWT"}'); p=b64(json.dumps({"sub":u.id,"ver":getattr(u,"token_version",0),"exp":int((datetime.now(timezone.utc)+timedelta(hours=12)).timestamp())}).encode()); sig=b64(hmac.new(JWT_SECRET.encode(),f"{h}.{p}".encode(),hashlib.sha256).digest()); return f"{h}.{p}.{sig}"
-def issue_refresh_token(user:User,s:Session)->str:
+def issue_refresh_token(user:User,s:Session,commit:bool=True)->str:
  raw=secrets.token_urlsafe(48)
  s.add(RefreshToken(user_id=user.id,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires=datetime.now(timezone.utc)+timedelta(days=30),revoked=0))
- s.commit()
+ if commit:
+  s.commit()
  return raw
 
 
@@ -662,7 +663,7 @@ def login(x:Login,s:Session=Depends(db)):
 @app.post("/api/v1/auth/refresh")
 def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
  digest=hashlib.sha256(x.refresh_token.encode()).hexdigest()
- row=s.scalar(select(RefreshToken).where(RefreshToken.token_hash==digest,RefreshToken.revoked==0))
+ row=s.scalar(select(RefreshToken).where(RefreshToken.token_hash==digest,RefreshToken.revoked==0).with_for_update())
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(401,"Refresh token expired or revoked")
  # The opaque refresh token establishes the principal; bind before loading User.
  set_tenant_context(s,row.user_id)
@@ -670,7 +671,8 @@ def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
  if not user: raise HTTPException(401,"Account not found")
  ensure_user_plan(user,s)
  row.revoked=1
- access=token(user); new_refresh=issue_refresh_token(user,s)
+ access=token(user); new_refresh=issue_refresh_token(user,s,commit=False)
+ # Revoke the old token and persist its replacement atomically.
  s.commit()
  return {"access_token":access,"refresh_token":new_refresh,"user":userview(user)}
 @app.post("/api/v1/auth/logout")
