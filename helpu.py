@@ -915,7 +915,7 @@ async def websocket_transcription(ws:WebSocket):
    h,p,sig=raw_token.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),(h+"."+p).encode(),hashlib.sha256).digest()); claims=json.loads(unb64(p))
    if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
    user=dbs.get(User,int(claims["sub"]))
-   if not user: raise ValueError()
+   if not user or int(claims.get("ver",0))!=int(user.token_version or 0): raise ValueError()
   except Exception:
    await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
   if requested_team is not None:
