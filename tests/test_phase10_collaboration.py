@@ -734,3 +734,50 @@ def test_transcription_websocket_enforces_workspace_membership_and_write_role(mo
                 assert False, "Viewer workspace connection must close"
             except WebSocketDisconnect:
                 pass
+
+
+def test_meeting_and_session_exports_do_not_cross_user_boundaries():
+    owner_headers, owner_email = auth()
+    outsider_headers, _ = auth()
+    organization = asyncio.run(req(
+        "POST", "/api/v1/organizations", headers=owner_headers,
+        json={"name": "NOVA Export Isolation"},
+    ))
+    assert organization.status_code == 201
+    workspace_id = organization.json()["default_workspace"]["id"]
+
+    with SessionDB() as session:
+        owner = session.query(User).filter_by(email=owner_email).first()
+        meeting = CopilotSession(
+            user_id=owner.id, workspace_id=workspace_id,
+            title="Private export meeting", kind="meeting",
+        )
+        ordinary = CopilotSession(
+            user_id=owner.id, workspace_id=workspace_id,
+            title="Private export session", kind="chat",
+        )
+        session.add_all([meeting, ordinary])
+        session.flush()
+        session.add(Message(session_id=ordinary.id, role="assistant", content="private export payload"))
+        session.commit()
+        meeting_id, ordinary_id = meeting.id, ordinary.id
+
+    # Both export routes are owner-only. Workspace membership alone does not
+    # imply export permission, and a guessed meeting ID must not disclose data.
+    denied_meeting = asyncio.run(req(
+        "GET", f"/api/v1/meetings/{meeting_id}/export", headers=outsider_headers,
+    ))
+    assert denied_meeting.status_code == 404
+
+    outsider_export = asyncio.run(req(
+        "GET", "/api/v1/export/sessions", headers=outsider_headers,
+    ))
+    assert outsider_export.status_code == 200
+    assert all(item["id"] not in {meeting_id, ordinary_id} for item in outsider_export.json()["sessions"])
+
+    owner_export = asyncio.run(req(
+        "GET", "/api/v1/export/sessions", headers=owner_headers,
+    ))
+    assert owner_export.status_code == 200
+    exported_ids = {item["id"] for item in owner_export.json()["sessions"]}
+    assert {meeting_id, ordinary_id}.issubset(exported_ids)
