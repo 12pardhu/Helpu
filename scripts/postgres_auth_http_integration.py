@@ -531,11 +531,20 @@ def main() -> int:
 
         created_session = client.post(
             "/api/v1/sessions",
-            json={"title": "NOVA session share probe", "session_type": "general", "workspace_id": workspace_id},
+            json={"title": "NOVA session share probe", "session_type": "meeting", "workspace_id": workspace_id},
             headers=owner_headers,
         )
         assert created_session.status_code == 201, f"session create status={created_session.status_code}: {created_session.text}"
         session_id = created_session.json()["id"]
+        non_owner_meeting = client.post(
+            "/api/v1/meetings/summarize",
+            json={"session_id": session_id, "transcript": "A sufficiently long meeting transcript for authorization testing."},
+            headers=member_headers,
+        )
+        assert non_owner_meeting.status_code == 404, (
+            f"non-owner meeting analysis status={non_owner_meeting.status_code}: {non_owner_meeting.text}"
+        )
+        checks.append("shared-session recipients cannot overwrite owner meeting intelligence")
         with api.SessionDB() as primary:
             from sqlalchemy.exc import IntegrityError
 

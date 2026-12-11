@@ -1720,16 +1720,18 @@ def parse_meeting_analysis(answer:str)->dict:
 
 @app.post("/api/v1/meetings/summarize")
 async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session=Depends(db)):
+ # Meeting intelligence is session-owned data. A team editor may collaborate on
+ # session events, but must not replace the owner's transcript or action items.
+ sess=None
+ if x.session_id:
+  sess=s.scalar(select(CopilotSession).where(CopilotSession.id==x.session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+  if not sess: raise HTTPException(404,"Meeting session not found")
  enforce_ai_quota(u,s)
  provider=os.getenv("AI_PROVIDER","openai").lower()
  key=os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if provider=="anthropic" else os.getenv("GEMINI_API_KEY") if provider=="gemini" else os.getenv("OPENAI_API_KEY"))
  if not key: raise HTTPException(503,"AI provider is not configured.")
  model=selected_ai_model(u,s)
  base=os.getenv("AI_BASE_URL") or (os.getenv("ANTHROPIC_BASE_URL") if provider=="anthropic" else os.getenv("GEMINI_BASE_URL") if provider=="gemini" else os.getenv("OPENAI_BASE_URL"))
- sess=None
- if x.session_id:
-  sess=accessible_session(x.session_id,u,s,x.team_id,write=True)
-  if not sess or sess.kind!="meeting": raise HTTPException(404,"Meeting session not found")
  prompt=("Analyze the meeting transcript and return ONLY valid JSON with keys executive_summary (string), key_points (string array), decisions (string array), action_items (array of {task,owner,due_date,source_quote}), risks (string array), open_questions (string array), follow_ups (string array). Extract only explicit facts. Never invent decisions, tasks, owners, deadlines or commitments. Use owner 'Unassigned' and due_date 'Not specified' when absent. Use empty arrays when none. Transcript:\n\n"+x.transcript)
  try:
   result=await complete_chat(provider,key,model,[{"role":"system","content":"You are NOVA Meeting Intelligence. Return strict JSON only. Never infer facts, decisions, owners, dates or commitments. Quotes must be faithful to the transcript."},{"role":"user","content":prompt}],base)

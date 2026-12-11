@@ -555,3 +555,11 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - The migration checks existing child rows before adding constraints and fails without rewriting inconsistent data. Deletes cascade with the parent session.
 - Expanded the PostgreSQL HTTP integration fixture to verify that a different user's meeting insight or action item cannot be attached to the owner's session.
 - Messages have no independent user_id column and continue to inherit access through their parent session relationship.
+
+
+## Meeting intelligence write authorization (2026-12-11)
+
+- Tightened meeting summarization so only the owning user can create or replace session-bound transcripts, summaries, decisions and action items. Team collaboration permissions do not implicitly grant write access to the owner's meeting record.
+- The ownership check now runs before quota/provider checks and returns a non-disclosing 404 for non-owners.
+- Expanded the disposable PostgreSQL HTTP integration suite: a member with a valid shared-session relationship attempts to summarize the owner's meeting and must receive HTTP 404.
+- This complements migration 0020's composite foreign keys: application authorization and database ownership now enforce the same session-owner boundary.
