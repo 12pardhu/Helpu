@@ -332,3 +332,20 @@ input:focus,select:focus,textarea:focus{border-color:#80d7b5;box-shadow:0 0 0 3p
   .nova-modal-actions { align-items: stretch; flex-direction: column; }
   .nova-modal-actions .primary { width: 100%; }
 }
+
+
+/* Workspace governance manager */
+.workspace-manager-modal { width: min(980px, 100%); }
+.workspace-manager-toolbar { display:flex; justify-content:flex-end; gap:10px; }
+.workspace-manager-section { padding-top:14px; border-top:1px solid var(--border, rgba(120,130,150,.2)); }
+.workspace-manager-section h4 { margin:0 0 4px; }
+.workspace-manager-section .panel-head { margin-bottom:8px; }
+.workspace-member-row { gap:14px; }
+.workspace-member-actions { display:flex; align-items:center; gap:10px; flex-shrink:0; }
+.workspace-member-actions select { min-width:112px; }
+@media (max-width:640px) {
+  .workspace-manager-toolbar { justify-content:stretch; }
+  .workspace-manager-toolbar button { flex:1; }
+  .workspace-member-row { align-items:flex-start; flex-direction:column; }
+  .workspace-member-actions { width:100%; justify-content:space-between; }
+}
