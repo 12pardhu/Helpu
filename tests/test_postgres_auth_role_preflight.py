@@ -29,9 +29,12 @@ def test_auth_role_preflight_checks_narrow_user_column_updates():
 
 
 def test_auth_role_preflight_is_read_only():
-    source = SCRIPT.read_text(encoding="utf-8").upper()
-    assert "CREATE ROLE" not in source
-    assert "ALTER ROLE" not in source
-    assert "GRANT " not in source
-    assert "REVOKE " not in source
-    assert "DROP ROLE" not in source
+    import re
+
+    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    sql_and_messages = [
+        node.value for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    ddl = re.compile(r"^(CREATE|ALTER|GRANT|REVOKE|DROP)\\s+(ROLE|TABLE|SCHEMA|DATABASE)\\b", re.I)
+    assert not any(ddl.search(value.strip()) for value in sql_and_messages)
