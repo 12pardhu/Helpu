@@ -682,3 +682,55 @@ def test_cross_organization_resources_and_shares_are_isolated():
     assert asyncio.run(req(
         "GET", f"/api/v1/organizations/{org_a.json()['id']}/members", headers=outsider,
     )).status_code == 403
+
+
+def test_transcription_websocket_enforces_workspace_membership_and_write_role(monkeypatch):
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+    from helpu import SessionDB, User, WorkspaceMembership
+
+    owner_headers, owner_email = auth()
+    outsider_headers, _ = auth()
+    organization = asyncio.run(req(
+        "POST", "/api/v1/organizations", headers=owner_headers,
+        json={"name": "NOVA Live Audio Workspace"},
+    ))
+    assert organization.status_code == 201
+    workspace_id = organization.json()["default_workspace"]["id"]
+    owner_token = owner_headers["Authorization"].split(" ", 1)[1]
+    outsider_token = outsider_headers["Authorization"].split(" ", 1)[1]
+
+    with TestClient(app) as client:
+        # A valid account from another organization cannot open this workspace's stream.
+        with client.websocket_connect("/api/v1/ws/transcription") as websocket:
+            websocket.send_json({"token": outsider_token, "workspace_id": workspace_id})
+            denied = websocket.receive_json()
+            assert denied["type"] == "error"
+            assert "Workspace not found" in denied["message"]
+            try:
+                websocket.receive_json()
+                assert False, "Foreign workspace connection must close"
+            except WebSocketDisconnect:
+                pass
+
+    # A workspace viewer is authenticated but cannot initiate a write-capable
+    # collaboration stream for that workspace.
+    with SessionDB() as session:
+        user = session.query(User).filter_by(email=owner_email).first()
+        membership = session.query(WorkspaceMembership).filter_by(
+            workspace_id=workspace_id, user_id=user.id,
+        ).first()
+        membership.role = "viewer"
+        session.commit()
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/v1/ws/transcription") as websocket:
+            websocket.send_json({"token": owner_token, "workspace_id": workspace_id})
+            denied = websocket.receive_json()
+            assert denied["type"] == "error"
+            assert "Viewer role" in denied["message"]
+            try:
+                websocket.receive_json()
+                assert False, "Viewer workspace connection must close"
+            except WebSocketDisconnect:
+                pass
