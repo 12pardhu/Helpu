@@ -124,7 +124,7 @@ export default function App() {
       const item=await api("/sessions/"+id);
       setSessionId(item.id); setMode(item.session_type || "general");
       void window.helpuDesktop.setActiveSession({sessionId:item.id,mode:item.session_type || "general"});
-      setPrompt(item.transcript || item.content || ""); setPanel(null);
+      setPrompt(item.transcript || item.content || (Array.isArray(item.messages)?item.messages.map((message:any)=>message.content).join("\n\n"):"")); setPanel(null);
       setStatus("Session #"+id+" loaded. Continue with its saved context.");
     } catch(error) { setStatus((error as Error).message); }
   }

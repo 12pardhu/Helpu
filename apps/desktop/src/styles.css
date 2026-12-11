@@ -20,7 +20,3 @@ body{background:radial-gradient(ellipse at 75% -10%,rgba(209,250,229,.9),transpa
 .status,.online{color:#64748b}.overlay-toolbar{background:rgba(255,255,255,.8);border-color:#e2e8f0;color:#475569}
 .shared-session{background:#ecfdf5;border-color:#a7f3d0;color:#047857}
 .app footer{color:#94a3b8}
-
-
-/* NOVA desktop workspace panels */
-.desktop-panel{margin-top:14px;padding:18px;border:1px solid #dbe7e1;border-radius:18px;background:rgba(255,255,255,.9);box-shadow:0 8px 28px rgba(15,23,42,.06)}.desktop-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.desktop-panel-heading h2{font:650 16px 'Space Grotesk';margin:0;color:#0f172a}.desktop-list-item{width:100%;display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;padding:12px 10px;margin-top:8px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;color:#334155}.desktop-list-item span:first-child{display:grid;gap:4px;min-width:0}.desktop-list-item strong{font-size:12px}.desktop-list-item small{font-size:10px;color:#64748b;white-space:normal}.desktop-list-item.unread{background:#ecfdf5;border-color:#a7f3d0}.desktop-empty{color:#64748b;font-size:12px;padding:12px}.desktop-count,.desktop-unread{font-size:9px;font-weight:800;border-radius:999px;padding:2px 6px;background:#e2e8f0;color:#334155}.desktop-unread{background:#059669;color:#fff}@media(max-width:600px){.desktop-panel-heading{align-items:flex-start}.desktop-list-item{align-items:flex-start;flex-direction:column}}
