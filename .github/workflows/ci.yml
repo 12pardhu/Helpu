@@ -151,11 +151,17 @@ jobs:
           CREATE ROLE nova_auth_runtime LOGIN;
           GRANT CONNECT ON DATABASE nova_test TO nova_auth_runtime;
           GRANT USAGE ON SCHEMA public TO nova_auth_runtime;
-          GRANT SELECT (id, email, name, password, token_version) ON public.users TO nova_auth_runtime;
+          GRANT SELECT (id, email, name, password, token_version, created) ON public.users TO nova_auth_runtime;
           GRANT UPDATE (password, token_version) ON public.users TO nova_auth_runtime;
-          GRANT SELECT, INSERT, UPDATE ON public.account_tokens TO nova_auth_runtime;
-          GRANT SELECT, INSERT, UPDATE ON public.refresh_tokens TO nova_auth_runtime;
-          GRANT SELECT, UPDATE ON public.email_status TO nova_auth_runtime;
+          GRANT SELECT (id, user_id, purpose, token_hash, expires, used, created) ON public.account_tokens TO nova_auth_runtime;
+          GRANT INSERT (user_id, purpose, token_hash, expires, used, created) ON public.account_tokens TO nova_auth_runtime;
+          GRANT UPDATE (used) ON public.account_tokens TO nova_auth_runtime;
+          GRANT SELECT (id, user_id, token_hash, expires, revoked, created) ON public.refresh_tokens TO nova_auth_runtime;
+          GRANT INSERT (user_id, token_hash, expires, revoked, created) ON public.refresh_tokens TO nova_auth_runtime;
+          GRANT UPDATE (revoked) ON public.refresh_tokens TO nova_auth_runtime;
+          GRANT SELECT (id, user_id, verified, verified_at) ON public.email_status TO nova_auth_runtime;
+          GRANT INSERT (user_id, verified, verified_at) ON public.email_status TO nova_auth_runtime;
+          GRANT UPDATE (verified, verified_at) ON public.email_status TO nova_auth_runtime;
           DO $body$
           DECLARE seq_name text;
           BEGIN
