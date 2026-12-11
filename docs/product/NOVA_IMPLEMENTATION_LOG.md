@@ -524,3 +524,11 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Verifies recipients can read each resource through its dedicated shared endpoint in read-only mode, then verifies a deliberately mismatched grant-owner ID cannot authorize access (HTTP 404).
 - Restores each disposable grant and verifies explicit revocation immediately removes direct shared-resource access.
 - Together with the document checks, the integration suite now covers the owner/resource binding and revocation lifecycle across all three member-shared resource types: documents, resumes, and sessions.
+
+
+## PostgreSQL share-integrity fixture correction (2026-12-11)
+
+- The first CI execution of the expanded share tests confirmed that migration 0017's composite foreign keys reject mismatched owner_user_id values for documents, resumes, and sessions. The original test attempted to persist invalid owner IDs, so PostgreSQL correctly rejected the update before the API could be queried.
+- Reworked the tests to use savepoints and assert that each invalid owner reassignment raises an integrity error while the original owner value remains unchanged. This directly tests the database invariant without weakening it.
+- Corrected fixture cleanup to delete workspace-scoped documents, resumes, sessions, and knowledge collections before deleting the creator's workspace membership, as required by the restrictive composite workspace-owner foreign keys.
+- CI had already confirmed that the web and desktop builds passed; the PostgreSQL HTTP job failed only during this test-fixture path. The corrected integration run is pending.
