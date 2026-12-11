@@ -375,3 +375,45 @@ def test_workspace_membership_does_not_grant_implicit_access_to_other_users_reso
     assert asyncio.run(req("GET", f"/api/v1/sessions/{session_id}", headers=member)).status_code == 404
     assert asyncio.run(req("GET", f"/api/v1/resumes/{resume_id}", headers=member)).status_code == 404
     assert asyncio.run(req("PATCH", f"/api/v1/documents/{doc_id}", headers=member, json={"collection_id": None})).status_code == 404
+
+
+def test_document_shares_are_explicit_read_only_and_revocable():
+    from helpu import SessionDB, Document, User, Workspace
+
+    owner, owner_email = auth()
+    member, member_email = auth()
+    outsider, _ = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Document Sharing QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+    added = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"}))
+    assert added.status_code == 201
+
+    with SessionDB() as session:
+        owner_user = session.query(User).filter_by(email=owner_email).first()
+        doc = Document(user_id=owner_user.id, workspace_id=workspace_id, filename="shared-brief.txt", content="Confidential project brief.")
+        session.add(doc)
+        session.commit()
+        document_id = doc.id
+        recipient = session.query(User).filter_by(email=member_email).first()
+        recipient_id = recipient.id
+
+    # Workspace membership alone does not expose the document.
+    assert asyncio.run(req("GET", f"/api/v1/shared/documents/{document_id}", headers=member)).status_code == 404
+    assert asyncio.run(req("GET", f"/api/v1/shared/documents/{document_id}", headers=outsider)).status_code == 404
+
+    shared = asyncio.run(req("POST", f"/api/v1/documents/{document_id}/shares", headers=owner, json={"recipient_user_id": recipient_id, "permission": "viewer"}))
+    assert shared.status_code == 201
+    assert shared.json()["permission"] == "viewer"
+
+    read = asyncio.run(req("GET", f"/api/v1/shared/documents/{document_id}", headers=member))
+    assert read.status_code == 200
+    assert read.json()["content"] == "Confidential project brief."
+    assert read.json()["read_only"] is True
+    assert asyncio.run(req("GET", f"/api/v1/shared/documents/{document_id}", headers=outsider)).status_code == 404
+
+    listed = asyncio.run(req("GET", "/api/v1/shared/documents", headers=member))
+    assert any(item["id"] == document_id for item in listed.json())
+
+    revoked = asyncio.run(req("DELETE", f"/api/v1/documents/{document_id}/shares/{shared.json()['id']}", headers=owner))
+    assert revoked.status_code == 204
+    assert asyncio.run(req("GET", f"/api/v1/shared/documents/{document_id}", headers=member)).status_code == 404
