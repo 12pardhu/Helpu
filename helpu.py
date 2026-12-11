@@ -82,6 +82,16 @@ class WorkspaceMembership(Base):
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
  __table_args__=(UniqueConstraint("workspace_id","user_id",name="uq_workspace_membership_user"),)
 
+class WorkspaceAuditEvent(Base):
+ __tablename__="workspace_audit_events"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ workspace_id:Mapped[int]=mapped_column(ForeignKey("workspaces.id",ondelete="CASCADE"),index=True)
+ actor_user_id:Mapped[int|None]=mapped_column(ForeignKey("users.id",ondelete="SET NULL"),nullable=True,index=True)
+ subject_user_id:Mapped[int|None]=mapped_column(ForeignKey("users.id",ondelete="SET NULL"),nullable=True,index=True)
+ action:Mapped[str]=mapped_column(String(80),index=True)
+ details_json:Mapped[str]=mapped_column(Text,default="{}")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc),index=True)
+
 class WorkspaceInvite(Base):
  __tablename__="workspace_invites"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
@@ -539,6 +549,9 @@ class WorkspaceMemberCreate(BaseModel):
 class WorkspaceInviteCreate(BaseModel):
  email:EmailStr
  role:str=Field(default="member",pattern="^(admin|member|viewer)$")
+class WorkspaceMemberUpdate(BaseModel):
+ role:str|None=Field(default=None,pattern="^(admin|member|viewer)$")
+ status:str|None=Field(default=None,pattern="^(active|suspended)$")
 class WorkspaceInviteAccept(BaseModel):
  token:str=Field(min_length=20,max_length=200)
 
