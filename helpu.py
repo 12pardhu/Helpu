@@ -82,6 +82,20 @@ class WorkspaceMembership(Base):
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
  __table_args__=(UniqueConstraint("workspace_id","user_id",name="uq_workspace_membership_user"),)
 
+class WorkspaceInvite(Base):
+ __tablename__="workspace_invites"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ workspace_id:Mapped[int]=mapped_column(ForeignKey("workspaces.id",ondelete="CASCADE"),index=True)
+ invited_email:Mapped[str]=mapped_column(String(320),index=True)
+ role:Mapped[str]=mapped_column(String(20),default="member")
+ token_hash:Mapped[str]=mapped_column(String(64),unique=True,index=True)
+ invited_by_user_id:Mapped[int|None]=mapped_column(ForeignKey("users.id",ondelete="SET NULL"),nullable=True,index=True)
+ expires:Mapped[datetime]=mapped_column(DateTime,index=True)
+ accepted_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
+ revoked_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+
 class CopilotSession(Base):
  __tablename__="copilot_sessions"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
@@ -517,6 +531,12 @@ class WorkspaceCreate(BaseModel):
 class WorkspaceMemberCreate(BaseModel):
  email:EmailStr
  role:str=Field(default="member",pattern="^(admin|member|viewer)$")
+class WorkspaceInviteCreate(BaseModel):
+ email:EmailStr
+ role:str=Field(default="member",pattern="^(admin|member|viewer)$")
+class WorkspaceInviteAccept(BaseModel):
+ token:str=Field(min_length=20,max_length=200)
+
 
 class NewSession(BaseModel):
  title:str=Field(min_length=1,max_length=200)
@@ -644,6 +664,77 @@ def add_workspace_member(workspace_id:int,x:WorkspaceMemberCreate,u:User=Depends
  else: s.add(WorkspaceMembership(workspace_id=workspace_id,user_id=target.id,role=x.role,status="active"))
  s.commit()
  return {"workspace_id":workspace_id,"user_id":target.id,"role":x.role,"status":"active"}
+
+
+@app.post("/api/v1/workspaces/{workspace_id}/invites",status_code=201)
+async def create_workspace_invite(workspace_id:int,x:WorkspaceInviteCreate,request:Request,u:User=Depends(current),s:Session=Depends(db)):
+ workspace=s.get(Workspace,workspace_id)
+ if not workspace or workspace.status!="active": raise HTTPException(404,"Workspace not found")
+ actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
+ org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
+ if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ email=str(x.email).lower()
+ if email==u.email.lower(): raise HTTPException(422,"You cannot invite your own account")
+ existing=s.scalar(select(User).where(User.email==email))
+ if existing:
+  active=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==existing.id,WorkspaceMembership.status=="active"))
+  if active: raise HTTPException(409,"This user is already an active workspace member")
+ now=datetime.now(timezone.utc)
+ pending=s.scalars(select(WorkspaceInvite).where(WorkspaceInvite.workspace_id==workspace_id,WorkspaceInvite.invited_email==email,WorkspaceInvite.accepted_at.is_(None),WorkspaceInvite.revoked_at.is_(None))).all()
+ for old in pending: old.revoked_at=now
+ raw=secrets.token_urlsafe(36)
+ invite=WorkspaceInvite(workspace_id=workspace_id,invited_email=email,role=x.role,token_hash=hashlib.sha256(raw.encode()).hexdigest(),invited_by_user_id=u.id,expires=now+timedelta(days=7))
+ s.add(invite);s.flush()
+ base=os.getenv("APP_PUBLIC_URL","").rstrip("/") or str(request.base_url).rstrip("/")
+ invite_url=base+"/?workspace_invite="+quote(raw,safe="")
+ delivered=False
+ try:
+  delivered=await send_email(email,"You have been invited to NOVA",f"<p>You have been invited to join the NOVA workspace <strong>{workspace.name}</strong>.</p><p>Role: {x.role}</p><p><a href=\"{invite_url}\">Accept workspace invitation</a></p><p>This invitation expires in 7 days.</p>")
+ except Exception:
+  delivered=False
+ s.commit()
+ return {"id":invite.id,"workspace_id":workspace_id,"email":email,"role":x.role,"expires_at":invite.expires.isoformat(),"email_sent":delivered,"token":None if delivered else raw,"acceptance_path":"/api/v1/workspace-invites/accept"}
+
+@app.get("/api/v1/workspaces/{workspace_id}/invites")
+def list_workspace_invites(workspace_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ workspace=s.get(Workspace,workspace_id)
+ if not workspace: raise HTTPException(404,"Workspace not found")
+ actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
+ org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
+ if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ now=datetime.now(timezone.utc)
+ rows=s.scalars(select(WorkspaceInvite).where(WorkspaceInvite.workspace_id==workspace_id,WorkspaceInvite.accepted_at.is_(None),WorkspaceInvite.revoked_at.is_(None),WorkspaceInvite.expires>now).order_by(WorkspaceInvite.created.desc())).all()
+ return [{"id":row.id,"email":row.invited_email,"role":row.role,"expires_at":row.expires.isoformat(),"created_at":row.created.isoformat()} for row in rows]
+
+@app.delete("/api/v1/workspaces/{workspace_id}/invites/{invite_id}",status_code=204)
+def revoke_workspace_invite(workspace_id:int,invite_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ workspace=s.get(Workspace,workspace_id)
+ if not workspace: raise HTTPException(404,"Workspace not found")
+ actor=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active"))
+ org_actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
+ if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
+ invite=s.scalar(select(WorkspaceInvite).where(WorkspaceInvite.id==invite_id,WorkspaceInvite.workspace_id==workspace_id,WorkspaceInvite.accepted_at.is_(None),WorkspaceInvite.revoked_at.is_(None)))
+ if not invite: raise HTTPException(404,"Pending invitation not found")
+ invite.revoked_at=datetime.now(timezone.utc);s.commit()
+
+@app.post("/api/v1/workspace-invites/accept")
+def accept_workspace_invite(x:WorkspaceInviteAccept,u:User=Depends(current),s:Session=Depends(db)):
+ digest=hashlib.sha256(x.token.encode()).hexdigest()
+ invite=s.scalar(select(WorkspaceInvite).where(WorkspaceInvite.token_hash==digest,WorkspaceInvite.accepted_at.is_(None),WorkspaceInvite.revoked_at.is_(None)))
+ if not invite: raise HTTPException(404,"Invitation not found, revoked or already accepted")
+ expiry=invite.expires.replace(tzinfo=timezone.utc) if invite.expires.tzinfo is None else invite.expires
+ if expiry<=datetime.now(timezone.utc): raise HTTPException(410,"Invitation has expired")
+ if invite.invited_email.lower()!=u.email.lower(): raise HTTPException(403,"This invitation belongs to a different email address")
+ workspace=s.get(Workspace,invite.workspace_id)
+ if not workspace or workspace.status!="active": raise HTTPException(404,"Workspace not found")
+ org_member=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==u.id))
+ if org_member: org_member.status="active"
+ else: s.add(OrganizationMembership(organization_id=workspace.organization_id,user_id=u.id,role="member",status="active"))
+ member=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id=workspace.id,WorkspaceMembership.user_id==u.id))
+ if member: member.role=invite.role;member.status="active"
+ else: s.add(WorkspaceMembership(workspace_id=workspace.id,user_id=u.id,role=invite.role,status="active"))
+ invite.accepted_at=datetime.now(timezone.utc);s.commit()
+ return {"workspace_id":workspace.id,"organization_id":workspace.organization_id,"role":invite.role,"status":"active"}
 
 @app.get("/api/v1/auth/me")
 def me(u:User=Depends(current)): return userview(u)
