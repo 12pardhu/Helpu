@@ -394,3 +394,10 @@ This batch does not activate RLS or change production database policy. The conte
 - Added regression tests asserting refresh passes `commit=False` and the helper gates its commit.
 - This is a source-level transaction-boundary regression check. A PostgreSQL concurrent replay integration test is still required before claiming race behavior is empirically verified.
 - No production database or deployment changes; RLS remains disabled.
+
+## PostgreSQL refresh-token concurrency probe (2026-12-11)
+
+- Added `scripts/postgres_refresh_rotation_lock_probe.py`, which uses two independent PostgreSQL connections to verify that a competing `SELECT ... FOR UPDATE` cannot reuse a token after the first transaction commits revocation.
+- Added the probe to the PostgreSQL 16 CI job after schema/context and synthetic RLS checks.
+- This is a database lock-semantics probe using a uniquely named disposable table. It does not exercise FastAPI dependency/session lifecycle or prove the full refresh endpoint under concurrent HTTP requests.
+- CI status for this new commit has not yet been returned; do not treat the probe as passed until GitHub Actions completes.
