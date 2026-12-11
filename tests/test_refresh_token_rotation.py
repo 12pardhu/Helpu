@@ -43,14 +43,18 @@ def test_refresh_rotation_locks_existing_token_and_commits_replacement_atomicall
     )
 
 
+def _has_true_default(function, argument_name):
+    positional = function.args.posonlyargs + function.args.args
+    defaults = function.args.defaults
+    defaulted = dict(zip(positional[-len(defaults):], defaults)) if defaults else {}
+    value = defaulted.get(next((arg for arg in positional if arg.arg == argument_name), None))
+    return isinstance(value, ast.Constant) and value.value is True
+
+
 def test_refresh_token_helper_can_defer_commit_for_atomic_rotation():
     tree = ast.parse(APP.read_text(encoding="utf-8"))
     helper = _function(tree, "issue_refresh_token")
-    assert any(
-        arg.arg == "commit" and isinstance(arg.default, ast.Constant)
-        and arg.default.value is True
-        for arg in helper.args.args[-1:]
-    )
+    assert _has_true_default(helper, "commit")
     assert any(
         isinstance(node, ast.If)
         and any(
@@ -83,11 +87,7 @@ def test_refresh_plan_bootstrap_does_not_commit_while_token_row_is_locked():
 def test_user_plan_helper_supports_deferred_commit():
     tree = ast.parse(APP.read_text(encoding="utf-8"))
     helper = _function(tree, "ensure_user_plan")
-    assert any(
-        arg.arg == "commit" and isinstance(arg.default, ast.Constant)
-        and arg.default.value is True
-        for arg in helper.args.args[-1:]
-    )
+    assert _has_true_default(helper, "commit")
     commit_calls = [
         node for node in ast.walk(helper)
         if isinstance(node, ast.Call)
