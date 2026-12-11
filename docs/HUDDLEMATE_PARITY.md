@@ -1,7 +1,7 @@
 # HELPU — HuddleMate Feature-Parity Inventory
 
-Last reviewed: 2026-12-10  
-Phase 10 branch: `feature/phase10-huddlemate-parity`
+Last reviewed: 2026-12-11  
+NOVA parity branch: `feat/commercial-copilot-blueprint`
 
 This is an implementation comparison against HuddleMate's publicly advertised product capabilities, not its private source code or internal systems. Equivalent user outcomes are the goal; HELPU does not copy HuddleMate branding, assets, source code, or proprietary implementation.
 
@@ -67,6 +67,8 @@ Stripe checkout stays disabled unless all three Stripe credentials/price setting
 - Payment webhooks validate Stripe signatures and reject stale timestamps; event IDs and ledger idempotency keys prevent duplicate credit grants.
 - Usage limits are enforced server-side, not by client-side counters.
 
-## Phase 10 delivery plan
+## NOVA five-phase delivery programme
 
-See [Phase 10 implementation and release gates](PHASE10_HUDDLEMATE_PARITY.md). Phase 10 remains a feature branch until CI, migration checks, provider-backed live tests, and required platform acceptance checks pass.
+The five phases are: (1) repository and public-feature audit; (2) implementation of missing product capabilities; (3) web and desktop feature parity; (4) provider, collaboration and commercial integrations; and (5) automated, live-provider, security and platform verification. Existing Phase 1–10 work is reused rather than duplicated. See [NOVA feature-parity programme](product/NOVA_FEATURE_PARITY_PROGRAMME.md) and [Phase 10 implementation and release gates](PHASE10_HUDDLEMATE_PARITY.md).
+
+The current branch is not production-release complete. Latest CI exposed one failing backend test caused by the quota test sharing the suite-wide authentication rate-limit bucket; this is being corrected. Provider credentials, real-device acceptance, email delivery and multi-instance WebSocket push remain explicit release gates.

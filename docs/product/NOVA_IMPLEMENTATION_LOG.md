@@ -589,3 +589,13 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - [x] Persisted preferences through the existing settings record without a schema migration.
 - [x] Added web settings controls and regression tests for defaults, persistence, invalid values and unsupported keys.
 - [ ] Notification delivery channels and event-triggered email/in-app dispatch remain a separate implementation task; these controls store user preferences and do not claim delivery is active.
+
+
+## NOVA five-phase HuddleMate feature-parity programme (2026-12-11)
+
+- Confirmed the target is broad feature parity with HuddleMate's publicly advertised product capabilities, not a minimal inspiration-only scope.
+- Created `docs/product/NOVA_FEATURE_PARITY_PROGRAMME.md` with the five delivery phases, existing implementation reuse, remaining engineering gaps, external configuration gates, and release completion rules.
+- Updated the parity inventory to point at the NOVA programme and distinguish implementation from live-provider/platform verification.
+- Investigated the latest CI failure: 156 backend tests passed; one quota API test failed before exercising quota behavior because registration did not return an access token. The suite's shared authentication limiter can be exhausted by preceding tests from the same test IP.
+- Isolated the quota test by setting a high test-only authentication limit and explicitly disabling email-verification gating; added an assertion that surfaces the registration response if setup fails.
+- No production deployment, payment activation, production database change, secret/grant change, or application-table RLS enablement was performed.

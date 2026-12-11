@@ -42,11 +42,17 @@ async def _request(method, path, **kwargs):
 
 
 def test_ai_request_quota_is_enforced_by_api(monkeypatch):
+    # The full suite creates many accounts from one test client IP. Raise the auth
+    # limiter for this isolated quota test so it tests AI quota behavior, not IP throttling.
+    monkeypatch.setenv("RATE_LIMIT_AUTH_PER_MINUTE", "10000")
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "false")
     monkeypatch.setenv("FREE_MONTHLY_AI_REQUESTS", "0")
     email = f"quota-{uuid.uuid4().hex}@example.com"
     created = asyncio.run(_request("POST", "/api/v1/auth/register", json={
         "email": email, "full_name": "Quota QA", "password": "correct-horse-battery"
     }))
+    assert created.status_code == 201, created.text
+    assert "access_token" in created.json(), created.text
     headers = {"Authorization": "Bearer " + created.json()["access_token"]}
     response = asyncio.run(_request("POST", "/api/v1/ai/ask", headers=headers, json={
         "prompt": "Explain a Python list.", "mode": "coding"
