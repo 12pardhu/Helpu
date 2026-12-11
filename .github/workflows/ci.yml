@@ -145,3 +145,29 @@ jobs:
         run: python scripts/postgres_account_token_lock_probe.py
         env:
           DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+      - name: Prepare isolated pre-authentication role fixture
+        run: |
+          PGPASSWORD=nova_test psql -h localhost -U nova_test -d nova_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE nova_auth_runtime LOGIN;
+          GRANT CONNECT ON DATABASE nova_test TO nova_auth_runtime;
+          GRANT USAGE ON SCHEMA public TO nova_auth_runtime;
+          GRANT SELECT ON public.users TO nova_auth_runtime;
+          GRANT UPDATE (password, token_version) ON public.users TO nova_auth_runtime;
+          GRANT SELECT, INSERT, UPDATE ON public.account_tokens TO nova_auth_runtime;
+          GRANT SELECT, INSERT, UPDATE ON public.refresh_tokens TO nova_auth_runtime;
+          GRANT SELECT, UPDATE ON public.email_status TO nova_auth_runtime;
+          DO $
+          DECLARE seq_name text;
+          BEGIN
+            seq_name := pg_get_serial_sequence('public.account_tokens', 'id');
+            IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
+            seq_name := pg_get_serial_sequence('public.refresh_tokens', 'id');
+            IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
+          END $;
+          SQL
+      - name: Verify least-privilege pre-authentication role grants
+        run: python scripts/postgres_auth_role_preflight.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+          NOVA_AUTH_RUNTIME_ROLE: nova_auth_runtime
+          NOVA_MIGRATION_ROLE: nova_test
