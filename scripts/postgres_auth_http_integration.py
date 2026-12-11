@@ -13,6 +13,27 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
+def assert_share_owner_fk_rejects(session, model, share_id: int, invalid_owner_id: int, expected_owner_id: int, label: str) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    try:
+        with session.begin_nested():
+            session.query(model).filter(model.id == share_id).update(
+                {"owner_user_id": invalid_owner_id}, synchronize_session=False
+            )
+            session.flush()
+    except IntegrityError:
+        pass
+    else:
+        raise AssertionError(f"{label}: database accepted a mismatched share owner")
+
+    actual_owner_id = session.query(model.owner_user_id).filter(model.id == share_id).scalar()
+    if actual_owner_id != expected_owner_id:
+        raise AssertionError(
+            f"{label}: owner changed after rejected update; expected {expected_owner_id}, got {actual_owner_id}"
+        )
+
+
 def main() -> int:
     primary_url = os.getenv("DATABASE_URL", "").strip()
     auth_url = os.getenv("NOVA_AUTH_DATABASE_URL", "").strip()
@@ -362,24 +383,12 @@ def main() -> int:
             )
             primary.commit()
 
-        # A malformed grant whose recorded owner no longer matches the resource
-        # owner must not authorize recipient reads.
+        # The composite tenant FK must make an owner/resource mismatch
+        # unrepresentable, even for direct SQL writes.
         with api.SessionDB() as primary:
-            primary.query(api.DocumentShare).filter(
-                api.DocumentShare.id == shared.json()["id"]
-            ).update({"owner_user_id": member_user_id}, synchronize_session=False)
-            primary.commit()
-        owner_mismatch_read = client.get(
-            f"/api/v1/shared/documents/{document_id}", headers=member_headers
-        )
-        assert owner_mismatch_read.status_code == 404, (
-            f"share-owner mismatch granted document access: {owner_mismatch_read.status_code}"
-        )
-        with api.SessionDB() as primary:
-            primary.query(api.DocumentShare).filter(
-                api.DocumentShare.id == shared.json()["id"]
-            ).update({"owner_user_id": user_id}, synchronize_session=False)
-            primary.commit()
+            assert_share_owner_fk_rejects(
+                primary, api.DocumentShare, shared.json()["id"], member_user_id, user_id, "document share"
+            )
         revoked_share = client.delete(
             f"/api/v1/documents/{document_id}/shares/{shared.json()['id']}",
             headers=owner_headers,
@@ -423,21 +432,9 @@ def main() -> int:
             f"shared resume read status={shared_resume.status_code}: {shared_resume.text}"
         )
         with api.SessionDB() as primary:
-            primary.query(api.ResumeShare).filter(
-                api.ResumeShare.id == resume_share.json()["id"]
-            ).update({"owner_user_id": member_user_id}, synchronize_session=False)
-            primary.commit()
-        invalid_resume_grant = client.get(
-            f"/api/v1/shared/resumes/{resume_id}", headers=member_headers
-        )
-        assert invalid_resume_grant.status_code == 404, (
-            f"resume share-owner mismatch granted access: {invalid_resume_grant.status_code}"
-        )
-        with api.SessionDB() as primary:
-            primary.query(api.ResumeShare).filter(
-                api.ResumeShare.id == resume_share.json()["id"]
-            ).update({"owner_user_id": user_id}, synchronize_session=False)
-            primary.commit()
+            assert_share_owner_fk_rejects(
+                primary, api.ResumeShare, resume_share.json()["id"], member_user_id, user_id, "resume share"
+            )
         revoke_resume = client.delete(
             f"/api/v1/resumes/{resume_id}/shares/{resume_share.json()['id']}",
             headers=owner_headers,
@@ -467,21 +464,9 @@ def main() -> int:
             f"shared session read status={shared_session.status_code}: {shared_session.text}"
         )
         with api.SessionDB() as primary:
-            primary.query(api.SessionMemberShare).filter(
-                api.SessionMemberShare.id == session_share.json()["id"]
-            ).update({"owner_user_id": member_user_id}, synchronize_session=False)
-            primary.commit()
-        invalid_session_grant = client.get(
-            f"/api/v1/shared/sessions/{session_id}", headers=member_headers
-        )
-        assert invalid_session_grant.status_code == 404, (
-            f"session share-owner mismatch granted access: {invalid_session_grant.status_code}"
-        )
-        with api.SessionDB() as primary:
-            primary.query(api.SessionMemberShare).filter(
-                api.SessionMemberShare.id == session_share.json()["id"]
-            ).update({"owner_user_id": user_id}, synchronize_session=False)
-            primary.commit()
+            assert_share_owner_fk_rejects(
+                primary, api.SessionMemberShare, session_share.json()["id"], member_user_id, user_id, "session share"
+            )
         revoke_session = client.delete(
             f"/api/v1/sessions/{session_id}/member-shares/{session_share.json()['id']}",
             headers=owner_headers,
@@ -555,6 +540,21 @@ def main() -> int:
                 # Remove the disposable tenant before its creator: workspaces.created_by_user_id
                 # intentionally has a restrictive FK, so deleting the user first is invalid.
                 if workspace_id is not None:
+                    # Resource tables carry restrictive composite FKs to the
+                    # creator's workspace membership. Remove resources first;
+                    # their dependent chunks/messages/shares cascade in PostgreSQL.
+                    primary.query(api.Document).filter(
+                        api.Document.workspace_id == workspace_id
+                    ).delete(synchronize_session=False)
+                    primary.query(api.Resume).filter(
+                        api.Resume.workspace_id == workspace_id
+                    ).delete(synchronize_session=False)
+                    primary.query(api.CopilotSession).filter(
+                        api.CopilotSession.workspace_id == workspace_id
+                    ).delete(synchronize_session=False)
+                    primary.query(api.KnowledgeCollection).filter(
+                        api.KnowledgeCollection.workspace_id == workspace_id
+                    ).delete(synchronize_session=False)
                     primary.query(api.WorkspaceMembership).filter(
                         api.WorkspaceMembership.workspace_id == workspace_id
                     ).delete(synchronize_session=False)
