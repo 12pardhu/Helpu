@@ -174,3 +174,24 @@ def test_organization_workspace_membership_and_resource_scope():
     outsider_list = asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={organization_id}", headers=outsider))
     assert outsider_list.status_code == 200
     assert all(row["id"] != workspace_id for row in outsider_list.json())
+
+
+def test_personal_workspace_is_created_and_workspace_membership_is_enforced():
+    from helpu import SessionDB, User, Organization, Workspace, OrganizationMembership, WorkspaceMembership
+
+    owner, owner_email = auth()
+    outsider, _ = auth()
+    owner_id = None
+    with SessionDB() as session:
+        owner_user = session.query(User).filter(User.email == owner_email).first()
+        owner_id = owner_user.id
+        personal = session.query(Workspace).join(Organization, Workspace.organization_id == Organization.id).filter(Organization.created_by_user_id == owner_id, Workspace.kind == "personal").first()
+        assert personal is not None
+        assert session.query(OrganizationMembership).filter_by(organization_id=personal.organization_id, user_id=owner_id, role="owner", status="active").first()
+        assert session.query(WorkspaceMembership).filter_by(workspace_id=personal.id, user_id=owner_id, role="owner", status="active").first()
+
+    owner_workspaces = asyncio.run(req("GET", "/api/v1/workspaces", headers=owner))
+    outsider_workspaces = asyncio.run(req("GET", "/api/v1/workspaces", headers=outsider))
+    assert owner_workspaces.status_code == 200 and len(owner_workspaces.json()) >= 1
+    assert outsider_workspaces.status_code == 200
+    assert all(row["id"] != owner_workspaces.json()[0]["id"] for row in outsider_workspaces.json())
