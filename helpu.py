@@ -750,8 +750,13 @@ def update_workspace_member(workspace_id:int,user_id:int,x:WorkspaceMemberUpdate
  if x.status is not None:
   changes["status"]={"from":target.status,"to":x.status};target.status=x.status
  org_member=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==workspace.organization_id,OrganizationMembership.user_id==user_id))
- if x.status=="suspended" and org_member and org_member.role!="owner": org_member.status="suspended"
- elif x.status=="active" and org_member: org_member.status="active"
+ if org_member and org_member.role!="owner":
+  if x.role is not None:
+   # Keep organization and workspace administrator grants aligned; the
+   # authorization guard requires both memberships to carry admin access.
+   org_member.role="admin" if x.role=="admin" else "member"
+  if x.status=="suspended": org_member.status="suspended"
+  elif x.status=="active": org_member.status="active"
  record_workspace_audit(s,workspace_id,u.id,user_id,"member.updated",changes)
  s.commit()
  return {"workspace_id":workspace_id,"user_id":user_id,"role":target.role,"status":target.status}
