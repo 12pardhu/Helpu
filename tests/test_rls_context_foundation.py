@@ -36,34 +36,31 @@ def test_postgres_context_helpers_are_invoker_safe_and_fail_closed():
     assert "FORCE ROW LEVEL SECURITY" not in source.upper()
 
 
-def test_http_auth_sets_context_before_loading_user_row():
-    tree = ast.parse(APP.read_text(encoding="utf-8"))
-    function = _function(tree, "current")
-    assert _line_of_call(function, "set_tenant_context") < min(
+def _user_lookup_line(function: ast.FunctionDef) -> int:
+    return min(
         node.lineno for node in ast.walk(function)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "get"
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "User"
     )
+
+
+def test_http_auth_sets_context_before_loading_user_row():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    function = _function(tree, "current")
+    assert _line_of_call(function, "set_tenant_context") < _user_lookup_line(function)
 
 
 def test_transcription_websocket_sets_context_before_loading_user_row():
     tree = ast.parse(APP.read_text(encoding="utf-8"))
     function = _function(tree, "websocket_transcription")
-    assert _line_of_call(function, "set_tenant_context") < min(
-        node.lineno for node in ast.walk(function)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "get"
-    )
+    assert _line_of_call(function, "set_tenant_context") < _user_lookup_line(function)
 
 
 def test_team_websocket_sets_context_before_loading_user_row():
     tree = ast.parse(APP.read_text(encoding="utf-8"))
     function = _function(tree, "team_session_socket")
-    assert _line_of_call(function, "set_tenant_context") < min(
-        node.lineno for node in ast.walk(function)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "get"
-    )
+    assert _line_of_call(function, "set_tenant_context") < _user_lookup_line(function)
