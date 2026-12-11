@@ -468,3 +468,6 @@ This batch does not activate RLS or change production database policy. The conte
 ### Dedicated authentication-role runtime probe
 
 Added `scripts/postgres_auth_role_integration.py` and a PostgreSQL CI step that connects through the restricted `nova_auth_runtime` role using a separate `NOVA_AUTH_DATABASE_URL`. The probe seeds a disposable user with the primary connection, then verifies account lookup, refresh-token creation/rotation, reset-token consumption, credential updates, and email-verification state writes through the dedicated restricted connection. It also asserts that billing-plan/tenant-control reads and unauthorized email/token mutations fail, and cleans up its disposable user. This validates database privilege boundaries only; full HTTP auth-flow testing and staging connection configuration remain follow-up gates.
+
+
+When configured, application startup now requires `NOVA_AUTH_RUNTIME_ROLE`, requires PostgreSQL, checks the connected auth role matches the expected role, confirms it differs from the primary role, and rejects superuser/BYPASSRLS credentials. The startup check does not provision grants or certify all object privileges; the CI/staging preflight remains required.
