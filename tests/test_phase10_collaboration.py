@@ -250,6 +250,10 @@ def test_workspace_invite_lifecycle_email_binding_acceptance_and_replay_protecti
     accepted = asyncio.run(req("POST", "/api/v1/workspace-invites/accept", headers=invited, json={"token": payload["token"]}))
     assert accepted.status_code == 200
     assert accepted.json()["role"] == "viewer"
+    viewer_session = asyncio.run(req("POST", "/api/v1/sessions", headers=invited, json={"title": "Viewer write denied", "session_type": "general", "workspace_id": workspace_id}))
+    assert viewer_session.status_code == 403
+    viewer_collection = asyncio.run(req("POST", "/api/v1/collections", headers=invited, json={"name": "Viewer collection", "workspace_id": workspace_id}))
+    assert viewer_collection.status_code == 403
     with SessionDB() as session:
         membership = session.query(WorkspaceMembership).filter_by(workspace_id=workspace_id).first()
         assert membership is not None and membership.role == "viewer" and membership.status == "active"
