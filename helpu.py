@@ -946,6 +946,10 @@ async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),wor
   s.rollback()
   embedding_status="lexical_only"
  return {"id":d.id,"filename":d.filename,"characters":len(d.content),"chunks":len(rows),"retrieval":embedding_status}
+class DocumentShareCreate(BaseModel):
+ recipient_user_id:int=Field(gt=0)
+ permission:str=Field(default="viewer",pattern="^viewer$")
+
 @app.post("/api/v1/documents/{did}/shares",status_code=201)
 def share_document(did:int,x:DocumentShareCreate,u:User=Depends(current),s:Session=Depends(db)):
  doc=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
@@ -1632,9 +1636,6 @@ class ResumeAIAnalyzeIn(BaseModel):
  focus:str=Field(default="Provide a complete evidence-based resume analysis.",max_length=1000)
 class SettingsUpdate(BaseModel):
  preferences:dict
-class DocumentShareCreate(BaseModel):
- recipient_user_id:int=Field(gt=0)
- permission:str=Field(default="viewer",pattern="^viewer$")
 class SessionShareCreate(BaseModel):
  expires_hours:int=Field(default=168,ge=1,le=720)
 class TeamCreate(BaseModel):
