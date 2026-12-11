@@ -36,5 +36,5 @@ def test_auth_role_preflight_is_read_only():
         node.value for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     ]
-    ddl = re.compile(r"^(CREATE|ALTER|GRANT|REVOKE|DROP)\\s+(ROLE|TABLE|SCHEMA|DATABASE)\\b", re.I)
+    ddl = re.compile(r"^(CREATE|ALTER|GRANT|REVOKE|DROP)\s+(ROLE|TABLE|SCHEMA|DATABASE)\b", re.I)
     assert not any(ddl.search(value.strip()) for value in sql_and_messages)
