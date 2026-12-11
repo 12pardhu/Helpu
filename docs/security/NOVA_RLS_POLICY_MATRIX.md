@@ -114,3 +114,11 @@ The authenticated tenant context is now bound at these safe points:
 These changes do **not** solve pre-authentication access. Registration's duplicate-email lookup, login's initial user/password lookup, refresh/logout's initial refresh-token lookup, and email-verification/reset token discovery still occur before a trusted principal is established. They must remain on a narrowly scoped authentication database path/role until a dedicated role and grant design is implemented. Do not claim that `users`, `refresh_tokens`, `account_tokens`, or email-status tables are protected by the end-user RLS context merely because later statements in the same request are bound.
 
 Regression coverage is in `tests/test_auth_context_binding.py`; it asserts ordering in the registration, login, refresh and logout handlers. These are source-structure tests, not a substitute for PostgreSQL tests executed with separate authentication and runtime roles.
+
+## Dedicated pre-authentication role preflight
+
+A read-only checker, `scripts/postgres_auth_role_preflight.py`, now evaluates a proposed `NOVA_AUTH_RUNTIME_ROLE` separately from `NOVA_MIGRATION_ROLE`. It rejects superuser/BYPASSRLS, migration-role membership, ownership of public relations, missing database/schema access, missing required authentication-table privileges, missing token-sequence usage, and table-wide UPDATE on `users`. The intended user updates are column-scoped to `password` and `token_version`.
+
+PostgreSQL CI creates a disposable role and narrowly grants the expected privileges before running this checker. This verifies PostgreSQL grant semantics and the preflight's fail-closed checks only. **The FastAPI application still uses the single `DATABASE_URL` / `SessionDB` connection; no separate authentication engine or role is wired into request handling yet.** Do not point production at this role or claim pre-auth isolation until a separate auth-session dependency is implemented and integration-tested for login, registration, refresh/logout, verification, and password reset. Registration provisioning and other account-owned writes still need an explicit service boundary.
+
+The checker is read-only and does not create roles, grant privileges, alter schema, or enable RLS. The CI role fixture exists only in its disposable PostgreSQL service.
