@@ -36,6 +36,7 @@ def main() -> int:
     password = "Initial-Probe-Password-2026!"
     new_password = "Rotated-Probe-Password-2026!"
     user_id = None
+    member_user_id = None
     checks = []
 
     try:
@@ -154,6 +155,73 @@ def main() -> int:
         assert me.status_code == 200, f"verified account access status={me.status_code}"
         checks.append("email verification, owner binding, replay rejection, and access restoration")
 
+        # Exercise real tenant membership lifecycle through authenticated APIs.
+        member_email = f"nova-http-member-{secrets.token_hex(8)}@example.invalid"
+        with api.SessionDB() as primary:
+            primary_user = primary.get(api.User, user_id)
+            primary_status = primary.scalar(
+                api.select(api.EmailStatus).where(api.EmailStatus.user_id == user_id)
+            )
+            primary_status.verified = 1
+            organization = api.Organization(
+                name="NOVA HTTP Tenant Probe",
+                slug=f"nova-http-tenant-{secrets.token_hex(5)}",
+                created_by_user_id=user_id,
+                status="active",
+            )
+            primary.add(organization)
+            primary.flush()
+            workspace = api.Workspace(
+                organization_id=organization.id,
+                name="Security Integration",
+                slug="security-integration",
+                kind="team",
+                created_by_user_id=user_id,
+                status="active",
+            )
+            primary.add(workspace)
+            primary.flush()
+            primary.add(api.OrganizationMembership(
+                organization_id=organization.id, user_id=user_id, role="owner", status="active"
+            ))
+            primary.add(api.WorkspaceMembership(
+                workspace_id=workspace.id, user_id=user_id, role="owner", status="active"
+            ))
+            member = api.User(
+                email=member_email, name="NOVA HTTP Member Probe",
+                password=api.hashpw("Member-Probe-Password-2026!"),
+            )
+            primary.add(member)
+            primary.flush()
+            member_user_id = member.id
+            primary.add(api.EmailStatus(user_id=member_user_id, verified=1))
+            primary.add(api.UserPlan(user_id=member_user_id, plan="free", status="active"))
+            primary.add(api.OrganizationMembership(
+                organization_id=organization.id, user_id=member_user_id, role="member", status="active"
+            ))
+            primary.add(api.WorkspaceMembership(
+                workspace_id=workspace.id, user_id=member_user_id, role="member", status="active"
+            ))
+            primary.commit()
+            workspace_id = workspace.id
+
+        owner_headers = {"Authorization": f"Bearer {new_access}"}
+        member_headers = {"Authorization": f"Bearer {api.token(member)}"}
+        member_workspaces = client.get("/api/v1/workspaces", headers=member_headers)
+        assert member_workspaces.status_code == 200, f"member workspace list status={member_workspaces.status_code}"
+        assert any(item["id"] == workspace_id for item in member_workspaces.json()), "active member cannot see workspace"
+        suspended = client.delete(
+            f"/api/v1/workspaces/{workspace_id}/members/{member_user_id}",
+            headers=owner_headers,
+        )
+        assert suspended.status_code == 204, f"member suspension status={suspended.status_code}: {suspended.text}"
+        after_suspension = client.get("/api/v1/workspaces", headers=member_headers)
+        assert after_suspension.status_code == 200, f"suspended member workspace list status={after_suspension.status_code}"
+        assert all(item["id"] != workspace_id for item in after_suspension.json()), "suspended member retained workspace visibility"
+        member_organizations = client.get("/api/v1/organizations", headers=member_headers)
+        assert member_organizations.status_code == 200 and member_organizations.json() == [], "suspended member retained organization visibility"
+        checks.append("tenant membership suspension immediately removes workspace and organization visibility")
+
         print("PASS: PostgreSQL two-role HTTP authentication integration")
         for check in checks:
             print(f"- {check}")
@@ -162,9 +230,12 @@ def main() -> int:
         print(f"FAIL: PostgreSQL HTTP authentication integration: {exc}")
         raise
     finally:
-        if user_id is not None:
+        if user_id is not None or member_user_id is not None:
             with api.SessionDB() as primary:
-                primary.query(api.User).filter(api.User.id == user_id).delete(synchronize_session=False)
+                if member_user_id is not None:
+                    primary.query(api.User).filter(api.User.id == member_user_id).delete(synchronize_session=False)
+                if user_id is not None:
+                    primary.query(api.User).filter(api.User.id == user_id).delete(synchronize_session=False)
                 primary.commit()
         api.auth_engine.dispose()
         api.engine.dispose()
