@@ -200,7 +200,7 @@ export default function App() {
       if(data.verification_required){setStatus(data.message);return}
       accessToken=data.access_token;refreshToken=data.refresh_token||"";
       localStorage.setItem("helpu_token",accessToken);localStorage.setItem("helpu_refresh",refreshToken);
-      await loadCore();setStatus("Welcome to HELPU.");
+      await loadCore();setStatus("Welcome to NOVA.");
     } catch(e:any){setError(e.message)} finally{setBusy(false)}
   }
   async function forgotPassword() {
@@ -531,7 +531,7 @@ export default function App() {
           if(item.type==="ready") {
             media.start(2500);
             setRecording(true);
-            setStatus("Live transcription is active. HELPU is listening only while capture is on.");
+            setStatus("Live transcription is active. NOVA is listening only while capture is on.");
           } else if(item.type==="transcript"&&item.text) {
             liveTranscript.current=[...liveTranscript.current,item.text].slice(-12);
             setPrompt(current=>[current,item.text].filter(Boolean).join("\n"));
@@ -562,7 +562,7 @@ export default function App() {
           } else if(item.type==="error") {
             setError(item.message||"Live transcription failed.");
           }
-        } catch { setError("HELPU received an unreadable transcription event."); }
+        } catch { setError("NOVA received an unreadable transcription event."); }
       };
       socket.onerror=()=>setError("Live transcription connection failed. Check the speech provider configuration.");
       socket.onclose=()=>{
@@ -635,7 +635,7 @@ export default function App() {
       screenStreamRef.current=active;
       track.addEventListener("ended",()=>{if(screenStreamRef.current===active)void stopContinuousScreen();},{once:true});
       setContinuousScreen(true);
-      setStatus("Continuous screen understanding is ON. HELPU sends a reduced screenshot every 8 seconds while this visible session is active.");
+      setStatus("Continuous screen understanding is ON. NOVA sends a reduced screenshot every 8 seconds while this visible session is active.");
       const captureFrame=async()=>{
         if(screenFrameBusy.current||screenStreamRef.current!==active||video.readyState<2)return;
         screenFrameBusy.current=true;
@@ -684,7 +684,7 @@ export default function App() {
     try{await api("/auth/change-password",{method:"POST",body:JSON.stringify({current_password:current,new_password:next})});setStatus("Password changed. Please sign in again.");await logout()}catch(e:any){setError(e.message)}
   }
   async function deleteAccount() {
-    const p=window.prompt("Enter your password to permanently delete your HELPU account.");if(!p||!confirm("Permanently delete your account and stored content?"))return;
+    const p=window.prompt("Enter your password to permanently delete your NOVA account.");if(!p||!confirm("Permanently delete your account and stored content?"))return;
     try{await api("/auth/me",{method:"DELETE",body:JSON.stringify({password:p})});await logout()}catch(e:any){setError(e.message)}
   }
   async function updatePlan(id:number) {
@@ -697,7 +697,7 @@ export default function App() {
   if(!user) return <div className="auth-screen">
     <div className="auth-card">
       <div className="brand-mark"><BrainCircuit size={25}/></div>
-      <div className="eyebrow">YOUR AI WORK COPILOT</div><h1>HELPU</h1>
+      <div className="eyebrow">YOUR AI WORK COPILOT</div><h1>NOVA</h1>
       <p className="muted">One intelligent workspace for interviews, meetings and technical work.</p>
       <div className="auth-fields">
         {register&&<input value={fullName} onChange={e=>setFullName(e.target.value)} placeholder="Full name"/>}
@@ -705,7 +705,7 @@ export default function App() {
         <input value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="Password (10+ characters)" onKeyDown={e=>e.key==="Enter"&&authenticate()}/>
         <button className="primary full" disabled={busy||!email||!password||(register&&!fullName)} onClick={authenticate}>{busy?"Please wait…":register?"Create account":"Sign in"}</button>
       </div>
-      <div className="auth-actions"><button onClick={()=>{setShowAuth(false);setRegister(false)}}>Back to HELPU home</button><button onClick={()=>setRegister(!register)}>{register?"Already have an account? Sign in":"Create an account"}</button><button onClick={forgotPassword}>Forgot password?</button><button onClick={resendVerification}>Resend verification</button></div>
+      <div className="auth-actions"><button onClick={()=>{setShowAuth(false);setRegister(false)}}>Back to NOVA home</button><button onClick={()=>setRegister(!register)}>{register?"Already have an account? Sign in":"Create an account"}</button><button onClick={forgotPassword}>Forgot password?</button><button onClick={resendVerification}>Resend verification</button></div>
       {error&&<div className="alert error">{error}</div>}{status&&<div className="alert success">{status}</div>}
       <div className="auth-foot">Free beta · No payment details required</div>
     </div>
@@ -721,18 +721,18 @@ export default function App() {
 
   return <div className="shell">
     <aside className="sidebar">
-      <div className="brand"><div className="brand-mark"><BrainCircuit size={22}/></div><div><b>HELPU</b><small>AI WORK COPILOT</small></div></div>
+      <div className="brand"><div className="brand-mark"><BrainCircuit size={22}/></div><div><b>NOVA</b><small>AI WORK COPILOT</small></div></div>
       <div className="workspace-label">WORKSPACE</div>
       <nav>{nav.map(n=><button key={n.id} className={tab===n.id?"active":""} onClick={()=>setTab(n.id)}><n.icon size={17}/>{navLabel(n.label,prefs.language||"en")}</button>)}</nav>
       <div className="sidebar-bottom"><div className="user-mini"><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div><div><b>{user.full_name||user.email}</b><small>{user.plan?.toUpperCase()} PLAN</small></div></div><button className="logout" onClick={logout}><LogOut size={16}/> Sign out</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">HELPU WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
       {error&&<div className="alert error">{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
       {status&&<div className="alert success">{status}<button onClick={()=>setStatus("")}><X size={14}/></button></div>}
 
       {tab==="copilot"&&showSetup&&<section className="panel setup-panel">
-        <div className="setup-copy"><span className="eyebrow">YOUR FIRST 3 STEPS</span><h3>Make HELPU ready for your next interview</h3><p>Add your background and role details so answers can be grounded in your own experience.</p></div>
+        <div className="setup-copy"><span className="eyebrow">YOUR FIRST 3 STEPS</span><h3>Make NOVA ready for your next interview</h3><p>Add your background and role details so answers can be grounded in your own experience.</p></div>
         <div className="setup-steps">
           <button className={resumes.length?"setup-step complete":"setup-step"} onClick={()=>setTab("resumes")}><span className="setup-number">{resumes.length?<Check size={15}/>: "01"}</span><span><b>Add your resume</b><small>{resumes.length?"Resume added":"Upload your latest resume"}</small></span><span className="setup-action">{resumes.length?"Done":"Add"}</span></button>
           <button className={documents.length?"setup-step complete":"setup-step"} onClick={()=>setTab("knowledge")}><span className="setup-number">{documents.length?<Check size={15}/>: "02"}</span><span><b>Add job description or notes</b><small>{documents.length?"Knowledge added":"Upload a JD or preparation notes"}</small></span><span className="setup-action">{documents.length?"Done":"Add"}</span></button>
@@ -746,11 +746,11 @@ export default function App() {
           <div className="controls-row"><label>Knowledge collection<select value={activeCollectionId} onChange={e=>chooseCollection(e.target.value)}><option value="">No collection selected</option><option value="__unassigned__">Unassigned documents</option>{collections.map(group=><option key={group.id} value={group.id}>{group.name} ({group.document_count})</option>)}</select></label>
             <label>Mode<select value={mode} onChange={e=>setMode(e.target.value)}><option value="interview">Interview copilot</option><option value="meeting">Meeting copilot</option><option value="coding">Coding assistant</option><option value="document">Document assistant</option><option value="general">General assistant</option></select></label>
             <label>Delivery style<select value={style} onChange={e=>setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="star">STAR method</option><option value="detailed">Detailed</option><option value="step-by-step">Step by step</option><option value="technical">Technical deep dive</option></select></label>
-            <label>Custom assistant<select value={activeAssistant} onChange={e=>setActiveAssistant(e.target.value)}><option value="">Default HELPU</option>{(prefs.custom_assistants||[]).map((item:any)=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label>Custom assistant<select value={activeAssistant} onChange={e=>setActiveAssistant(e.target.value)}><option value="">Default NOVA</option>{(prefs.custom_assistants||[]).map((item:any)=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           </div>
-          {messages.length>0&&<div className="message-history">{messages.slice(-8).map((m,i)=><div key={i} className={"message "+m.role}><b>{m.role==="user"?"You":"HELPU"}</b><p>{m.content}</p></div>)}</div>}
+          {messages.length>0&&<div className="message-history">{messages.slice(-8).map((m,i)=><div key={i} className={"message "+m.role}><b>{m.role==="user"?"You":"NOVA"}</b><p>{m.content}</p></div>)}</div>}
           <div className="prompt-area interview-composer">
-            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={mode==="meeting"?"Paste or review the meeting transcript. HELPU will extract decisions, risks and trackable actions…":"Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"}/>
+            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={mode==="meeting"?"Paste or review the meeting transcript. NOVA will extract decisions, risks and trackable actions…":"Type the interviewer’s question here. NOVA will prepare one short, natural answer you can say aloud…"}/>
             <div className="prompt-tools">
               <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>{activeTeamId&&<><label className="live-auto-toggle"><input type="checkbox" checked={useTeamContext} onChange={e=>setUseTeamContext(e.target.checked)}/> Use team knowledge/session</label><label className="live-auto-toggle"><input type="checkbox" checked={useTeamCredits} onChange={e=>setUseTeamCredits(e.target.checked)}/> Use team audio credits</label></>}
               <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{continuousScreen?<button className="danger" onClick={stopContinuousScreen}><Monitor size={15}/> Stop screen</button>:<button className="secondary" onClick={startContinuousScreen} disabled={recording||screenBusy}><Monitor size={15}/> Continuous screen</button>}{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
@@ -798,7 +798,7 @@ export default function App() {
         <div className="controls-row"><label>Team workspace<select value={activeTeamId||""} onChange={e=>setActiveTeamId(e.target.value?Number(e.target.value):null)}><option value="">Select a team</option>{teams.map(team=><option key={team.id} value={team.id}>{team.name} · {team.role}</option>)}</select></label>{activeTeamId&&<><button className="secondary" onClick={inviteTeamMember}>Invite member</button><button className="secondary" onClick={shareTeamDocument}><Share2 size={14}/> Share document</button><button className="secondary" onClick={shareTeamSession}><Share2 size={14}/> Share session</button></>}</div>
         {activeTeamId?<>
           <div className="collection-grid"><div className="collection-card"><b>Shared documents</b><small>{teamDocuments.length} resources</small>{teamDocuments.map(doc=><div className="resource-row" key={doc.id}><span>{doc.filename} · ID {doc.id}</span><button className="text-btn danger-text" onClick={()=>unshareTeamDocument(doc.id)}>Unshare</button></div>)}</div><div className="collection-card"><b>Shared sessions</b><small>{teamSessions.length} sessions</small>{teamSessions.map(sess=><div className="quick-item" key={sess.id}><span><b>{sess.title}</b><small>{sess.session_type} · {sess.role} · #{sess.id}</small></span><div><button className="text-btn" onClick={()=>openTeamCollaboration(activeTeamId,sess.id)}>Collaborate</button>{sess.role==="editor"&&<><button className="text-btn" onClick={()=>useTeamSession(activeTeamId,sess.id)}>Use in Copilot</button><button className="text-btn danger-text" onClick={()=>unshareTeamSession(sess.id)}>Unshare</button></>}</div></div>)}</div></div>
-          {collabSession&&collabSession.team_id===activeTeamId&&<div className="panel assistant-manager"><div className="panel-head"><div><span className="eyebrow">LIVE COLLABORATION</span><h3>{collabSession.title}</h3></div><span className="plan-pill">{collabSession.role}</span></div><div className="message-history">{(collabSession.messages||[]).map((message:any)=><div className={"message "+message.role} key={"session-"+message.id}><b>{message.role==="assistant"?"HELPU":"Session history"}</b><p>{message.content}</p></div>)}{collabEvents.map((event:any)=><div className="message user" key={event.id||event.created_at}><b>Member {event.actor_user_id||"Activity"}</b>{event.payload?.prompt&&<p>Question: {event.payload.prompt}</p>}<p>{event.payload?.content||event.payload?.answer||event.type}</p></div>)}{!collabEvents.length&&!(collabSession.messages||[]).length&&<p className="muted">No collaboration messages yet.</p>}</div><div className="prompt-area"><textarea value={collabDraft} onChange={e=>setCollabDraft(e.target.value)} placeholder={collabSession.read_only?"This shared session is read-only.":"Write a message to the team…"} disabled={collabSession.read_only}/><button className="primary" onClick={sendCollaborationMessage} disabled={collabSession.read_only||!collabDraft.trim()}>Send to team</button></div></div>}
+          {collabSession&&collabSession.team_id===activeTeamId&&<div className="panel assistant-manager"><div className="panel-head"><div><span className="eyebrow">LIVE COLLABORATION</span><h3>{collabSession.title}</h3></div><span className="plan-pill">{collabSession.role}</span></div><div className="message-history">{(collabSession.messages||[]).map((message:any)=><div className={"message "+message.role} key={"session-"+message.id}><b>{message.role==="assistant"?"NOVA":"Session history"}</b><p>{message.content}</p></div>)}{collabEvents.map((event:any)=><div className="message user" key={event.id||event.created_at}><b>Member {event.actor_user_id||"Activity"}</b>{event.payload?.prompt&&<p>Question: {event.payload.prompt}</p>}<p>{event.payload?.content||event.payload?.answer||event.type}</p></div>)}{!collabEvents.length&&!(collabSession.messages||[]).length&&<p className="muted">No collaboration messages yet.</p>}</div><div className="prompt-area"><textarea value={collabDraft} onChange={e=>setCollabDraft(e.target.value)} placeholder={collabSession.read_only?"This shared session is read-only.":"Write a message to the team…"} disabled={collabSession.read_only}/><button className="primary" onClick={sendCollaborationMessage} disabled={collabSession.read_only||!collabDraft.trim()}>Send to team</button></div></div>}
         </>:<div className="empty-state"><Users size={30}/><b>No team selected</b><span>Create a team workspace to share documents and collaborate on sessions.</span></div>}
       </section>}
 
@@ -813,7 +813,7 @@ export default function App() {
       {tab==="plans"&&<section className="page-panel"><div className="panel current-plan"><span className="eyebrow">YOUR SUBSCRIPTION</span><h3>{subscription?.plan?.toUpperCase()||user.plan?.toUpperCase()} plan</h3><p>{subscription?.status||"active"} · {billingOverview?.checkout_enabled?"Stripe checkout configured":"Payment checkout not configured"}</p></div><div className="stats-grid"><div className="panel stat-card"><span>AI requests this month</span><b>{usageSummary?.ai_quota?.used_requests??usageSummary?.request_count??0} / {usageSummary?.ai_quota?.limit_requests??"—"}</b><small>{usageSummary?.ai_quota?.remaining_requests??"—"} remaining</small></div><div className="panel stat-card"><span>Audio trial minutes used</span><b>{Math.ceil((usageSummary?.audio_quota?.used_seconds||0)/60)} / {Math.floor((usageSummary?.audio_quota?.limit_seconds||0)/60)}</b><small>{Math.floor((usageSummary?.audio_quota?.remaining_seconds||0)/60)} trial minutes remaining</small></div><div className="panel stat-card"><span>Personal audio credits</span><b>{Math.floor((credits?.personal_credit_seconds||0)/60)} min</b><small>Purchased pay-as-you-go balance</small></div></div><div className="row-actions"><button className="primary" disabled={!billingOverview?.checkout_enabled} onClick={()=>purchaseCredits()}>Buy personal audio credits</button>{activeTeamId&&<button className="secondary" disabled={!billingOverview?.checkout_enabled||!["owner","admin"].includes(teams.find(t=>t.id===activeTeamId)?.role||"")} onClick={()=>purchaseCredits(activeTeamId)}>Buy team credits</button>}<button className="secondary" onClick={()=>loadTab("plans")}>Refresh usage</button></div><div className="plan-grid">{plans.map(p=><div className="panel plan-card" key={p.id}><span className="eyebrow">{p.status}</span><h3>{p.name}</h3><p>{p.id==="free"?"Includes a configurable monthly AI request allowance and audio trial.": "Higher usage allowances can be configured by the workspace owner."}</p>{(p.features||[]).map((f:string)=><div className="feature-line" key={f}><Check size={14}/>{f}</div>)}</div>)}</div>{!billingOverview?.checkout_enabled&&<p className="muted">Usage quotas are enforced. Paid checkout remains disabled until Stripe secret, credit price and webhook signing secret are configured.</p>}</section>}
 
       {tab==="admin"&&<section className="panel page-panel"><span className="eyebrow">ADMINISTRATION</span><h3>System overview</h3><div className="stats-grid"><div className="panel stat-card"><span>Users</span><b>{analytics?.users??"—"}</b></div><div className="panel stat-card"><span>Sessions</span><b>{analytics?.sessions??"—"}</b></div><div className="panel stat-card"><span>AI requests</span><b>{analytics?.ai_requests??"—"}</b></div></div><h3>User management</h3><div className="resource-list">{adminUsers.map(u=><div className="resource-row" key={u.id}><div className="resource-meta"><b>{u.full_name||u.email}</b><small>{u.email} · {u.status}</small></div><select id={"plan-"+u.id} defaultValue={u.plan}><option value="free">Free</option><option value="pro">Pro</option><option value="premium">Premium</option></select><button className="secondary" disabled={user.role!=="super_admin"} onClick={()=>updatePlan(u.id)}>Update</button></div>)}</div>{user.role!=="super_admin"&&<p className="muted">Only super administrators can change plan assignments.</p>}</section>}
-      <footer>HELPU beta · AI responses may be inaccurate. Verify important information before acting. <span className="shortcut-hint">Shortcuts: Ctrl/⌘ + Enter to send · Ctrl/⌘ + Shift + N for a new session</span></footer>
+      <footer>NOVA beta · AI responses may be inaccurate. Verify important information before acting. <span className="shortcut-hint">Shortcuts: Ctrl/⌘ + Enter to send · Ctrl/⌘ + Shift + N for a new session</span></footer>
     </main>
   </div>;
 }
