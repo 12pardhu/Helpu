@@ -393,10 +393,15 @@ def ensure_personal_workspace(user:User,s:Session)->Workspace:
  s.add(WorkspaceMembership(workspace_id=workspace.id,user_id=user.id,role="owner",status="active"))
  return workspace
 
-def resolve_workspace(user:User,s:Session,workspace_id:int|None=None)->Workspace:
- if workspace_id is None: return ensure_personal_workspace(user,s)
- row=s.scalar(select(Workspace).join(WorkspaceMembership,WorkspaceMembership.workspace_id==Workspace.id).join(OrganizationMembership,OrganizationMembership.organization_id==Workspace.organization_id).where(Workspace.id==workspace_id,Workspace.status=="active",WorkspaceMembership.user_id==user.id,WorkspaceMembership.status=="active",OrganizationMembership.user_id==user.id,OrganizationMembership.status=="active"))
- if not row: raise HTTPException(404,"Workspace not found")
+def resolve_workspace(user:User,s:Session,workspace_id:int|None=None,write:bool=False)->Workspace:
+ if workspace_id is None:
+  row=ensure_personal_workspace(user,s)
+  membership=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==row.id,WorkspaceMembership.user_id==user.id,WorkspaceMembership.status=="active"))
+ else:
+  row=s.scalar(select(Workspace).join(WorkspaceMembership,WorkspaceMembership.workspace_id==Workspace.id).join(OrganizationMembership,OrganizationMembership.organization_id==Workspace.organization_id).where(Workspace.id==workspace_id,Workspace.status=="active",WorkspaceMembership.user_id==user.id,WorkspaceMembership.status=="active",OrganizationMembership.user_id==user.id,OrganizationMembership.status=="active"))
+  membership=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==user.id,WorkspaceMembership.status=="active")) if row else None
+ if not row or not membership: raise HTTPException(404,"Workspace not found")
+ if write and membership.role=="viewer": raise HTTPException(403,"Viewer role cannot create or modify workspace content")
  return row
 
 def b64(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
@@ -751,7 +756,7 @@ def sessions(u:User=Depends(current),s:Session=Depends(db),q:str="",session_type
  return [sessionview(x) for x in s.scalars(query.order_by(CopilotSession.created.desc())).all()]
 @app.post("/api/v1/sessions",status_code=201)
 def new_session(x:NewSession,u:User=Depends(current),s:Session=Depends(db)):
- workspace=resolve_workspace(u,s,x.workspace_id); z=CopilotSession(user_id=u.id,workspace_id=workspace.id,title=x.title,kind=x.session_type); s.add(z); s.commit(); s.refresh(z); return sessionview(z)
+ workspace=resolve_workspace(u,s,x.workspace_id,write=True); z=CopilotSession(user_id=u.id,workspace_id=workspace.id,title=x.title,kind=x.session_type); s.add(z); s.commit(); s.refresh(z); return sessionview(z)
 @app.get("/api/v1/sessions/{sid}")
 def get_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
  z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
@@ -772,7 +777,7 @@ def create_collection(payload:dict,u:User=Depends(current),s:Session=Depends(db)
  if not name or len(name)>100: raise HTTPException(422,"Collection name must contain 1–100 characters.")
  if len(description)>300: raise HTTPException(422,"Description must be 300 characters or fewer.")
  if s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.user_id==u.id,func.lower(KnowledgeCollection.name)==name.lower())): raise HTTPException(409,"A collection with this name already exists.")
- workspace=resolve_workspace(u,s,int(payload["workspace_id"]) if payload.get("workspace_id") else None); row=KnowledgeCollection(user_id=u.id,workspace_id=workspace.id,name=name,description=description); s.add(row); s.commit(); s.refresh(row)
+ workspace=resolve_workspace(u,s,int(payload["workspace_id"]) if payload.get("workspace_id") else None,write=True); row=KnowledgeCollection(user_id=u.id,workspace_id=workspace.id,name=name,description=description); s.add(row); s.commit(); s.refresh(row)
  return {"id":row.id,"name":row.name,"description":row.description,"document_count":0,"created_at":row.created.isoformat()}
 @app.get("/api/v1/collections")
 def list_collections(workspace_id:int|None=None,u:User=Depends(current),s:Session=Depends(db)):
@@ -806,7 +811,7 @@ def delete_collection(cid:int,u:User=Depends(current),s:Session=Depends(db)):
 
 @app.post("/api/v1/documents",status_code=201)
 async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),workspace_id:int|None=Form(None),u:User=Depends(current),s:Session=Depends(db)):
- workspace=resolve_workspace(u,s,workspace_id)
+ workspace=resolve_workspace(u,s,workspace_id,write=True)
  if collection_id is not None and not s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==collection_id,KnowledgeCollection.user_id==u.id,KnowledgeCollection.workspace_id==workspace.id)): raise HTTPException(404,"Collection not found")
  raw=await file.read()
  if not raw or len(raw)>15*1024*1024: raise HTTPException(413,"File is empty or exceeds 15 MB")
@@ -1511,7 +1516,7 @@ async def create_resume(file:UploadFile=File(...),workspace_id:int|None=Form(Non
  else: raise HTTPException(415,"Upload PDF, DOCX or TXT")
  if not content.strip(): raise HTTPException(422,"No readable text found in resume")
  extracted=extract_resume_fields(content)
- workspace=resolve_workspace(u,s,workspace_id); obj=Resume(user_id=u.id,workspace_id=workspace.id,filename=name[:255],content=content[:500000],extracted=json.dumps(extracted))
+ workspace=resolve_workspace(u,s,workspace_id,write=True); obj=Resume(user_id=u.id,workspace_id=workspace.id,filename=name[:255],content=content[:500000],extracted=json.dumps(extracted))
  s.add(obj); s.commit(); s.refresh(obj)
  return {"id":obj.id,"filename":obj.filename,"extracted":extracted,"created_at":obj.created.isoformat()}
 @app.post("/api/v1/resumes/{rid}/analyze")
