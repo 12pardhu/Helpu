@@ -481,3 +481,13 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - The latest disposable PostgreSQL run passed the schema upgrade, RLS context helper, synthetic restricted-role policy probe, refresh/token lock probes, auth-role preflight, and dedicated auth-role integration steps. The FastAPI HTTP lifecycle suite reached its final cleanup and failed because its temporary workspace still referenced the fixture owner through the intentional restrictive `workspaces.created_by_user_id` foreign key.
 - Corrected teardown to delete the temporary workspace membership and workspace, then organization membership and organization, before deleting the disposable member and owner accounts. The fixture now records organization/workspace IDs immediately after creation so partial setup can also be cleaned safely.
 - This preserves restrictive tenant foreign keys and improves test isolation; no production data, permissions, schema, secrets, or deployment settings were changed. A fresh CI run is required before treating the fix as verified.
+
+
+## Tenant lifecycle and resource-share HTTP integration expansion (2026-12-11)
+
+- Expanded the disposable PostgreSQL FastAPI integration suite beyond membership listing and suspension. It now creates a real workspace document, grants a viewer share, verifies recipient listing and read-only retrieval, revokes the share, and asserts the document disappears from the shared list and direct shared-read endpoint immediately.
+- Added organization-member suspension/reactivation coverage and verifies that organization suspension removes workspace visibility before reactivation restores it.
+- Added viewer-role authorization checks: viewer can read workspace sessions but receives HTTP 403 when attempting to create a workspace session.
+- Added a post-suspension resource read check to ensure a suspended member cannot continue querying the workspace through the sessions API.
+- Corrected fixture teardown order so the disposable workspace and organization are removed before their creator user, preserving the restrictive creator foreign key.
+- These are disposable PostgreSQL/HTTP integration checks. Their results remain pending until the workflow for the final commit completes. No application-table RLS policies have been enabled, and no production data, grants, secrets, or hosting configuration have been changed.
