@@ -296,3 +296,10 @@ This batch does not activate RLS or change production database policy. The conte
 - Added scripts/postgres_rls_role_preflight.py, a read-only staging check for the configured runtime role, superuser/BYPASSRLS attributes, table ownership, RLS enablement, and policy presence on the four primary resource tables.
 - The gate intentionally fails until a separately reviewed policy migration and restricted runtime role are configured.
 - No RLS policies, database roles, production settings, or production data were changed.
+
+
+## RLS policy matrix and coverage guard (2026-12-11)
+
+- Added docs/security/NOVA_RLS_POLICY_MATRIX.md covering all 36 SQLAlchemy model tables, intended owner/recipient/team/workspace/service access paths, child-resource inheritance, and rollout requirements.
+- Added scripts/check_rls_policy_matrix.py and tests/test_rls_policy_matrix.py. The guard parses SQLAlchemy model declarations and fails if a table is missing from or stale in the security matrix.
+- This is an inventory/documentation guard only. It does not install or validate PostgreSQL RLS policies. RLS remains disabled pending policy SQL, restricted-role integration tests, and staging validation.
