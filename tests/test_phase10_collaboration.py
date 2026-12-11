@@ -137,3 +137,40 @@ def test_transcription_websocket_rejects_revoked_token_version():
             message = websocket.receive_json()
             assert message["type"] == "error"
             assert message["message"] == "Authentication failed"
+
+
+def test_organization_workspace_membership_and_resource_scope():
+    from helpu import SessionDB, CopilotSession
+
+    owner, _ = auth()
+    member, member_email = auth()
+    outsider, _ = auth()
+
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA QA Organization"}))
+    assert created.status_code == 201
+    organization_id = created.json()["id"]
+    workspace = created.json()["default_workspace"]
+    workspace_id = workspace["id"]
+
+    owner_workspaces = asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={organization_id}", headers=owner))
+    assert owner_workspaces.status_code == 200
+    assert any(row["id"] == workspace_id for row in owner_workspaces.json())
+
+    added = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"}))
+    assert added.status_code == 201
+    member_workspaces = asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={organization_id}", headers=member))
+    assert member_workspaces.status_code == 200
+    assert any(row["id"] == workspace_id for row in member_workspaces.json())
+
+    created_session = asyncio.run(req("POST", "/api/v1/sessions", headers=member, json={"title": "Workspace scoped session", "session_type": "general", "workspace_id": workspace_id}))
+    assert created_session.status_code == 201
+    with SessionDB() as session:
+        stored = session.get(CopilotSession, created_session.json()["id"])
+        assert stored is not None and stored.workspace_id == workspace_id
+
+    denied = asyncio.run(req("POST", "/api/v1/sessions", headers=outsider, json={"title": "Should be denied", "session_type": "general", "workspace_id": workspace_id}))
+    assert denied.status_code == 404
+
+    outsider_list = asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={organization_id}", headers=outsider))
+    assert outsider_list.status_code == 200
+    assert all(row["id"] != workspace_id for row in outsider_list.json())
