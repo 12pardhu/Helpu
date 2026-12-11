@@ -91,7 +91,7 @@ def test_pre_auth_routes_use_dedicated_auth_database_dependency():
     for name in expected:
         fn = routes[name]
         dependency = next(
-            node.value for node in fn.args.defaults + fn.args.kw_defaults
+            node.args[0] for node in fn.args.defaults + fn.args.kw_defaults
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and node.func.id == "Depends"
@@ -116,3 +116,18 @@ def test_registration_and_authenticated_user_dependency_stay_on_primary_database
             and node.args[0].id == "db"
             for node in ast.walk(fn)
         ), name
+
+
+def test_auth_login_and_refresh_load_plan_view_only_after_principal_validation():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    login = ast.unparse(functions["login"])
+    refresh = ast.unparse(functions["refresh_auth"])
+    assert login.index("checkpw") < login.index("load_user_plan_view")
+    assert refresh.index("row.user_id") < refresh.index("load_user_plan_view")
+    assert "ensure_user_plan" not in login
+    assert "ensure_user_plan" not in refresh
