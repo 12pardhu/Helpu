@@ -69,3 +69,35 @@ Status: staged foundation. Migration `0018_rls_context_helpers` installs invoker
 ## Rollout gate
 
 RLS remains **not enabled**. Do not create a partial policy migration. First reconcile this matrix with all SQL queries and service entry points, then implement policies in a staging-only migration with rollback, and run the restricted-role integration suite against PostgreSQL. The existing read-only tools `scripts/postgres_rls_inventory.py` and `scripts/postgres_rls_role_preflight.py` are necessary checks, not a certification.
+
+
+## Pre-authentication and service-entry-point inventory
+
+The following endpoints execute database work before an authenticated end-user context exists. They must not be covered by a broad end-user policy, and they must not receive a caller-selected `app.user_id` or `app.workspace_id`.
+
+| Entry point | Current database access | Required least-privilege design before RLS |
+|---|---|---|
+| `POST /api/v1/auth/register` | Checks email uniqueness; inserts user, email status and free plan; bootstraps personal organization/workspace and memberships; may issue verification token; may issue refresh token | Narrow registration operation with validated inputs and only the required bootstrap writes; no general table-wide service bypass |
+| `POST /api/v1/auth/login` | Looks up user by normalized email; verifies password hash; reads/creates plan; inserts refresh token | Email-scoped credential lookup and narrow plan/refresh-token operations; avoid unrestricted user enumeration or broad user-table access |
+| `POST /api/v1/auth/refresh` | Looks up refresh-token hash; reads user and plan; revokes old token; inserts replacement token | Hash-only token lookup, expiry/revocation checks, and narrowly scoped token rotation |
+| `POST /api/v1/auth/logout` | Looks up refresh-token hash and revokes it | Hash-scoped revocation only |
+| `POST /api/v1/auth/request-password-reset` | Looks up user by email; creates reset token when account exists | Email-scoped lookup and reset-token issuance with generic response preserved |
+| `POST /api/v1/auth/reset-password` | Looks up user by email and reset-token hash; updates password; consumes reset token and invalidates other reset tokens/refresh tokens | Token-bound account resolution and atomic password/token update; no arbitrary user update |
+| `POST /api/v1/auth/request-verification` | Looks up user by email; creates verification token | Email-scoped lookup and verification-token issuance with generic response preserved |
+| `POST /api/v1/auth/verify-email` and `GET /api/v1/auth/verify-email` | Looks up user by email and verification-token hash; consumes token; updates email status | Token-bound account resolution and one-time verification-state transition |
+| `POST /api/v1/webhooks/stripe` | Currently rejects while payments are disabled; if enabled, processes trusted provider events | Dedicated webhook identity and narrow payment-event/plan/ledger permissions; never share the end-user role |
+| WebSocket authentication | Validates JWT signature/expiry, sets user context, then loads user and related authorization rows | Keep identity context set before protected reads; workspace context only after membership resolution |
+| CLI, migration, worker and maintenance scripts | Must be inventoried individually before RLS | Separate roles by purpose; migrations use owner role only during controlled migration, workers receive explicit table/operation grants |
+
+### Important boundary
+
+NOVA currently uses a shared SQLAlchemy engine/session factory for API work. A PostgreSQL RLS policy that depends on an end-user context cannot safely be applied indiscriminately to pre-authentication endpoints: login and account recovery must resolve an account from a supplied email or a one-time token before the application can establish that account's identity. Do not solve this by trusting a raw user ID or workspace ID supplied by the caller.
+
+A future implementation should separate the pre-authentication operations from the ordinary end-user session path, preferably through narrowly scoped database functions or a dedicated non-owner database role with explicit table/column/operation grants and tightly constrained predicates. The registration bootstrap path needs particular care because it creates the initial tenant rows. This inventory is a design gate, not an implemented role or policy change.
+
+### Current release gate
+
+- No pre-authentication RLS policies are installed.
+- No dedicated authentication, webhook, worker or migration roles have been provisioned.
+- The Stripe webhook remains disabled by the existing feature gate.
+- Do not enable RLS until the selected design has integration tests for account enumeration resistance, password reset, token replay/expiry, refresh rotation, registration bootstrap, and privilege boundaries.
