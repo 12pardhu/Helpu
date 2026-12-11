@@ -117,3 +117,23 @@ def test_team_audit_log_records_sharing_and_is_admin_only():
     assert owner_log.status_code == 200
     assert any(row["action"] == "document.shared" and row["resource_id"] == str(document_id) for row in owner_log.json())
     assert member_log.status_code == 403
+
+
+def test_transcription_websocket_rejects_revoked_token_version():
+    from fastapi.testclient import TestClient
+    from helpu import SessionDB, User
+
+    headers, email = auth()
+    raw_token = headers["Authorization"].split(" ", 1)[1]
+    with SessionDB() as session:
+        user = session.query(User).filter(User.email == email).first()
+        assert user is not None
+        user.token_version = int(user.token_version or 0) + 1
+        session.commit()
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/v1/ws/transcription") as websocket:
+            websocket.send_json({"token": raw_token})
+            message = websocket.receive_json()
+            assert message["type"] == "error"
+            assert message["message"] == "Authentication failed"
