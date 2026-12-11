@@ -260,6 +260,17 @@ class SessionShare(Base):
  revoked:Mapped[bool]=mapped_column(Integer,default=0)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
+class DocumentShare(Base):
+ __tablename__="document_shares"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ document_id:Mapped[int]=mapped_column(ForeignKey("documents.id",ondelete="CASCADE"),index=True)
+ owner_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ recipient_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ permission:Mapped[str]=mapped_column(String(20),default="viewer")
+ revoked_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+ __table_args__=(UniqueConstraint("document_id","recipient_user_id",name="uq_document_share_recipient"),)
+
 class Team(Base):
  __tablename__="teams"
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
@@ -913,6 +924,52 @@ async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),wor
   s.rollback()
   embedding_status="lexical_only"
  return {"id":d.id,"filename":d.filename,"characters":len(d.content),"chunks":len(rows),"retrieval":embedding_status}
+@app.post("/api/v1/documents/{did}/shares",status_code=201)
+def share_document(did:int,x:DocumentShareCreate,u:User=Depends(current),s:Session=Depends(db)):
+ doc=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
+ if not doc: raise HTTPException(404,"Document not found")
+ if doc.workspace_id is None: raise HTTPException(409,"Only workspace documents can be shared with members")
+ resolve_workspace(u,s,doc.workspace_id,write=True)
+ recipient=s.scalar(select(User).join(WorkspaceMembership,WorkspaceMembership.user_id==User.id).join(OrganizationMembership,OrganizationMembership.user_id==User.id).join(Workspace,Workspace.id==WorkspaceMembership.workspace_id).where(User.id==x.recipient_user_id,Workspace.id==doc.workspace_id,Workspace.status=="active",WorkspaceMembership.status=="active",OrganizationMembership.organization_id==Workspace.organization_id,OrganizationMembership.status=="active"))
+ if not recipient: raise HTTPException(404,"Active workspace member not found")
+ if recipient.id==u.id: raise HTTPException(422,"A document cannot be shared with its owner")
+ row=s.scalar(select(DocumentShare).where(DocumentShare.document_id==did,DocumentShare.recipient_user_id==recipient.id))
+ if row:
+  if row.revoked_at is None: raise HTTPException(409,"Document is already shared with this member")
+  row.permission=x.permission;row.revoked_at=None
+ else:
+  row=DocumentShare(document_id=did,owner_user_id=u.id,recipient_user_id=recipient.id,permission=x.permission);s.add(row)
+ record_workspace_audit(s,doc.workspace_id,u.id,recipient.id,"document.shared",{"document_id":did,"permission":x.permission});s.commit();s.refresh(row)
+ return {"id":row.id,"document_id":did,"recipient_user_id":recipient.id,"permission":row.permission,"status":"active"}
+
+@app.get("/api/v1/documents/{did}/shares")
+def list_document_shares(did:int,u:User=Depends(current),s:Session=Depends(db)):
+ doc=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
+ if not doc: raise HTTPException(404,"Document not found")
+ rows=s.scalars(select(DocumentShare).where(DocumentShare.document_id==did,DocumentShare.owner_user_id==u.id,DocumentShare.revoked_at.is_(None))).all()
+ return [{"id":r.id,"recipient_user_id":r.recipient_user_id,"permission":r.permission,"created_at":r.created.isoformat()} for r in rows]
+
+@app.delete("/api/v1/documents/{did}/shares/{share_id}",status_code=204)
+def revoke_document_share(did:int,share_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ doc=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
+ if not doc: raise HTTPException(404,"Document not found")
+ row=s.scalar(select(DocumentShare).where(DocumentShare.id==share_id,DocumentShare.document_id==did,DocumentShare.owner_user_id==u.id,DocumentShare.revoked_at.is_(None)))
+ if not row: raise HTTPException(404,"Active document share not found")
+ row.revoked_at=datetime.now(timezone.utc)
+ record_workspace_audit(s,doc.workspace_id,u.id,row.recipient_user_id,"document.share_revoked",{"document_id":did,"share_id":share_id});s.commit()
+
+@app.get("/api/v1/shared/documents")
+def list_shared_documents(u:User=Depends(current),s:Session=Depends(db)):
+ rows=s.execute(select(Document,DocumentShare).join(DocumentShare,DocumentShare.document_id==Document.id).join(Workspace,Workspace.id==Document.workspace_id).join(WorkspaceMembership,and_(WorkspaceMembership.workspace_id==Workspace.id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active")).join(OrganizationMembership,and_(OrganizationMembership.organization_id==Workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active")).where(DocumentShare.recipient_user_id==u.id,DocumentShare.revoked_at.is_(None),Workspace.status=="active")).all()
+ return [{"id":d.id,"filename":d.filename,"workspace_id":d.workspace_id,"permission":share.permission,"shared_at":share.created.isoformat()} for d,share in rows]
+
+@app.get("/api/v1/shared/documents/{did}")
+def read_shared_document(did:int,u:User=Depends(current),s:Session=Depends(db)):
+ row=s.execute(select(Document,DocumentShare).join(DocumentShare,DocumentShare.document_id==Document.id).join(Workspace,Workspace.id==Document.workspace_id).join(WorkspaceMembership,and_(WorkspaceMembership.workspace_id==Workspace.id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active")).join(OrganizationMembership,and_(OrganizationMembership.organization_id==Workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active")).where(Document.id==did,DocumentShare.recipient_user_id==u.id,DocumentShare.revoked_at.is_(None),Workspace.status=="active")).first()
+ if not row: raise HTTPException(404,"Shared document not found")
+ doc,share=row
+ return {"id":doc.id,"filename":doc.filename,"content":doc.content,"workspace_id":doc.workspace_id,"permission":share.permission,"read_only":True}
+
 @app.get("/api/v1/documents")
 def documents(workspace_id:int|None=None,u:User=Depends(current),s:Session=Depends(db)):
  query=select(Document).where(Document.user_id==u.id)
@@ -1548,6 +1605,9 @@ class ResumeAIAnalyzeIn(BaseModel):
  focus:str=Field(default="Provide a complete evidence-based resume analysis.",max_length=1000)
 class SettingsUpdate(BaseModel):
  preferences:dict
+class DocumentShareCreate(BaseModel):
+ recipient_user_id:int=Field(gt=0)
+ permission:str=Field(default="viewer",pattern="^viewer$")
 class SessionShareCreate(BaseModel):
  expires_hours:int=Field(default=168,ge=1,le=720)
 class TeamCreate(BaseModel):
