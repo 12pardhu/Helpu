@@ -195,3 +195,33 @@ def test_personal_workspace_is_created_and_workspace_membership_is_enforced():
     assert owner_workspaces.status_code == 200 and len(owner_workspaces.json()) >= 1
     assert outsider_workspaces.status_code == 200
     assert all(row["id"] != owner_workspaces.json()[0]["id"] for row in outsider_workspaces.json())
+
+
+def test_workspace_readding_member_reactivates_organization_membership_and_routes_are_unique():
+    from helpu import SessionDB, OrganizationMembership
+
+    owner, _ = auth()
+    member, member_email = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Reactivation QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+    organization_id = created.json()["id"]
+
+    first_add = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"}))
+    assert first_add.status_code == 201
+    with SessionDB() as session:
+        membership = session.query(OrganizationMembership).filter_by(organization_id=organization_id).first()
+        assert membership is not None
+        membership.status = "suspended"
+        session.commit()
+
+    assert asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={organization_id}", headers=member)).json() == []
+    readded = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "viewer"}))
+    assert readded.status_code == 201
+    visible = asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={organization_id}", headers=member))
+    assert visible.status_code == 200 and any(row["id"] == workspace_id for row in visible.json())
+
+    route_paths = [route.path for route in app.routes if hasattr(route, "path")]
+    assert route_paths.count("/api/v1/organizations") == 1
+    assert route_paths.count("/api/v1/workspaces") == 1
+    assert route_paths.count("/api/v1/workspaces/{workspace_id}/members") == 1
+
