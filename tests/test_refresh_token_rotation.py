@@ -128,3 +128,48 @@ def test_account_token_issuance_is_not_mistaken_for_token_consumption():
         and node.func.attr == "with_for_update"
         for node in calls
     )
+
+def test_password_reset_resolves_user_from_locked_secret_not_submitted_email():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    reset = _function(tree, "reset_password")
+    calls = [node for node in ast.walk(reset) if isinstance(node, ast.Call)]
+    token_lookup = next(
+        node for node in calls
+        if isinstance(node.func, ast.Attribute)
+        and node.func.attr == "with_for_update"
+    )
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        for node in ast.walk(reset)
+    )
+    assert not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "select"
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "User"
+        for node in calls
+    )
+    assert token_lookup is not None
+
+
+def test_password_reset_invalidates_existing_sessions():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    reset = _function(tree, "reset_password")
+    source = ast.unparse(reset)
+    assert "user.token_version" in source
+    assert "select(RefreshToken)" in source
+    assert "refresh_row.revoked = 1" in source or "refresh_row.revoked=1" in source
+
+
+def test_verification_consumers_resolve_account_from_token_owner():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    for name in ("verify_email", "verify_email_link"):
+        function = _function(tree, name)
+        source = ast.unparse(function)
+        assert "select(User)" not in source
+        assert "s.get(User, row.user_id)" in source
+        assert "with_for_update" in source
