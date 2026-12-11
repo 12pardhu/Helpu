@@ -1027,6 +1027,9 @@ def delete_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
  insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==sid,MeetingInsight.user_id==u.id))
  if insight: s.delete(insight)
  s.delete(z); s.commit()
+def active_workspace_ids_query(user_id:int):
+ return select(Workspace.id).join(Organization,Organization.id==Workspace.organization_id).join(WorkspaceMembership,and_(WorkspaceMembership.workspace_id==Workspace.id,WorkspaceMembership.user_id==user_id,WorkspaceMembership.status=="active")).join(OrganizationMembership,and_(OrganizationMembership.organization_id==Organization.id,OrganizationMembership.user_id==user_id,OrganizationMembership.status=="active")).where(Workspace.status=="active",Organization.status=="active")
+
 @app.post("/api/v1/collections",status_code=201)
 def create_collection(payload:dict,u:User=Depends(current),s:Session=Depends(db)):
  name=str(payload.get("name","")).strip()
@@ -1038,7 +1041,7 @@ def create_collection(payload:dict,u:User=Depends(current),s:Session=Depends(db)
  return {"id":row.id,"name":row.name,"description":row.description,"document_count":0,"created_at":row.created.isoformat()}
 @app.get("/api/v1/collections")
 def list_collections(workspace_id:int|None=None,u:User=Depends(current),s:Session=Depends(db)):
- query=select(KnowledgeCollection).where(KnowledgeCollection.user_id==u.id)
+ query=select(KnowledgeCollection).where(KnowledgeCollection.user_id==u.id).where(KnowledgeCollection.workspace_id.is_(None) | KnowledgeCollection.workspace_id.in_(active_workspace_ids_query(u.id)))
  if workspace_id is not None: query=query.where(KnowledgeCollection.workspace_id==resolve_workspace(u,s,workspace_id).id)
  rows=s.scalars(query.order_by(KnowledgeCollection.name)).all()
  return [{"id":row.id,"name":row.name,"description":row.description,"document_count":s.scalar(select(func.count(Document.id)).where(Document.user_id==u.id,Document.collection_id==row.id)) or 0,"created_at":row.created.isoformat()} for row in rows]
@@ -1046,6 +1049,7 @@ def list_collections(workspace_id:int|None=None,u:User=Depends(current),s:Sessio
 def rename_collection(cid:int,payload:dict,u:User=Depends(current),s:Session=Depends(db)):
  row=s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==cid,KnowledgeCollection.user_id==u.id))
  if not row: raise HTTPException(404,"Collection not found")
+ if row.workspace_id is not None: resolve_workspace(u,s,row.workspace_id,write=True)
  if "name" in payload:
   name=str(payload.get("name","")).strip()
   if not name or len(name)>100: raise HTTPException(422,"Collection name must contain 1–100 characters.")
@@ -1062,6 +1066,7 @@ def rename_collection(cid:int,payload:dict,u:User=Depends(current),s:Session=Dep
 def delete_collection(cid:int,u:User=Depends(current),s:Session=Depends(db)):
  row=s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==cid,KnowledgeCollection.user_id==u.id))
  if not row: raise HTTPException(404,"Collection not found")
+ if row.workspace_id is not None: resolve_workspace(u,s,row.workspace_id,write=True)
  # Documents are retained in the general knowledge library when a collection is removed.
  for doc in s.scalars(select(Document).where(Document.user_id==u.id,Document.collection_id==cid)).all(): doc.collection_id=None
  s.delete(row); s.commit()
@@ -1151,13 +1156,14 @@ def read_shared_document(did:int,u:User=Depends(current),s:Session=Depends(db)):
 
 @app.get("/api/v1/documents")
 def documents(workspace_id:int|None=None,u:User=Depends(current),s:Session=Depends(db)):
- query=select(Document).where(Document.user_id==u.id)
+ query=select(Document).where(Document.user_id==u.id).where(Document.workspace_id.is_(None) | Document.workspace_id.in_(active_workspace_ids_query(u.id)))
  if workspace_id is not None: query=query.where(Document.workspace_id==resolve_workspace(u,s,workspace_id).id)
  return [{"id":d.id,"filename":d.filename,"characters":len(d.content),"collection_id":d.collection_id,"workspace_id":d.workspace_id} for d in s.scalars(query).all()]
 @app.patch("/api/v1/documents/{did}")
 def move_document(did:int,payload:dict,u:User=Depends(current),s:Session=Depends(db)):
  d=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
  if not d: raise HTTPException(404,"Document not found")
+ if d.workspace_id is not None: resolve_workspace(u,s,d.workspace_id,write=True)
  raw=payload.get("collection_id")
  if raw in (None,""): d.collection_id=None
  else:
@@ -1172,6 +1178,7 @@ def move_document(did:int,payload:dict,u:User=Depends(current),s:Session=Depends
 def delete_doc(did:int,u:User=Depends(current),s:Session=Depends(db)):
  d=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
  if not d: raise HTTPException(404,"Document not found")
+ if d.workspace_id is not None: resolve_workspace(u,s,d.workspace_id,write=True)
  for row in s.scalars(select(DocumentChunk).where(DocumentChunk.document_id==did,DocumentChunk.user_id==u.id)).all(): s.delete(row)
  s.delete(d); s.commit()
 
@@ -1179,6 +1186,7 @@ def delete_doc(did:int,u:User=Depends(current),s:Session=Depends(db)):
 async def reindex_document(did:int,u:User=Depends(current),s:Session=Depends(db)):
  d=s.scalar(select(Document).where(Document.id==did,Document.user_id==u.id))
  if not d: raise HTTPException(404,"Document not found")
+ if d.workspace_id is not None: resolve_workspace(u,s,d.workspace_id,write=True)
  rows=s.scalars(select(DocumentChunk).where(DocumentChunk.document_id==did,DocumentChunk.user_id==u.id).order_by(DocumentChunk.chunk_index)).all()
  if not rows:
   from helpu_services.intelligence import split_text
@@ -1194,7 +1202,7 @@ PROMPTS={"interview":"Give accurate, natural interview suggestions. Never invent
 def ai_accessible_documents(document_ids:list[int],u:User,s:Session,team_id:int|None=None):
  requested=list(dict.fromkeys(int(value) for value in document_ids))
  if not requested: return []
- docs_by_id={d.id:d for d in s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(requested))).all()}
+ docs_by_id={d.id:d for d in s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(requested),Document.workspace_id.is_(None) | Document.workspace_id.in_(active_workspace_ids_query(u.id)))).all()}
  if team_id is not None:
   if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
   team_docs=s.scalars(select(Document).join(TeamDocumentAccess,TeamDocumentAccess.document_id==Document.id).where(TeamDocumentAccess.team_id==team_id,Document.id.in_(requested))).all()
@@ -1218,9 +1226,10 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  if x.collection_id is not None:
   collection=s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==x.collection_id,KnowledgeCollection.user_id==u.id))
   if not collection: raise HTTPException(404,"Knowledge collection not found")
-  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id==collection.id)).all())
+  if collection.workspace_id is not None: resolve_workspace(u,s,collection.workspace_id)
+  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id==collection.id,Document.workspace_id==collection.workspace_id)).all())
  elif x.include_unassigned:
-  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id.is_(None))).all())
+  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id.is_(None),Document.workspace_id.is_(None) | Document.workspace_id.in_(active_workspace_ids_query(u.id)))).all())
  if x.team_id is not None:
   if not active_team_membership(x.team_id,u.id,s): raise HTTPException(404,"Team not found.")
   shared_ids=s.scalars(select(TeamDocumentAccess.document_id).where(TeamDocumentAccess.team_id==x.team_id)).all()
@@ -1228,7 +1237,7 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  if document_ids:
   docs=ai_accessible_documents(document_ids,u,s,x.team_id)
   authorized_ids=[d.id for d in docs]
-  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.document_id.in_(authorized_ids))).all()
+  chunks=s.scalars(select(DocumentChunk).join(Document,and_(Document.id==DocumentChunk.document_id,Document.user_id==DocumentChunk.user_id)).where(Document.id.in_(authorized_ids))).all()
   ranked=[]
   if chunks and any(row.embedding for row in chunks):
    try:
@@ -1294,9 +1303,10 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  if x.collection_id is not None:
   collection=s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.id==x.collection_id,KnowledgeCollection.user_id==u.id))
   if not collection: raise HTTPException(404,"Knowledge collection not found")
-  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id==collection.id)).all())
+  if collection.workspace_id is not None: resolve_workspace(u,s,collection.workspace_id)
+  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id==collection.id,Document.workspace_id==collection.workspace_id)).all())
  elif x.include_unassigned:
-  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id.is_(None))).all())
+  document_ids=list(s.scalars(select(Document.id).where(Document.user_id==u.id,Document.collection_id.is_(None),Document.workspace_id.is_(None) | Document.workspace_id.in_(active_workspace_ids_query(u.id)))).all())
  if x.team_id is not None:
   if not active_team_membership(x.team_id,u.id,s): raise HTTPException(404,"Team not found.")
   shared_ids=s.scalars(select(TeamDocumentAccess.document_id).where(TeamDocumentAccess.team_id==x.team_id)).all()
@@ -1304,7 +1314,7 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  if document_ids:
   docs=ai_accessible_documents(document_ids,u,s,x.team_id)
   authorized_ids=[d.id for d in docs]
-  chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.document_id.in_(authorized_ids))).all()
+  chunks=s.scalars(select(DocumentChunk).join(Document,and_(Document.id==DocumentChunk.document_id,Document.user_id==DocumentChunk.user_id)).where(Document.id.in_(authorized_ids))).all()
   ranked=[]
   if chunks and any(row.embedding for row in chunks):
    try:
