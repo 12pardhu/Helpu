@@ -50,7 +50,7 @@ def main() -> int:
                        COUNT(DISTINCT p.policyname) AS policy_count,
                        ARRAY_REMOVE(
                            ARRAY_AGG(DISTINCT a.attname)
-                               FILTER (WHERE a.attname = ANY(:tenant_columns)),
+                               FILTER (WHERE a.attname::text = ANY(:tenant_columns)),
                            NULL
                        ) AS tenant_columns
                 FROM pg_class c
@@ -63,7 +63,7 @@ def main() -> int:
                   ON p.schemaname = n.nspname
                  AND p.tablename = c.relname
                 WHERE n.nspname = 'public'
-                  AND c.relkind = ANY(:relation_kinds)
+                  AND c.relkind::text = ANY(:relation_kinds)
                 GROUP BY c.relname, c.relkind, c.relowner,
                          c.relrowsecurity, c.relforcerowsecurity
                 ORDER BY c.relname
