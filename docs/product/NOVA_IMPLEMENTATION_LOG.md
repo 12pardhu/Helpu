@@ -547,3 +547,11 @@ A separate FastAPI TestClient suite now runs with the application configured for
 ### Deferred constraint integration-test adjustment
 
 - The first PostgreSQL run confirmed the new migration applies and backend tests pass, but the negative collection-owner test initially released a savepoint without forcing the deliberately deferred FK. PostgreSQL correctly postponed validation until the outer transaction commit. The test now executes `SET CONSTRAINTS fk_documents_collection_owner IMMEDIATE` inside the savepoint so the expected rejection is observed within the test. This preserves deferred behavior for multi-table account deletion and does not weaken the constraint.
+
+
+## Meeting intelligence child ownership (2026-12-11)
+
+- Added PostgreSQL migration `0020_session_child_integrity` to bind meeting insights and action items to the actual owner of their parent copilot session through composite foreign keys.
+- The migration checks existing child rows before adding constraints and fails without rewriting inconsistent data. Deletes cascade with the parent session.
+- Expanded the PostgreSQL HTTP integration fixture to verify that a different user's meeting insight or action item cannot be attached to the owner's session.
+- Messages have no independent user_id column and continue to inherit access through their parent session relationship.
