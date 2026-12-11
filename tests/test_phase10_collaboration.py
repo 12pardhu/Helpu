@@ -198,7 +198,7 @@ def test_personal_workspace_is_created_and_workspace_membership_is_enforced():
 
 
 def test_workspace_readding_member_reactivates_organization_membership_and_routes_are_unique():
-    from helpu import SessionDB, OrganizationMembership
+    from helpu import SessionDB, OrganizationMembership, User
 
     owner, _ = auth()
     member, member_email = auth()
@@ -209,7 +209,8 @@ def test_workspace_readding_member_reactivates_organization_membership_and_route
     first_add = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"}))
     assert first_add.status_code == 201
     with SessionDB() as session:
-        membership = session.query(OrganizationMembership).filter_by(organization_id=organization_id).first()
+        member_user = session.query(User).filter_by(email=member_email).first()
+        membership = session.query(OrganizationMembership).filter_by(organization_id=organization_id, user_id=member_user.id).first()
         assert membership is not None
         membership.status = "suspended"
         session.commit()
@@ -226,7 +227,7 @@ def test_workspace_readding_member_reactivates_organization_membership_and_route
     assert route_paths.count("/api/v1/workspaces/{workspace_id}/members") == 1
 
 def test_workspace_invite_lifecycle_email_binding_acceptance_and_replay_protection():
-    from helpu import SessionDB, WorkspaceInvite, WorkspaceMembership
+    from helpu import SessionDB, WorkspaceInvite, WorkspaceMembership, User
 
     owner, _ = auth()
     invited, invited_email = auth()
@@ -255,7 +256,8 @@ def test_workspace_invite_lifecycle_email_binding_acceptance_and_replay_protecti
     viewer_collection = asyncio.run(req("POST", "/api/v1/collections", headers=invited, json={"name": "Viewer collection", "workspace_id": workspace_id}))
     assert viewer_collection.status_code == 403
     with SessionDB() as session:
-        membership = session.query(WorkspaceMembership).filter_by(workspace_id=workspace_id).first()
+        invited_user = session.query(User).filter_by(email=invited_email).first()
+        membership = session.query(WorkspaceMembership).filter_by(workspace_id=workspace_id, user_id=invited_user.id).first()
         assert membership is not None and membership.role == "viewer" and membership.status == "active"
         invite = session.get(WorkspaceInvite, payload["id"])
         assert invite is not None and invite.accepted_at is not None
