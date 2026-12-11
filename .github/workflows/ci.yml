@@ -148,7 +148,7 @@ jobs:
       - name: Prepare isolated pre-authentication role fixture
         run: |
           PGPASSWORD=nova_test psql -h localhost -U nova_test -d nova_test -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE ROLE nova_auth_runtime LOGIN;
+          CREATE ROLE nova_auth_runtime LOGIN PASSWORD 'nova_test';
           GRANT CONNECT ON DATABASE nova_test TO nova_auth_runtime;
           GRANT USAGE ON SCHEMA public TO nova_auth_runtime;
           GRANT SELECT (id, email, name, password, token_version, created) ON public.users TO nova_auth_runtime;
@@ -179,3 +179,8 @@ jobs:
           DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
           NOVA_AUTH_RUNTIME_ROLE: nova_auth_runtime
           NOVA_MIGRATION_ROLE: nova_test
+      - name: Exercise pre-authentication role through its own connection
+        run: python scripts/postgres_auth_role_integration.py
+        env:
+          NOVA_AUTH_DATABASE_URL: postgresql+psycopg://nova_auth_runtime:nova_test@localhost:5432/nova_test
+          NOVA_AUTH_RUNTIME_ROLE: nova_auth_runtime
