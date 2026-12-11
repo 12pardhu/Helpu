@@ -117,6 +117,8 @@ export default function App() {
   const [assistantDescription,setAssistantDescription]=useState("");
   const [assistantInstructions,setAssistantInstructions]=useState("");
   const [providers,setProviders]=useState<any>(null);
+  const [workspaces,setWorkspaces]=useState<any[]>([]);
+  const [activeWorkspaceId,setActiveWorkspaceId]=useState<number|null>(null);
   const [teams,setTeams]=useState<TeamItem[]>([]);
   const [activeTeamId,setActiveTeamId]=useState<number|null>(null);
   const [useTeamCredits,setUseTeamCredits]=useState(false);
@@ -155,10 +157,31 @@ export default function App() {
 
   async function loadCore() {
     const me=await api<User>("/auth/me"); setUser(me);
+    const workspaceRows=await api<any[]>("/workspaces");setWorkspaces(workspaceRows);
+    const selected=activeWorkspaceId&&workspaceRows.some(row=>row.id===activeWorkspaceId)?activeWorkspaceId:(workspaceRows[0]?.id??null);
+    setActiveWorkspaceId(selected);
+    const suffix=selected?"?workspace_id="+selected:"";
     const [sess,docs,res,groups,teamRows]=await Promise.all([
-      api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes"),api<CollectionItem[]>("/collections"),api<TeamItem[]>("/teams")
+      api<Session[]>("/sessions"+suffix),api<DocumentItem[]>("/documents"+suffix),api<Resume[]>("/resumes"+suffix),api<CollectionItem[]>("/collections"+suffix),api<TeamItem[]>("/teams")
     ]);
     setSessions(sess); setDocuments(docs); setResumes(res); setCollections(groups); setTeams(teamRows);
+  }
+  async function switchWorkspace(id:number) {
+    setActiveWorkspaceId(id);
+    const suffix="?workspace_id="+id;
+    try {
+      const [sess,docs,res,groups]=await Promise.all([api<Session[]>("/sessions"+suffix),api<DocumentItem[]>("/documents"+suffix),api<Resume[]>("/resumes"+suffix),api<CollectionItem[]>("/collections"+suffix)]);
+      setSessions(sess);setDocuments(docs);setResumes(res);setCollections(groups);setSessionId(null);setMessages([]);setActiveCollectionId("");setSelectedDocs([]);
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function createOrganization() {
+    const name=window.prompt("Organization name:");if(!name?.trim())return;
+    try {
+      const created=await api<any>("/organizations",{method:"POST",body:JSON.stringify({name:name.trim(),workspace_id:activeWorkspaceId})});
+      const rows=await api<any[]>("/workspaces");setWorkspaces(rows);
+      if(created.default_workspace?.id)await switchWorkspace(created.default_workspace.id);
+      setStatus("Organization and default workspace created.");
+    } catch(e:any) { setError(readableError(e?.message??e)); }
   }
   async function loadTab(target:Tab) {
     try {
@@ -222,7 +245,7 @@ export default function App() {
     setSessions(await api("/sessions?"+q.toString()));
   }
   async function createSession(kind=sessionType) {
-    const s=await api<Session>("/sessions",{method:"POST",body:JSON.stringify({title:"New "+kind+" session",session_type:kind})});
+    const s=await api<Session>("/sessions",{method:"POST",body:JSON.stringify({title:"New "+kind+" session",session_type:kind,workspace_id:activeWorkspaceId})});
     setSessionId(s.id);setSessionType(kind);setMode(kind);setMessages([]);setMeetingInsight(null);setMeetingTranscript("");setSessions(old=>[s,...old]);return s.id;
   }
   async function openSession(id:number) {
@@ -459,12 +482,12 @@ export default function App() {
   }
   async function uploadDocument(file?:File) {
     if(!file)return;setBusy(true);setError("");
-    try{const form=new FormData();form.append("file",file);if(activeCollectionId&&activeCollectionId!=="__unassigned__")form.append("collection_id",activeCollectionId);const result=await api("/documents",{method:"POST",body:form});setStatus(file.name+" uploaded · "+result.chunks+" chunks · "+result.retrieval+" retrieval");const docs=await api<DocumentItem[]>("/documents");setDocuments(docs);setCollections(await api("/collections"));if(activeCollectionId)setSelectedDocs(docs.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:d.collection_id===Number(activeCollectionId)).map(d=>d.id))}
+    try{const form=new FormData();form.append("file",file);if(activeCollectionId&&activeCollectionId!=="__unassigned__")form.append("collection_id",activeCollectionId);if(activeWorkspaceId)form.append("workspace_id",String(activeWorkspaceId));const result=await api("/documents",{method:"POST",body:form});setStatus(file.name+" uploaded · "+result.chunks+" chunks · "+result.retrieval+" retrieval");const docs=await api<DocumentItem[]>("/documents");setDocuments(docs);setCollections(await api("/collections"));if(activeCollectionId)setSelectedDocs(docs.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:d.collection_id===Number(activeCollectionId)).map(d=>d.id))}
     catch(e:any){setError(e.message)}finally{setBusy(false)}
   }
   async function uploadResume(file?:File) {
     if(!file)return;setBusy(true);
-    try{const form=new FormData();form.append("file",file);await api("/resumes",{method:"POST",body:form});setResumes(await api("/resumes"));setStatus(file.name+" uploaded and analyzed")}
+    try{const form=new FormData();form.append("file",file);if(activeWorkspaceId)form.append("workspace_id",String(activeWorkspaceId));await api("/resumes",{method:"POST",body:form});setResumes(await api("/resumes"));setStatus(file.name+" uploaded and analyzed")}
     catch(e:any){setError(e.message)}finally{setBusy(false)}
   }
   async function deleteDocument(id:number) {await api("/documents/"+id,{method:"DELETE"});setDocuments(await api("/documents"));setCollections(await api("/collections"));setSelectedDocs(v=>v.filter(x=>x!==id))}
@@ -723,7 +746,7 @@ export default function App() {
       <div className="sidebar-bottom"><div className="user-mini"><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div><div><b>{user.full_name||user.email}</b><small>{user.plan?.toUpperCase()} PLAN</small></div></div><button className="logout" onClick={logout}><LogOut size={16}/> Sign out</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
       {error&&<div className="alert error">{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
       {status&&<div className="alert success">{status}<button onClick={()=>setStatus("")}><X size={14}/></button></div>}
 
