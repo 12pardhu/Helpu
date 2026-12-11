@@ -446,6 +446,9 @@ def resolve_workspace(user:User,s:Session,workspace_id:int|None=None,write:bool=
   membership=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==user.id,WorkspaceMembership.status=="active")) if row else None
  if not row or not membership: raise HTTPException(404,"Workspace not found")
  if write and membership.role=="viewer": raise HTTPException(403,"Viewer role cannot create or modify workspace content")
+ # Bind workspace context only after both organization/workspace membership checks pass.
+ # HTTP routes inherit this context automatically; WebSocket callers use the same resolver.
+ set_tenant_context(s,user.id,row.id)
  return row
 
 def b64(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
