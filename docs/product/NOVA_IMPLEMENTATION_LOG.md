@@ -160,3 +160,12 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Added Knowledge UI controls to share resumes and sessions with a workspace member by email, inspect/revoke active grants, and refresh/read received shared resources.
 - Public session share links remain a separate feature with their existing expiry and revocation behavior.
 - Payments remain excluded. No production migration or deployment was run. CI validation is pending.
+
+
+## Direct-share reader UX (2026-12-11)
+
+- Replaced browser alert popups for received shared resumes and sessions with a consistent in-app read-only viewer.
+- The viewer clearly labels the content as shared/read-only, presents long content in a scrollable panel, and provides responsive mobile layout and close controls.
+- The API remains the authorization boundary: the viewer fetches each resource through the recipient-specific shared-resource endpoint, so revocation or membership suspension is enforced at open time.
+- No edit, re-share, or permission-escalation controls are exposed to recipients.
+- GitHub Actions run 48689068789 on commit 3ecf1ff passed all five jobs: backend (compile, Alembic upgrade, pytest, Docker build), web build, desktop build, macOS package and Windows installer. The new viewer commits require their own CI run.
