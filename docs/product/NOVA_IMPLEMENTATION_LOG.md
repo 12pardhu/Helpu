@@ -499,3 +499,10 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - The member now attempts to list sessions using the foreign workspace ID and must receive HTTP 404. This exercises the actual authenticated API resolver rather than only testing ORM-level filters.
 - Extended fixture cleanup to remove the second workspace, its memberships, and its organization before deleting the creator account.
 - The check is intentionally deny-by-default and does not enable application-table RLS policies. CI must pass on the final branch head before this coverage is considered verified.
+
+
+## PostgreSQL HTTP fixture token lifecycle correction (2026-12-11)
+
+- The latest disposable PostgreSQL HTTP integration run exposed a detached SQLAlchemy ORM instance in the test harness: the member JWT was generated after the fixture session had closed.
+- The test now generates and stores the member JWT while the member ORM instance is still attached to its primary database session. This changes only test-fixture lifetime handling; application authentication behavior is unchanged.
+- The same integration suite now also includes a second organization/workspace and verifies that a member cannot use its foreign workspace ID to list sessions (expected HTTP 404).
