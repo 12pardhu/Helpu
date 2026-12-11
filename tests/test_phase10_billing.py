@@ -31,6 +31,7 @@ def stripe_signature(payload: bytes, secret: str, timestamp: int) -> str:
 
 
 def test_checkout_fails_closed_without_stripe_configuration(monkeypatch):
+    monkeypatch.delenv("NOVA_PAYMENTS_ENABLED", raising=False)
     for key in ("STRIPE_SECRET_KEY", "STRIPE_AUDIO_CREDIT_PRICE_ID", "STRIPE_WEBHOOK_SECRET"):
         monkeypatch.delenv(key, raising=False)
     headers = auth()
@@ -40,6 +41,7 @@ def test_checkout_fails_closed_without_stripe_configuration(monkeypatch):
 
 
 def test_verified_stripe_webhook_grants_credits_once(monkeypatch):
+    monkeypatch.setenv("NOVA_PAYMENTS_ENABLED", "true")
     secret = "phase10-test-webhook-secret"
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", secret)
     headers = auth()
@@ -66,6 +68,7 @@ def test_verified_stripe_webhook_grants_credits_once(monkeypatch):
 
 
 def test_stripe_webhook_rejects_invalid_signature(monkeypatch):
+    monkeypatch.setenv("NOVA_PAYMENTS_ENABLED", "true")
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET","phase10-secret")
     payload=b'{"id":"evt_invalid","type":"checkout.session.completed","data":{"object":{}}}'
     response=asyncio.run(req("POST","/api/v1/webhooks/stripe",content=payload,headers={"Stripe-Signature":"t=1,v1=bad","Content-Type":"application/json"}))
@@ -73,6 +76,7 @@ def test_stripe_webhook_rejects_invalid_signature(monkeypatch):
 
 
 def test_verified_webhook_grants_organization_credits(monkeypatch):
+    monkeypatch.setenv("NOVA_PAYMENTS_ENABLED", "true")
     secret = "phase10-team-webhook-secret"
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", secret)
     headers = auth()
@@ -92,3 +96,27 @@ def test_verified_webhook_grants_organization_credits(monkeypatch):
     credits = asyncio.run(req("GET","/api/v1/billing/credits",headers=headers)).json()
     assert response.status_code == 200
     assert next(row for row in credits["teams"] if row["team_id"] == team.json()["id"])["credit_seconds"] == 2400
+
+
+
+def test_payments_stay_disabled_even_when_stripe_credentials_exist(monkeypatch):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_placeholder")
+    monkeypatch.setenv("STRIPE_AUDIO_CREDIT_PRICE_ID", "price_test_placeholder")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_test_placeholder")
+    monkeypatch.delenv("NOVA_PAYMENTS_ENABLED", raising=False)
+    headers = auth()
+    overview = asyncio.run(req("GET", "/api/v1/billing/overview", headers=headers))
+    checkout = asyncio.run(req("POST", "/api/v1/billing/checkout", headers=headers, json={}))
+    assert overview.status_code == 200
+    assert overview.json()["checkout_enabled"] is False
+    assert "disabled for the NOVA launch" in overview.json()["message"]
+    assert checkout.status_code == 503
+    assert "disabled for the NOVA launch" in checkout.json()["detail"]
+
+
+def test_stripe_webhook_is_disabled_for_nova_launch_by_default(monkeypatch):
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_test_placeholder")
+    monkeypatch.delenv("NOVA_PAYMENTS_ENABLED", raising=False)
+    response = asyncio.run(req("POST", "/api/v1/webhooks/stripe", content=b"{}", headers={"Content-Type": "application/json"}))
+    assert response.status_code == 503
+    assert "disabled for the NOVA launch" in response.json()["detail"]
