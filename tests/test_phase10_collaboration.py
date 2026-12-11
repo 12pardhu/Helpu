@@ -540,3 +540,43 @@ def test_workspace_member_role_status_controls_and_owner_protection():
     assert owner_change.status_code == 409
     self_suspend = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{owner_member['user_id']}", headers=owner, json={"status": "suspended"}))
     assert self_suspend.status_code == 409
+
+def test_organization_member_admin_controls_and_workspace_access_revocation():
+    from helpu import SessionDB, OrganizationMembership, WorkspaceMembership
+
+    owner, _ = auth()
+    member, member_email = auth()
+    outsider, _ = auth()
+    organization = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Org Governance"}))
+    organization_id = organization.json()["id"]
+    workspace_id = organization.json()["default_workspace"]["id"]
+    assert asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"})).status_code == 201
+
+    listed = asyncio.run(req("GET", f"/api/v1/organizations/{organization_id}/members", headers=owner))
+    assert listed.status_code == 200
+    member_row = next(row for row in listed.json() if row["email"] == member_email)
+    assert member_row["role"] == "member"
+
+    assert asyncio.run(req("GET", f"/api/v1/organizations/{organization_id}/members", headers=member)).status_code == 403
+    assert asyncio.run(req("PATCH", f"/api/v1/organizations/{organization_id}/members/{member_row['user_id']}", headers=member, json={"role": "admin"})).status_code == 403
+    assert asyncio.run(req("PATCH", f"/api/v1/organizations/{organization_id}/members/{member_row['user_id']}", headers=owner, json={"role": "admin"})).status_code == 200
+
+    suspended = asyncio.run(req("PATCH", f"/api/v1/organizations/{organization_id}/members/{member_row['user_id']}", headers=owner, json={"status": "suspended"}))
+    assert suspended.status_code == 200 and suspended.json()["status"] == "suspended"
+    workspaces = asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={organization_id}", headers=member))
+    assert workspaces.status_code == 200 and all(row["id"] != workspace_id for row in workspaces.json())
+
+    with SessionDB() as session:
+        org_member = session.query(OrganizationMembership).filter_by(organization_id=organization_id, user_id=member_row["user_id"]).first()
+        workspace_member = session.query(WorkspaceMembership).filter_by(workspace_id=workspace_id, user_id=member_row["user_id"]).first()
+        assert org_member.status == "suspended"
+        assert workspace_member.status == "suspended"
+
+    assert asyncio.run(req("PATCH", f"/api/v1/organizations/{organization_id}/members/{member_row['user_id']}", headers=owner, json={"status": "active"})).status_code == 200
+    assert asyncio.run(req("GET", f"/api/v1/workspaces?organization_id={organization_id}", headers=member)).json()[0]["id"] == workspace_id
+    assert asyncio.run(req("PATCH", f"/api/v1/organizations/{organization_id}/members/{member_row['user_id']}", headers=owner, json={"status": "suspended"})).status_code == 200
+    assert asyncio.run(req("PATCH", f"/api/v1/organizations/{organization_id}/members/{member_row['user_id']}", headers=owner, json={"role": "member"})).status_code == 200
+    owner_row = next(row for row in listed.json() if row["role"] == "owner")
+    assert asyncio.run(req("PATCH", f"/api/v1/organizations/{organization_id}/members/{owner_row['user_id']}", headers=owner, json={"role": "member"})).status_code == 409
+    assert asyncio.run(req("GET", f"/api/v1/organizations/{organization_id}/members", headers=outsider)).status_code == 403
+
