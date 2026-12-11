@@ -1012,6 +1012,19 @@ async def reindex_document(did:int,u:User=Depends(current),s:Session=Depends(db)
  s.commit()
  return {"document_id":did,"chunks_indexed":len(vectors),"retrieval":"semantic"}
 PROMPTS={"interview":"Give accurate, natural interview suggestions. Never invent the user's work history. Explain technical concepts with examples.","meeting":"Extract key points, decisions, risks and action items. Separate facts from assumptions.","coding":"Explain or debug code with readable examples and edge cases.","document":"Answer from supplied documents, cite filenames, and say when the documents do not support an answer.","general":"Be accurate, practical and honest about uncertainty."}
+def ai_accessible_documents(document_ids:list[int],u:User,s:Session,team_id:int|None=None):
+ requested=list(dict.fromkeys(int(value) for value in document_ids))
+ if not requested: return []
+ docs_by_id={d.id:d for d in s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(requested))).all()}
+ if team_id is not None:
+  if not active_team_membership(team_id,u.id,s): raise HTTPException(404,"Team not found.")
+  team_docs=s.scalars(select(Document).join(TeamDocumentAccess,TeamDocumentAccess.document_id==Document.id).where(TeamDocumentAccess.team_id==team_id,Document.id.in_(requested))).all()
+  docs_by_id.update({d.id:d for d in team_docs})
+ shared_docs=s.execute(select(Document,DocumentShare).join(DocumentShare,DocumentShare.document_id==Document.id).join(Workspace,Workspace.id==Document.workspace_id).join(WorkspaceMembership,and_(WorkspaceMembership.workspace_id==Workspace.id,WorkspaceMembership.user_id==u.id,WorkspaceMembership.status=="active")).join(OrganizationMembership,and_(OrganizationMembership.organization_id==Workspace.organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active")).where(Document.id.in_(requested),DocumentShare.recipient_user_id==u.id,DocumentShare.revoked_at.is_(None),Workspace.status=="active")).all()
+ docs_by_id.update({doc.id:doc for doc,grant in shared_docs})
+ return list(docs_by_id.values())
+
+
 @app.post("/api/v1/ai/ask")
 async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
  enforce_ai_quota(u,s)
@@ -1034,11 +1047,7 @@ async def ask(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
   shared_ids=s.scalars(select(TeamDocumentAccess.document_id).where(TeamDocumentAccess.team_id==x.team_id)).all()
   document_ids=list(dict.fromkeys(document_ids+shared_ids))
  if document_ids:
-  docs_by_id={d.id:d for d in s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(document_ids))).all()}
-  if x.team_id is not None:
-   shared_docs=s.scalars(select(Document).join(TeamDocumentAccess,TeamDocumentAccess.document_id==Document.id).where(TeamDocumentAccess.team_id==x.team_id,Document.id.in_(document_ids))).all()
-   docs_by_id.update({d.id:d for d in shared_docs})
-  docs=list(docs_by_id.values())
+  docs=ai_accessible_documents(document_ids,u,s,x.team_id)
   authorized_ids=[d.id for d in docs]
   chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.document_id.in_(authorized_ids))).all()
   ranked=[]
@@ -1114,11 +1123,7 @@ async def stream_ai(x:Ask,u:User=Depends(current),s:Session=Depends(db)):
   shared_ids=s.scalars(select(TeamDocumentAccess.document_id).where(TeamDocumentAccess.team_id==x.team_id)).all()
   document_ids=list(dict.fromkeys(document_ids+shared_ids))
  if document_ids:
-  docs_by_id={d.id:d for d in s.scalars(select(Document).where(Document.user_id==u.id,Document.id.in_(document_ids))).all()}
-  if x.team_id is not None:
-   shared_docs=s.scalars(select(Document).join(TeamDocumentAccess,TeamDocumentAccess.document_id==Document.id).where(TeamDocumentAccess.team_id==x.team_id,Document.id.in_(document_ids))).all()
-   docs_by_id.update({d.id:d for d in shared_docs})
-  docs=list(docs_by_id.values())
+  docs=ai_accessible_documents(document_ids,u,s,x.team_id)
   authorized_ids=[d.id for d in docs]
   chunks=s.scalars(select(DocumentChunk).where(DocumentChunk.document_id.in_(authorized_ids))).all()
   ranked=[]
