@@ -264,6 +264,17 @@ class TeamSessionEvent(Base):
  payload:Mapped[str]=mapped_column(Text)
  created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 
+class TeamAuditEvent(Base):
+ __tablename__="team_audit_events"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ team_id:Mapped[int]=mapped_column(ForeignKey("teams.id",ondelete="CASCADE"),index=True)
+ actor_user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ action:Mapped[str]=mapped_column(String(80),index=True)
+ resource_type:Mapped[str]=mapped_column(String(40))
+ resource_id:Mapped[str|None]=mapped_column(String(80),nullable=True)
+ metadata_json:Mapped[str]=mapped_column(Text,default="{}")
+ created:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc),index=True)
+
 TEAM_COLLAB_CONNECTIONS={}
 
 async def broadcast_team_event(team_id:int,session_id:int,payload:dict):
@@ -1358,7 +1369,8 @@ def revoke_session_share(sid:int,share_id:int,u:User=Depends(current),s:Session=
 @app.post("/api/v1/teams",status_code=201)
 def create_team(x:TeamCreate,u:User=Depends(current),s:Session=Depends(db)):
  team=Team(owner_user_id=u.id,name=x.name.strip()); s.add(team); s.flush()
- s.add(TeamMember(team_id=team.id,user_id=u.id,role="owner",status="active")); s.commit(); s.refresh(team)
+ s.add(TeamMember(team_id=team.id,user_id=u.id,role="owner",status="active"))
+ record_team_audit(s,team.id,u.id,"team.created","team",team.id,{"name":team.name}); s.commit(); s.refresh(team)
  return {"id":team.id,"name":team.name,"role":"owner","member_count":1,"created_at":team.created.isoformat()}
 
 @app.get("/api/v1/teams")
@@ -1375,7 +1387,7 @@ def create_team_invite(team_id:int,x:TeamInviteCreate,u:User=Depends(current),s:
  if x.email.lower()==u.email.lower(): raise HTTPException(422,"You cannot invite your own account")
  raw=secrets.token_urlsafe(36)
  invite=TeamInvite(team_id=team_id,invited_email=x.email.lower(),role=x.role,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires=datetime.now(timezone.utc)+timedelta(days=7))
- s.add(invite); s.commit(); s.refresh(invite)
+ s.add(invite); record_team_audit(s,team_id,u.id,"member.invited","invitation",invite.id,{"email":invite.invited_email,"role":invite.role}); s.commit(); s.refresh(invite)
  return {"id":invite.id,"email":invite.invited_email,"role":invite.role,"token":raw,"expires_at":invite.expires.isoformat(),"email_delivery_configured":bool(os.getenv("RESEND_API_KEY") and os.getenv("EMAIL_FROM"))}
 
 @app.post("/api/v1/teams/invites/accept")
@@ -1389,11 +1401,14 @@ def accept_team_invite(x:TeamInviteAccept,u:User=Depends(current),s:Session=Depe
  member=s.scalar(select(TeamMember).where(TeamMember.team_id==invite.team_id,TeamMember.user_id==u.id))
  if member: member.status="active"; member.role=invite.role
  else: s.add(TeamMember(team_id=invite.team_id,user_id=u.id,role=invite.role,status="active"))
- invite.accepted_at=datetime.now(timezone.utc); s.commit()
+ invite.accepted_at=datetime.now(timezone.utc); record_team_audit(s,invite.team_id,u.id,"member.joined","membership",u.id,{"role":invite.role}); s.commit()
  return {"team_id":invite.team_id,"role":invite.role,"status":"active"}
 
 def active_team_membership(team_id:int,user_id:int,s:Session):
  return s.scalar(select(TeamMember).where(TeamMember.team_id==team_id,TeamMember.user_id==user_id,TeamMember.status=="active"))
+
+def record_team_audit(s:Session,team_id:int,actor_user_id:int,action:str,resource_type:str,resource_id:int|str|None=None,metadata:dict|None=None):
+ s.add(TeamAuditEvent(team_id=team_id,actor_user_id=actor_user_id,action=action,resource_type=resource_type,resource_id=str(resource_id) if resource_id is not None else None,metadata_json=json.dumps(metadata or {},separators=(",",":"))))
 
 @app.post("/api/v1/teams/{team_id}/documents/{document_id}/share",status_code=201)
 def share_document_with_team(team_id:int,document_id:int,u:User=Depends(current),s:Session=Depends(db)):
@@ -1403,7 +1418,8 @@ def share_document_with_team(team_id:int,document_id:int,u:User=Depends(current)
  if not doc: raise HTTPException(404,"Document not found in your personal library.")
  access=s.scalar(select(TeamDocumentAccess).where(TeamDocumentAccess.team_id==team_id,TeamDocumentAccess.document_id==document_id))
  if not access:
-  access=TeamDocumentAccess(team_id=team_id,document_id=document_id,granted_by_user_id=u.id);s.add(access);s.commit()
+  access=TeamDocumentAccess(team_id=team_id,document_id=document_id,granted_by_user_id=u.id);s.add(access)
+ record_team_audit(s,team_id,u.id,"document.shared","document",document_id);s.commit()
  return {"team_id":team_id,"document_id":document_id,"shared":True}
 
 @app.delete("/api/v1/teams/{team_id}/documents/{document_id}/share",status_code=204)
@@ -1414,7 +1430,7 @@ def unshare_team_document(team_id:int,document_id:int,u:User=Depends(current),s:
  access=s.scalar(select(TeamDocumentAccess).where(TeamDocumentAccess.team_id==team_id,TeamDocumentAccess.document_id==document_id))
  if not doc or not access: raise HTTPException(404,"Shared document not found.")
  if doc.user_id!=u.id and membership.role not in ("owner","admin"): raise HTTPException(403,"Only the document owner or team admin can revoke sharing.")
- s.delete(access);s.commit()
+ record_team_audit(s,team_id,u.id,"document.unshared","document",document_id);s.delete(access);s.commit()
 
 @app.get("/api/v1/teams/{team_id}/documents")
 def list_team_documents(team_id:int,u:User=Depends(current),s:Session=Depends(db)):
@@ -1433,7 +1449,7 @@ def share_session_with_team(team_id:int,session_id:int,role:str="viewer",u:User=
  access=s.scalar(select(TeamSessionAccess).where(TeamSessionAccess.team_id==team_id,TeamSessionAccess.session_id==session_id))
  if access: access.role=role
  else: s.add(TeamSessionAccess(team_id=team_id,session_id=session_id,granted_by_user_id=u.id,role=role))
- s.commit()
+ record_team_audit(s,team_id,u.id,"session.shared","session",session_id,{"role":role});s.commit()
  return {"team_id":team_id,"session_id":session_id,"role":role,"shared":True}
 
 @app.delete("/api/v1/teams/{team_id}/sessions/{session_id}/share",status_code=204)
@@ -1445,7 +1461,7 @@ def unshare_team_session(team_id:int,session_id:int,u:User=Depends(current),s:Se
  if not sess or not access: raise HTTPException(404,"Shared session not found.")
  if sess.user_id!=u.id and membership.role not in ("owner","admin"): raise HTTPException(403,"Only the session owner or team admin can revoke sharing.")
  s.query(TeamSessionEvent).filter(TeamSessionEvent.team_id==team_id,TeamSessionEvent.session_id==session_id).delete(synchronize_session=False)
- s.delete(access);s.commit()
+ record_team_audit(s,team_id,u.id,"session.unshared","session",session_id);s.delete(access);s.commit()
 
 @app.get("/api/v1/teams/{team_id}/sessions/{session_id}")
 def read_team_session(team_id:int,session_id:int,u:User=Depends(current),s:Session=Depends(db)):
@@ -1482,7 +1498,7 @@ def create_team_session_event(team_id:int,session_id:int,x:TeamSessionEventCreat
  if not access: raise HTTPException(404,"Shared team session not found.")
  if access.role!="editor" or membership.role=="viewer": raise HTTPException(403,"This shared session is read-only.")
  row=TeamSessionEvent(team_id=team_id,session_id=session_id,actor_user_id=u.id,event_type=x.event_type,payload=json.dumps({"content":x.content}))
- s.add(row);s.commit();s.refresh(row)
+ s.add(row);record_team_audit(s,team_id,u.id,"session.event_created","session",session_id,{"event_type":x.event_type});s.commit();s.refresh(row)
  return {"id":row.id,"type":row.event_type,"actor_user_id":u.id,"payload":{"content":x.content},"created_at":row.created.isoformat()}
 
 @app.websocket("/api/v1/ws/teams/{team_id}/sessions/{session_id}")
