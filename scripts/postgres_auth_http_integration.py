@@ -275,6 +275,46 @@ def main() -> int:
         assert member_workspaces.status_code == 200, f"member workspace list status={member_workspaces.status_code}"
         assert any(item["id"] == workspace_id for item in member_workspaces.json()), "active member cannot see workspace"
 
+        # Verify the document-sharing grant is live only while the owner keeps it active.
+        uploaded = client.post(
+            "/api/v1/documents",
+            headers=owner_headers,
+            files={"file": ("tenant-probe.txt", b"NOVA tenant sharing probe", "text/plain")},
+            data={"workspace_id": str(workspace_id)},
+        )
+        assert uploaded.status_code == 201, f"workspace document upload status={uploaded.status_code}: {uploaded.text}"
+        document_id = uploaded.json()["id"]
+        shared = client.post(
+            f"/api/v1/documents/{document_id}/shares",
+            json={"recipient_user_id": member_user_id, "permission": "viewer"},
+            headers=owner_headers,
+        )
+        assert shared.status_code == 201, f"document share status={shared.status_code}: {shared.text}"
+        shared_list = client.get("/api/v1/shared/documents", headers=member_headers)
+        assert shared_list.status_code == 200 and any(
+            item["id"] == document_id for item in shared_list.json()
+        ), "active recipient cannot see explicitly shared document"
+        shared_read = client.get(f"/api/v1/shared/documents/{document_id}", headers=member_headers)
+        assert shared_read.status_code == 200 and shared_read.json()["read_only"] is True, (
+            f"shared document read status={shared_read.status_code}: {shared_read.text}"
+        )
+        revoked_share = client.delete(
+            f"/api/v1/documents/{document_id}/shares/{shared.json()['id']}",
+            headers=owner_headers,
+        )
+        assert revoked_share.status_code == 204, f"document share revocation status={revoked_share.status_code}"
+        after_share_revocation = client.get("/api/v1/shared/documents", headers=member_headers)
+        assert after_share_revocation.status_code == 200 and all(
+            item["id"] != document_id for item in after_share_revocation.json()
+        ), "revoked document remained visible in shared list"
+        revoked_document_read = client.get(
+            f"/api/v1/shared/documents/{document_id}", headers=member_headers
+        )
+        assert revoked_document_read.status_code == 404, (
+            f"revoked document remained readable: {revoked_document_read.status_code}"
+        )
+        checks.append("explicit document sharing, read-only recipient access, and immediate share revocation")
+
         # Organization suspension cascades to workspace visibility. Reactivate
         # before exercising the narrower workspace role boundary.
         org_suspended = client.patch(
