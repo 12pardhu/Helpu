@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, Fil
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
 from pydantic import BaseModel,EmailStr,Field
-from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,Boolean,UniqueConstraint,select,func
+from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,Boolean,UniqueConstraint,select,func,and_
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,sessionmaker,Session
 from helpu_services.intelligence import retrieve, classify_question, extract_resume_fields, response_style_guidance, interview_continuation_guidance
 from helpu_services.providers import complete_chat
