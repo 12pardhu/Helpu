@@ -5,6 +5,7 @@ role are configured. Never run this against production or a shared database.
 """
 import os
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 import sys
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -65,7 +66,26 @@ def main() -> int:
         refresh_rotated = rotated.json()["refresh_token"]
         replay = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_initial})
         assert replay.status_code == 401, f"refresh replay status={replay.status_code}"
-        checks.append("refresh rotation and old-token replay rejection")
+
+        # Two independent HTTP clients race the same refresh token. The row lock
+        # must allow exactly one request to rotate it successfully.
+        concurrent_login = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert concurrent_login.status_code == 200, f"concurrent-test login status={concurrent_login.status_code}"
+        concurrent_refresh = concurrent_login.json()["refresh_token"]
+
+        def post_in_isolated_client(path, payload):
+            with TestClient(api.app) as isolated_client:
+                return isolated_client.post(path, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            refresh_results = list(pool.map(
+                lambda _: post_in_isolated_client("/api/v1/auth/refresh", {"refresh_token": concurrent_refresh}),
+                range(2),
+            ))
+        refresh_statuses = sorted(response.status_code for response in refresh_results)
+        assert refresh_statuses == [200, 401], f"concurrent refresh statuses={refresh_statuses}"
+        refresh_rotated = next(response.json()["refresh_token"] for response in refresh_results if response.status_code == 200)
+        checks.append("refresh rotation, replay rejection, and concurrent single-winner guarantee")
 
         logout = client.post("/api/v1/auth/logout", json={"refresh_token": refresh_rotated})
         assert logout.status_code == 200, f"logout status={logout.status_code}"
@@ -92,14 +112,15 @@ def main() -> int:
             "email": "wrong-owner@example.invalid", "token": reset_secret, "new_password": new_password,
         })
         assert mismatch.status_code == 400, f"reset email mismatch status={mismatch.status_code}"
-        reset = client.post("/api/v1/auth/reset-password", json={
-            "email": email, "token": reset_secret, "new_password": new_password,
-        })
-        assert reset.status_code == 200, f"password reset status={reset.status_code}: {reset.text}"
-        reset_replay = client.post("/api/v1/auth/reset-password", json={
-            "email": email, "token": reset_secret, "new_password": "Another-Probe-Password-2026!",
-        })
-        assert reset_replay.status_code == 400, f"reset replay status={reset_replay.status_code}"
+        def reset_in_isolated_client(_):
+            return post_in_isolated_client("/api/v1/auth/reset-password", {
+                "email": email, "token": reset_secret, "new_password": new_password,
+            })
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            reset_results = list(pool.map(reset_in_isolated_client, range(2)))
+        reset_statuses = sorted(response.status_code for response in reset_results)
+        assert reset_statuses == [200, 400], f"concurrent reset statuses={reset_statuses}"
         old_password_login = client.post("/api/v1/auth/login", json={"email": email, "password": password})
         assert old_password_login.status_code == 401, f"old password status={old_password_login.status_code}"
         stale_access = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_before_reset}"})
