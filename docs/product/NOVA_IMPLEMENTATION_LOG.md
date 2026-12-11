@@ -97,3 +97,21 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Workspace membership management currently adds registered users directly; invitation email, pending invitation lifecycle, removal/suspension, ownership transfer and role-change audit coverage remain to implement.
 - Migration must be exercised against a Neon-like PostgreSQL staging database with pre/post row-count and ownership checks before production use.
 - Do not enable Render auto-deploy or run the production migration until CI and staging migration validation pass.
+
+## Workspace invitations and role enforcement (2026-12-11)
+
+- Added WorkspaceInvite with hashed one-time tokens, invited email, assigned role, expiry, acceptance timestamp, revocation timestamp and inviter reference.
+- Added Alembic revision 0013_workspace_invites with idempotent table creation and indexes. Corrected revision 0012's workspace creator foreign key to match the nullable SET NULL ORM model.
+- Added admin-only APIs to create, list and revoke pending invitations, plus authenticated acceptance. Tokens are bound to the invited email, expire after seven days, can be revoked, and cannot be replayed.
+- Invitations are emailed through the existing Resend adapter when configured. If email delivery is not configured or fails, the API returns a one-time token for the inviter to share securely.
+- Web workspace controls now create invitations, show pending invitations for revocation, and accept invitation tokens from the emailed link after the invited user signs in.
+- Workspace viewers are now explicitly read-only for session, knowledge collection, document and resume creation paths that resolve a workspace. Existing owner-scoped update/delete paths remain unchanged.
+- Added regression coverage for wrong-email rejection, acceptance, replay protection, revocation, expiry and viewer write denial.
+
+### Remaining authorization and product work
+
+- Cross-user content visibility is still not enabled by workspace membership alone. Explicit resource-level sharing/ACLs must be implemented before shared workspaces can expose another member's sessions, documents or resumes.
+- Workspace member removal/suspension, role changes, ownership transfer and workspace audit history remain.
+- All workspace-aware update/delete, AI retrieval, export, WebSocket, background job, analytics, cache and object-storage paths still need route-by-route review.
+- PostgreSQL RLS and Neon staging validation remain release gates. No production migration or deployment is authorized by this change.
+
