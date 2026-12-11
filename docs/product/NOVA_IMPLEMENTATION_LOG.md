@@ -542,3 +542,8 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Both standard and streaming AI retrieval now join document chunks to their parent documents and require matching owner IDs, preventing chunk rows from being retrieved solely by an authorized document ID.
 - Extended the read-only tenant preflight with document-chunk and document-collection owner mismatch checks. Expanded PostgreSQL HTTP integration coverage for private collections within a shared workspace, cross-owner collection assignment rejection at API and database levels, mismatched chunk insertion rejection, and visibility loss when an organization is suspended.
 - No production database migration, deployment, data, grants, or secrets were changed. Migration 0019 will be exercised by CI against its disposable PostgreSQL database.
+
+
+### Deferred constraint integration-test adjustment
+
+- The first PostgreSQL run confirmed the new migration applies and backend tests pass, but the negative collection-owner test initially released a savepoint without forcing the deliberately deferred FK. PostgreSQL correctly postponed validation until the outer transaction commit. The test now executes `SET CONSTRAINTS fk_documents_collection_owner IMMEDIATE` inside the savepoint so the expected rejection is observed within the test. This preserves deferred behavior for multi-table account deletion and does not weaken the constraint.
