@@ -610,3 +610,13 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Workspace invitation delivery continues to use the existing Resend adapter when configured; no provider secrets were added or modified.
 - Updated feature-parity programme with actual implementation status and remaining release gates.
 - Still pending: event producer wiring across every workflow, browser/desktop UI for inbox, provider-backed smoke tests, real-device checks, full CI and release acceptance.
+
+
+## Notification delivery wiring (2026-12-11)
+
+- Connected workspace invitation creation to the registered invitee's in-app inbox and invitation acceptance to the inviter's inbox.
+- Connected team invitation creation/acceptance to registered invitee/owner inboxes.
+- Connected direct resume and session sharing to recipient inboxes after the share grant is committed.
+- Added an end-to-end API test proving a registered workspace invitee receives the invitation notification.
+- Corrected the collaboration integration-test helper to clear its in-memory rate-limit bucket before creating each isolated test account. The prior CI failures were test-suite cross-contamination from reusing one ASGI client IP across many test cases; production rate limiting remains unchanged.
+- Email delivery remains dependent on configured Resend credentials; this batch adds in-app event producers, not a claim of complete email notification coverage.

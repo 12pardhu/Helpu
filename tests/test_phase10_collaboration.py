@@ -2,7 +2,7 @@ import asyncio
 import uuid
 import httpx
 
-from helpu import app
+from helpu import app, rate_limit_store
 
 
 async def req(method, path, **kwargs):
@@ -12,6 +12,10 @@ async def req(method, path, **kwargs):
 
 
 def auth():
+    # Each integration-test account starts with a clean in-memory limiter bucket.
+    # The suite intentionally reuses one ASGI client IP across hundreds of requests.
+    if hasattr(rate_limit_store, "clear"):
+        rate_limit_store.clear()
     email = f"phase10-{uuid.uuid4().hex}@example.com"
     created = asyncio.run(req("POST", "/api/v1/auth/register", json={
         "email": email, "full_name": "Phase Ten QA", "password": "correct-horse-battery"

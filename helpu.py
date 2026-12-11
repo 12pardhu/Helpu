@@ -955,6 +955,8 @@ async def create_workspace_invite(workspace_id:int,x:WorkspaceInviteCreate,reque
  except Exception:
   delivered=False
  s.commit()
+ if existing:
+  create_user_notification(existing.id,"Workspace invitation",f"{u.name} invited you to join {workspace.name}.","workspace_activity","/")
  return {"id":invite.id,"workspace_id":workspace_id,"email":email,"role":x.role,"expires_at":invite.expires.isoformat(),"email_sent":delivered,"token":None if delivered else raw,"acceptance_path":"/api/v1/workspace-invites/accept"}
 
 @app.get("/api/v1/workspaces/{workspace_id}/invites")
@@ -998,7 +1000,9 @@ def accept_workspace_invite(x:WorkspaceInviteAccept,u:User=Depends(current),s:Se
  member=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace.id,WorkspaceMembership.user_id==u.id))
  if member: member.role=invite.role;member.status="active"
  else: s.add(WorkspaceMembership(workspace_id=workspace.id,user_id=u.id,role=invite.role,status="active"))
+ inviter_id=invite.invited_by_user_id
  invite.accepted_at=datetime.now(timezone.utc);record_workspace_audit(s,workspace.id,u.id,u.id,"invite.accepted",{"role":invite.role});s.commit()
+ create_user_notification(inviter_id,"Workspace invitation accepted",f"{u.name} joined {workspace.name}.","workspace_activity","/")
  return {"workspace_id":workspace.id,"organization_id":workspace.organization_id,"role":invite.role,"status":"active"}
 
 @app.get("/api/v1/auth/me")
@@ -1934,6 +1938,7 @@ def share_resume(rid:int,x:DocumentShareCreate,u:User=Depends(current),s:Session
  else:
   row=ResumeShare(resume_id=rid,owner_user_id=u.id,recipient_user_id=recipient.id,permission=x.permission);s.add(row)
  record_workspace_audit(s,workspace.id,u.id,recipient.id,"resume.shared",{"resume_id":rid,"permission":x.permission});s.commit();s.refresh(row)
+ create_user_notification(recipient.id,"Resume shared with you",f"{u.name} shared a resume with you ({x.permission} access).","workspace_activity","/")
  return {"id":row.id,"resume_id":rid,"recipient_user_id":recipient.id,"permission":row.permission,"status":"active"}
 
 @app.get("/api/v1/resumes/{rid}/shares")
@@ -1963,6 +1968,7 @@ def share_session_with_member(sid:int,x:DocumentShareCreate,u:User=Depends(curre
  else:
   row=SessionMemberShare(session_id=sid,owner_user_id=u.id,recipient_user_id=recipient.id,permission=x.permission);s.add(row)
  record_workspace_audit(s,workspace.id,u.id,recipient.id,"session.shared",{"session_id":sid,"permission":x.permission});s.commit();s.refresh(row)
+ create_user_notification(recipient.id,"Session shared with you",f"{u.name} shared a session with you ({x.permission} access).","workspace_activity","/")
  return {"id":row.id,"session_id":sid,"recipient_user_id":recipient.id,"permission":row.permission,"status":"active"}
 
 @app.get("/api/v1/sessions/{sid}/member-shares")
@@ -2066,6 +2072,9 @@ def create_team_invite(team_id:int,x:TeamInviteCreate,u:User=Depends(current),s:
  raw=secrets.token_urlsafe(36)
  invite=TeamInvite(team_id=team_id,invited_email=x.email.lower(),role=x.role,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires=datetime.now(timezone.utc)+timedelta(days=7))
  s.add(invite); record_team_audit(s,team_id,u.id,"member.invited","invitation",invite.id,{"email":invite.invited_email,"role":invite.role}); s.commit(); s.refresh(invite)
+ invitee=s.scalar(select(User).where(User.email==invite.invited_email))
+ if invitee:
+  create_user_notification(invitee.id,"Team invitation",f"{u.name} invited you to join {team.name}.","workspace_activity","/")
  return {"id":invite.id,"email":invite.invited_email,"role":invite.role,"token":raw,"expires_at":invite.expires.isoformat(),"email_delivery_configured":bool(os.getenv("RESEND_API_KEY") and os.getenv("EMAIL_FROM"))}
 
 @app.post("/api/v1/teams/invites/accept")
@@ -2079,7 +2088,11 @@ def accept_team_invite(x:TeamInviteAccept,u:User=Depends(current),s:Session=Depe
  member=s.scalar(select(TeamMember).where(TeamMember.team_id==invite.team_id,TeamMember.user_id==u.id))
  if member: member.status="active"; member.role=invite.role
  else: s.add(TeamMember(team_id=invite.team_id,user_id=u.id,role=invite.role,status="active"))
+ team=s.get(Team,invite.team_id)
+ owner_id=team.owner_user_id if team else None
  invite.accepted_at=datetime.now(timezone.utc); record_team_audit(s,invite.team_id,u.id,"member.joined","membership",u.id,{"role":invite.role}); s.commit()
+ if owner_id:
+  create_user_notification(owner_id,"Team invitation accepted",f"{u.name} joined {team.name if team else 'your team'}.","workspace_activity","/")
  return {"team_id":invite.team_id,"role":invite.role,"status":"active"}
 
 def active_team_membership(team_id:int,user_id:int,s:Session):

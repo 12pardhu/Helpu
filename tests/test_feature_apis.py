@@ -534,3 +534,21 @@ def test_notification_preferences_suppress_optional_events():
     assert saved.status_code==200
     assert helpu.create_user_notification(uid,"Optional update","This should be suppressed.") is False
     assert asyncio.run(req("GET","/api/v1/notifications",headers=h)).json()["items"]==[]
+
+
+def test_workspace_invitation_generates_in_app_notification_for_registered_invitee():
+    owner = auth()
+    member_email = f"feature-{uuid.uuid4().hex}@example.com"
+    member_result = asyncio.run(req("POST", "/api/v1/auth/register", json={
+        "email": member_email, "full_name": "Invited Feature QA", "password": "correct-horse-battery"
+    }))
+    assert member_result.status_code == 201
+    member = {"Authorization": "Bearer " + member_result.json()["access_token"]}
+    organization = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "Notification QA"}))
+    assert organization.status_code == 201
+    workspace_id = organization.json()["default_workspace"]["id"]
+    invited = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/invites", headers=owner, json={"email": member_email, "role": "member"}))
+    assert invited.status_code == 201
+    inbox = asyncio.run(req("GET", "/api/v1/notifications", headers=member))
+    assert inbox.status_code == 200
+    assert any(item["kind"] == "workspace_activity" and item["title"] == "Workspace invitation" for item in inbox.json()["items"])
