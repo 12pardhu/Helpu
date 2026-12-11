@@ -111,3 +111,18 @@ This remains preparatory plumbing. RLS policies are still not installed or enabl
 ## PostgreSQL RLS inventory tooling
 
 Added `scripts/postgres_rls_inventory.py`, a read-only staging audit that enumerates public tables, flags common tenant/owner columns (`user_id`, `owner_user_id`, `workspace_id`, `organization_id`, `team_id`), and reports whether RLS/FORCE RLS and policies are present. It refuses non-PostgreSQL URLs and performs no schema or data mutations. Run it against a restored staging database before designing the complete policy set. It has not yet been run against NOVA's live PostgreSQL schema.
+
+
+## Runtime-role readiness gate
+
+Added scripts/postgres_rls_role_preflight.py. This read-only check connects using the intended runtime DATABASE_URL and requires an explicit NOVA_RLS_RUNTIME_ROLE. It verifies that the connected role matches that value, is not a superuser, has no BYPASSRLS attribute, does not own protected tables unless FORCE ROW LEVEL SECURITY is active, and that the inspected core tables have RLS enabled and at least one policy.
+
+The gate is intentionally expected to fail today because RLS policies have not been installed. A passing result is necessary but not sufficient: policy expressions still require independent review for owner access, explicit shares, revocation, active workspace/organization membership, child-table joins, and background/service access. The script inspects only the four primary resource tables and does not certify the whole schema.
+
+Example (staging only):
+
+    DATABASE_URL=postgresql+psycopg://...
+    NOVA_RLS_RUNTIME_ROLE=nova_app
+    python scripts/postgres_rls_role_preflight.py
+
+No database changes are made.
