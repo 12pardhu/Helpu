@@ -342,3 +342,38 @@ def test_workspace_member_admin_cannot_change_owner_or_self_suspend():
     assert changed.status_code == 409
     self_suspend = asyncio.run(req("DELETE", f"/api/v1/workspaces/{workspace_id}/members/{owner_user.id}", headers=owner))
     assert self_suspend.status_code == 409
+
+
+def test_workspace_membership_does_not_grant_implicit_access_to_other_users_resources():
+    from helpu import SessionDB, CopilotSession, Document, Resume, KnowledgeCollection, User
+
+    owner, _ = auth()
+    member, member_email = auth()
+    created = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "NOVA Resource Isolation QA"}))
+    workspace_id = created.json()["default_workspace"]["id"]
+    added = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/members", headers=owner, json={"email": member_email, "role": "member"}))
+    assert added.status_code == 201
+
+    with SessionDB() as session:
+        # Resolve the owner from the bearer token through the existing auth helper's
+        # account record, then seed workspace-owned resources for that account.
+        from helpu import decode_token
+        owner_payload = decode_token(owner["Authorization"].split(" ", 1)[1])
+        owner_id = int(owner_payload["sub"])
+        collection = KnowledgeCollection(user_id=owner_id, workspace_id=workspace_id, name="Private collection", description="")
+        session.add(collection)
+        session.flush()
+        doc = Document(user_id=owner_id, workspace_id=workspace_id, collection_id=collection.id, filename="private.txt", content="private workspace document")
+        resume = Resume(user_id=owner_id, workspace_id=workspace_id, filename="private-resume.txt", content="private resume", extracted="{}")
+        meeting = CopilotSession(user_id=owner_id, workspace_id=workspace_id, title="Private meeting", kind="meeting")
+        session.add_all([doc, resume, meeting])
+        session.commit()
+        doc_id, resume_id, session_id = doc.id, resume.id, meeting.id
+
+    assert asyncio.run(req("GET", f"/api/v1/sessions?workspace_id={workspace_id}", headers=member)).json() == []
+    assert asyncio.run(req("GET", f"/api/v1/documents?workspace_id={workspace_id}", headers=member)).json() == []
+    assert asyncio.run(req("GET", f"/api/v1/resumes?workspace_id={workspace_id}", headers=member)).json() == []
+    assert asyncio.run(req("GET", f"/api/v1/collections?workspace_id={workspace_id}", headers=member)).json() == []
+    assert asyncio.run(req("GET", f"/api/v1/sessions/{session_id}", headers=member)).status_code == 404
+    assert asyncio.run(req("GET", f"/api/v1/resumes/{resume_id}", headers=member)).status_code == 404
+    assert asyncio.run(req("PATCH", f"/api/v1/documents/{doc_id}", headers=member, json={"collection_id": None})).status_code == 404
