@@ -316,3 +316,13 @@ This batch does not activate RLS or change production database policy. The conte
 - Hardened `set_tenant_context` to accept only positive integer user/workspace IDs; booleans, strings, zero, and negative values now raise `ValueError` before session context or SQL settings are modified.
 - Added regression tests for invalid user and workspace identities. Existing SQLite no-op behavior and PostgreSQL transaction restoration behavior remain covered.
 - This is defense-in-depth for future RLS context; it does not enable RLS or replace route-level authentication/workspace authorization.
+
+
+## PostgreSQL RLS foundation milestone (2026-12-11)
+
+- Added Alembic revision `0018_rls_context_helpers` with ordinary invoker SQL functions `public.nova_current_user_id()` and `public.nova_current_workspace_id()`. They parse only transaction-local settings, reject malformed/non-positive/out-of-range values as NULL, and do not query protected tables or bypass RLS.
+- Moved tenant-context binding ahead of authenticated `users` row reads in the HTTP bearer dependency, live-transcription WebSocket, and legacy team-session WebSocket. Workspace transcription binds the workspace only after `resolve_workspace(..., write=True)` succeeds.
+- Added AST regression tests for context-before-user-lookup ordering and static guardrails ensuring the helper migration does not create SECURITY DEFINER functions or enable/force RLS.
+- Added `scripts/postgres_rls_context_smoke.py` and a disposable PostgreSQL 16 CI service. CI now upgrades the full Alembic chain against PostgreSQL and exercises malformed IDs, valid IDs, and transaction-local reset behavior.
+- The migration is additive and reversible. No row policies are installed; RLS is not enabled. The smoke test is not a restricted-runtime-role tenant-isolation certification.
+- Remaining blockers before any RLS policy rollout: pre-authentication and background-service access strategy; complete HTTP workspace context propagation; SQL-level audit of every protected query; policy coverage for all 35 model tables and legacy team/capability grants; restricted-role integration tests for read/write/revoke/suspend/expiry behavior; staging rehearsal and rollback.
