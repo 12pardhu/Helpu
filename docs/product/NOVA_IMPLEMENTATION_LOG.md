@@ -350,3 +350,12 @@ This batch does not activate RLS or change production database policy. The conte
 - Existing HTTP routes that use `resolve_workspace()` now inherit the validated workspace context without each route reimplementing the binding sequence.
 - Added AST regression tests in `tests/test_workspace_context_binding.py` to enforce the authorization-before-context ordering and the use of the resolved workspace ID.
 - This remains groundwork, not RLS activation. Resource reads that occur before workspace resolution, authentication/account lifecycle paths, webhooks, workers, CLI commands and other service entry points still require explicit coverage. Application-table RLS remains disabled.
+
+
+## Workspace administration and invitation context coverage (2026-12-11)
+
+- Extended post-authorization tenant context binding to workspace admin checks, direct member addition, invitation creation/list/revocation, and invitation acceptance.
+- Admin paths bind only after both active workspace and organization memberships are confirmed with an owner/admin role.
+- Invitation acceptance binds the workspace only after token hash lookup, expiry/revocation state, invited-email match, and active workspace validation.
+- Added `tests/test_workspace_admin_context_binding.py` to guard the authorization-before-context sequence.
+- Authentication lifecycle paths remain deliberately unbound to end-user context until a separate least-privilege pre-authentication strategy is designed. No application-table RLS policies have been installed or enabled.
