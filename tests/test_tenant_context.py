@@ -66,3 +66,44 @@ def test_tenant_context_clears_workspace_when_not_selected():
     session = FakeSession("postgresql")
     set_tenant_context(session, 42)
     assert session.current_connection.statements[1][1] == {"workspace_id": ""}
+
+
+
+def test_tenant_context_rejects_non_positive_user_id():
+    import pytest
+
+    session = FakeSession("postgresql")
+    with pytest.raises(ValueError, match="user_id must be a positive integer"):
+        set_tenant_context(session, 0)
+    assert "nova_tenant_context" not in session.info
+    assert session.current_connection.statements == []
+
+
+def test_tenant_context_rejects_boolean_user_id():
+    import pytest
+
+    session = FakeSession("postgresql")
+    with pytest.raises(ValueError, match="user_id must be a positive integer"):
+        set_tenant_context(session, True)
+    assert "nova_tenant_context" not in session.info
+    assert session.current_connection.statements == []
+
+
+def test_tenant_context_rejects_non_integer_workspace_id():
+    import pytest
+
+    session = FakeSession("postgresql")
+    with pytest.raises(ValueError, match="workspace_id must be a positive integer"):
+        set_tenant_context(session, 42, "7")
+    assert "nova_tenant_context" not in session.info
+    assert session.current_connection.statements == []
+
+
+def test_tenant_context_rejects_negative_workspace_id():
+    import pytest
+
+    session = FakeSession("postgresql")
+    with pytest.raises(ValueError, match="workspace_id must be a positive integer"):
+        set_tenant_context(session, 42, -7)
+    assert "nova_tenant_context" not in session.info
+    assert session.current_connection.statements == []
