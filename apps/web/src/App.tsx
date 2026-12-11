@@ -209,6 +209,33 @@ export default function App() {
       setStatus("Workspace invitation revoked.");
     } catch(e:any) { setError(readableError(e?.message??e)); }
   }
+  async function manageWorkspaceMembers() {
+    if(!activeWorkspaceId)return;
+    try {
+      const members=await api<any[]>("/workspaces/"+activeWorkspaceId+"/members");
+      if(!members.length){setStatus("No workspace members found.");return;}
+      const choices=members.map(row=>row.user_id+" — "+row.email+" ["+row.role+"/"+row.status+"]").join("\\n");
+      const selected=window.prompt("Enter member user ID to manage:\\n"+choices);
+      if(!selected?.trim())return;
+      const id=Number(selected);const member=members.find(row=>row.user_id===id);
+      if(!Number.isInteger(id)||!member){setError("Choose a valid member user ID.");return;}
+      const action=window.prompt("Choose action: role or suspend. For role, enter admin, member or viewer.", "role");
+      if(action==="suspend"){await api("/workspaces/"+activeWorkspaceId+"/members/"+id,{method:"DELETE"});setStatus("Member suspended.");}
+      else if(action==="role"){
+        const role=window.prompt("New role: admin, member or viewer",member.role);
+        if(!role)return;if(!["admin","member","viewer"].includes(role)){setError("Choose admin, member or viewer.");return;}
+        await api("/workspaces/"+activeWorkspaceId+"/members/"+id,{method:"PATCH",body:JSON.stringify({role})});setStatus("Member role updated.");
+      } else return;
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function viewWorkspaceAudit() {
+    if(!activeWorkspaceId)return;
+    try {
+      const rows=await api<any[]>("/workspaces/"+activeWorkspaceId+"/audit");
+      if(!rows.length){setStatus("No workspace audit events recorded yet.");return;}
+      setStatus(rows.slice(0,8).map(row=>new Date(row.created_at).toLocaleString()+" · "+row.action+" · user "+(row.subject_user_id??"—")).join(" | "));
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
   async function createOrganization() {
     const name=window.prompt("Organization name:");if(!name?.trim())return;
     try {
@@ -790,7 +817,7 @@ export default function App() {
       <div className="sidebar-bottom"><div className="user-mini"><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div><div><b>{user.full_name||user.email}</b><small>{user.plan?.toUpperCase()} PLAN</small></div></div><button className="logout" onClick={logout}><LogOut size={16}/> Sign out</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createWorkspace}>New workspace</button><button className="secondary" onClick={inviteWorkspaceMember}>Invite member</button><button className="secondary" onClick={manageWorkspaceInvites}>Pending invites</button><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createWorkspace}>New workspace</button><button className="secondary" onClick={inviteWorkspaceMember}>Invite member</button><button className="secondary" onClick={manageWorkspaceInvites}>Pending invites</button><button className="secondary" onClick={manageWorkspaceMembers}>Manage members</button><button className="secondary" onClick={viewWorkspaceAudit}>Workspace audit</button><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
       {error&&<div className="alert error">{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
       {status&&<div className="alert success">{status}<button onClick={()=>setStatus("")}><X size={14}/></button></div>}
 
