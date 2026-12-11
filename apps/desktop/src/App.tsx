@@ -21,6 +21,10 @@ export default function App() {
   const [followUpQuestions, setFollowUpQuestions] = useState<string[]>([]);
   const [followUpBusy, setFollowUpBusy] = useState(false);
   const [status, setStatus] = useState("Audio and screen capture are off.");
+  const [sessionHistory, setSessionHistory] = useState<any[]>([]);
+  const [inbox, setInbox] = useState<any[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [panel, setPanel] = useState<"history"|"notifications"|null>(null);
   const [busy, setBusy] = useState(false);
   const [loggedInEmail, setLoggedInEmail] = useState("");
   const [sessionId, setSessionId] = useState<number | null>(null);
@@ -103,7 +107,37 @@ export default function App() {
     api("/auth/me").then((u) => setLoggedInEmail(u.email)).catch(async () => {
       await window.helpuDesktop.clearSharedToken(); setToken(null);
     });
+    void refreshWorkspacePanels();
   }, [token, base]);
+
+  async function refreshWorkspacePanels() {
+    try {
+      const [sessions, notifications] = await Promise.all([api("/sessions"), api("/notifications")]);
+      setSessionHistory(Array.isArray(sessions) ? sessions : []);
+      setInbox(notifications.items || []);
+      setUnreadCount(notifications.unread_count || 0);
+    } catch (error) { setStatus("Workspace refresh: " + (error as Error).message); }
+  }
+
+  async function openHistorySession(id:number) {
+    try {
+      const item=await api("/sessions/"+id);
+      setSessionId(item.id); setMode(item.session_type || "general");
+      void window.helpuDesktop.setActiveSession({sessionId:item.id,mode:item.session_type || "general"});
+      setPrompt(item.transcript || item.content || ""); setPanel(null);
+      setStatus("Session #"+id+" loaded. Continue with its saved context.");
+    } catch(error) { setStatus((error as Error).message); }
+  }
+
+  async function markInboxRead(id:string) {
+    try { await api("/notifications/"+encodeURIComponent(id)+"/read",{method:"POST"}); await refreshWorkspacePanels(); }
+    catch(error) { setStatus((error as Error).message); }
+  }
+
+  async function markInboxReadAll() {
+    try { await api("/notifications/read-all",{method:"POST"}); await refreshWorkspacePanels(); }
+    catch(error) { setStatus((error as Error).message); }
+  }
 
   async function authenticate() {
     setBusy(true); setStatus("Signing in…");
@@ -397,11 +431,12 @@ export default function App() {
   </main>;
 
   return <main className={isFloating ? "app floating" : "app"}>
-    <header className="topbar"><div className="brand"><Sparkles size={18}/> NOVA <span>{isFloating ? "QUICK COPILOT" : "DESKTOP"}</span></div><div className="top-actions"><span className="online"><i/> Connected</span>{isFloating ? <><button className="icon-button" title="Focus main NOVA window" onClick={() => window.helpuDesktop.focusMainWindow()}><Monitor size={16}/></button><button className="icon-button" title="Hide floating assistant" onClick={() => window.helpuDesktop.hideFloatingWindow()}><EyeOff size={16}/></button></> : <button className="icon-button" title="Open floating assistant (Ctrl+Shift+H)" onClick={() => window.helpuDesktop.toggleFloating()}><Pin size={16}/></button>}<button className="icon-button" title="Sign out on all desktop windows" onClick={logout}><LogOut size={16}/></button></div></header>
+    <header className="topbar"><div className="brand"><Sparkles size={18}/> NOVA <span>{isFloating ? "QUICK COPILOT" : "DESKTOP"}</span></div><div className="top-actions"><span className="online"><i/> Connected</span>{isFloating ? <><button className="icon-button" title="Focus main NOVA window" onClick={() => window.helpuDesktop.focusMainWindow()}><Monitor size={16}/></button><button className="icon-button" title="Hide floating assistant" onClick={() => window.helpuDesktop.hideFloatingWindow()}><EyeOff size={16}/></button></> : <button className="icon-button" title="Open floating assistant (Ctrl+Shift+H)" onClick={() => window.helpuDesktop.toggleFloating()}><Pin size={16}/></button>}<button className="icon-button" title="Session history" onClick={()=>{setPanel(panel==="history"?null:"history");void refreshWorkspacePanels();}}><span className="desktop-count">{sessionHistory.length}</span> History</button><button className="icon-button" title="Notifications" onClick={()=>{setPanel(panel==="notifications"?null:"notifications");void refreshWorkspacePanels();}}>Inbox{unreadCount>0&&<span className="desktop-unread">{unreadCount>99?"99+":unreadCount}</span>}</button><button className="icon-button" title="Sign out on all desktop windows" onClick={logout}><LogOut size={16}/></button></div></header>
     {isFloating && <section className="overlay-toolbar">
       <label><input type="checkbox" checked={overlayPinned} onChange={e => { setOverlayPinned(e.target.checked); void window.helpuDesktop.setOverlayOptions({ pinned: e.target.checked, opacity: overlayOpacity }); }}/> Always on top</label>
       <label className="opacity-control">Opacity <input aria-label="Overlay opacity" type="range" min="55" max="100" value={Math.round(overlayOpacity * 100)} onChange={e => { const value = Number(e.target.value) / 100; setOverlayOpacity(value); void window.helpuDesktop.setOverlayOptions({ pinned: overlayPinned, opacity: value }); }}/><span>{Math.round(overlayOpacity * 100)}%</span></label>
     </section>}
+    {panel && <section className="desktop-panel"><div className="desktop-panel-heading"><h2>{panel==="history"?"Recent sessions":"Notifications"}</h2><div className="row-actions"><button className="secondary" onClick={refreshWorkspacePanels}>Refresh</button>{panel==="notifications"&&unreadCount>0&&<button className="secondary" onClick={markInboxReadAll}>Mark all read</button>}<button className="icon-button" onClick={()=>setPanel(null)}>Close</button></div></div>{panel==="history"?(sessionHistory.length?sessionHistory.map(item=><button className="desktop-list-item" key={item.id} onClick={()=>void openHistorySession(item.id)}><span><strong>{item.title||("Session #"+item.id)}</strong><small>{item.session_type||item.kind||"general"} · {item.created_at?new Date(item.created_at).toLocaleString():""}</small></span><span>Open →</span></button>):<p className="desktop-empty">No saved sessions yet.</p>):(inbox.length?inbox.map(item=><div className={"desktop-list-item "+(item.read?"":"unread")} key={item.id}><span><strong>{item.title||"NOVA notification"}</strong><small>{item.message||""}</small><small>{item.created_at?new Date(item.created_at).toLocaleString():""}</small></span>{!item.read&&<button className="secondary" onClick={()=>void markInboxRead(item.id)}>Mark read</button>}</div>):<p className="desktop-empty">You're all caught up.</p>)}</section>}
     {sessionId !== null && <div className="shared-session"><span className="status-dot"/> Shared session #{sessionId} · {mode}</div>}
     <section className="welcome"><div className="eyebrow">PRIVATE AI WORKSPACE</div><h1>{isFloating ? "Stay in your flow." : "Think clearly. Communicate confidently."}</h1><p>{loggedInEmail}</p></section>
     <section className="control-card">
