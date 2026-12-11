@@ -176,6 +176,24 @@ export default function App() {
       setSessions(sess);setDocuments(docs);setResumes(res);setCollections(groups);setSessionId(null);setMessages([]);setActiveCollectionId("");setSelectedDocs([]);
     } catch(e:any) { setError(readableError(e?.message??e)); }
   }
+  async function createWorkspace() {
+    const current=workspaces.find(row=>row.id===activeWorkspaceId);if(!current)return;
+    const name=window.prompt("Workspace name:");if(!name?.trim())return;
+    try {
+      const created=await api<any>("/organizations/"+current.organization_id+"/workspaces",{method:"POST",body:JSON.stringify({name:name.trim()})});
+      const rows=await api<any[]>("/workspaces");setWorkspaces(rows);await switchWorkspace(created.id);setStatus("Workspace created.");
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function inviteWorkspaceMember() {
+    if(!activeWorkspaceId)return;
+    const email=window.prompt("Registered NOVA user email to add:");if(!email?.trim())return;
+    const role=window.prompt("Role: admin, member or viewer","member")||"member";
+    if(!["admin","member","viewer"].includes(role)){setError("Choose admin, member or viewer.");return;}
+    try {
+      await api("/workspaces/"+activeWorkspaceId+"/members",{method:"POST",body:JSON.stringify({email:email.trim(),role})});
+      setStatus("Workspace member added.");
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
   async function createOrganization() {
     const name=window.prompt("Organization name:");if(!name?.trim())return;
     try {
@@ -748,7 +766,7 @@ export default function App() {
       <div className="sidebar-bottom"><div className="user-mini"><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div><div><b>{user.full_name||user.email}</b><small>{user.plan?.toUpperCase()} PLAN</small></div></div><button className="logout" onClick={logout}><LogOut size={16}/> Sign out</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createWorkspace}>New workspace</button><button className="secondary" onClick={inviteWorkspaceMember}>Add member</button><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
       {error&&<div className="alert error">{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
       {status&&<div className="alert success">{status}<button onClick={()=>setStatus("")}><X size={14}/></button></div>}
 
