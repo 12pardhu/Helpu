@@ -399,10 +399,11 @@ recovery_rate_limit_store=create_rate_limit_store(window_seconds=900,max_keys=50
 def enforce_recovery_rate_limit(request:Request,email:str,purpose:str)->None:
  ip=request.client.host if request.client else "unknown"
  identity=hmac.new(JWT_SECRET.encode(),email.strip().lower().encode(),hashlib.sha256).hexdigest()
+ ip_identity=hmac.new(JWT_SECRET.encode(),ip.encode(),hashlib.sha256).hexdigest()
  try:
   checks=[
    recovery_rate_limit_store.check(purpose+":email:"+identity,5),
-   recovery_rate_limit_store.check(purpose+":ip:"+ip,20),
+   recovery_rate_limit_store.check(purpose+":ip:"+ip_identity,20),
   ]
  except Exception:
   # Never silently fall back to per-process limits when shared storage is configured.
@@ -425,7 +426,8 @@ async def best_effort_rate_limit(request,call_next):
    limit=rate_limit_settings()[group]
    ip=request.client.host if request.client else "unknown"
    try:
-    allowed,retry_after,remaining=rate_limit_store.check(ip+":"+group,limit)
+    ip_key=hmac.new(JWT_SECRET.encode(),ip.encode(),hashlib.sha256).hexdigest()
+    allowed,retry_after,remaining=rate_limit_store.check(ip_key+":"+group,limit)
    except Exception:
     return JSONResponse(status_code=503,content={"detail":"Request protection is temporarily unavailable. Please retry shortly."})
    if not allowed:
