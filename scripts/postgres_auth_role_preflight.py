@@ -62,6 +62,17 @@ def main() -> int:
             if owner["rolcanlogin"]:
                 print("WARNING: migration role can log in; prefer a NOLOGIN owner role")
 
+            can_connect = connection.execute(text("""
+                SELECT has_database_privilege(:role, current_database(), 'CONNECT')
+            """), {"role": auth_role}).scalar_one()
+            can_use_schema = connection.execute(text("""
+                SELECT has_schema_privilege(:role, 'public', 'USAGE')
+            """), {"role": auth_role}).scalar_one()
+            if not can_connect:
+                failures.append("authentication role lacks CONNECT on current database")
+            if not can_use_schema:
+                failures.append("authentication role lacks USAGE on public schema")
+
             membership = connection.execute(text("""
                 SELECT pg_has_role(:auth_role, :owner_role, 'MEMBER')
             """), {"auth_role": auth_role, "owner_role": owner_role}).scalar_one()
