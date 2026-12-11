@@ -579,3 +579,13 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Session totals now apply the same active workspace/organization membership filter as session listing.
 - Added live AI/audio quota snapshots to analytics so usage dashboards can show remaining entitlements without duplicating quota logic.
 - Expanded API regression assertions for the analytics activity window and quota payload.
+
+
+## Notification preference implementation batch
+
+- [x] Added account-level preferences for optional workspace activity updates and product announcements.
+- [x] Kept essential account-security notices outside the optional toggles.
+- [x] Validated notification keys and strict boolean values server-side; unknown keys and malformed values are rejected.
+- [x] Persisted preferences through the existing settings record without a schema migration.
+- [x] Added web settings controls and regression tests for defaults, persistence, invalid values and unsupported keys.
+- [ ] Notification delivery channels and event-triggered email/in-app dispatch remain a separate implementation task; these controls store user preferences and do not claim delivery is active.

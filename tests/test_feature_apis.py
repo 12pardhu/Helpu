@@ -471,3 +471,37 @@ def test_meeting_intelligence_respects_transcript_saving_preference(monkeypatch)
     exported = asyncio.run(req("GET", f"/api/v1/meetings/{sid}/export", headers=owner))
     assert exported.status_code == 200
     assert "Reviewed Transcript" not in exported.json()["markdown"]
+
+
+def test_notification_preferences_are_validated_and_persisted():
+    h = auth()
+    defaults = asyncio.run(req("GET", "/api/v1/settings", headers=h))
+    assert defaults.status_code == 200
+    assert defaults.json()["preferences"]["notifications"] == {
+        "workspace_activity": True, "product_updates": False
+    }
+
+    saved = asyncio.run(req("PUT", "/api/v1/settings", headers=h, json={
+        "preferences": {"notifications": {
+            "workspace_activity": False, "product_updates": True
+        }}
+    }))
+    assert saved.status_code == 200
+    assert saved.json()["preferences"]["notifications"] == {
+        "workspace_activity": False, "product_updates": True
+    }
+
+    reloaded = asyncio.run(req("GET", "/api/v1/settings", headers=h))
+    assert reloaded.json()["preferences"]["notifications"] == {
+        "workspace_activity": False, "product_updates": True
+    }
+
+    invalid_type = asyncio.run(req("PUT", "/api/v1/settings", headers=h, json={
+        "preferences": {"notifications": {"product_updates": "yes"}}
+    }))
+    assert invalid_type.status_code == 422
+
+    invalid_key = asyncio.run(req("PUT", "/api/v1/settings", headers=h, json={
+        "preferences": {"notifications": {"send_all_data": True}}
+    }))
+    assert invalid_key.status_code == 422

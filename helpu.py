@@ -2341,17 +2341,25 @@ async def stripe_webhook(request:Request,s:Session=Depends(db)):
 @app.get("/api/v1/settings")
 def get_settings(u:User=Depends(current),s:Session=Depends(db)):
  x=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
- return {"preferences":json.loads(x.preferences) if x else {"theme":"dark","language":"en","response_style":"interview-ready","save_transcripts":True,"retention_days":90}}
+ return {"preferences":json.loads(x.preferences) if x else {"theme":"dark","language":"en","response_style":"interview-ready","save_transcripts":True,"retention_days":90,"notifications":{"workspace_activity":True,"product_updates":False}}}
 @app.put("/api/v1/settings")
 def put_settings(x:SettingsUpdate,u:User=Depends(current),s:Session=Depends(db)):
- allowed={"theme","language","response_style","save_transcripts","retention_days","preferred_ai_model"}
+ allowed={"theme","language","response_style","save_transcripts","retention_days","preferred_ai_model","notifications"}
  if "theme" in x.preferences and x.preferences["theme"] not in ("dark","light","system"): raise HTTPException(422,"Theme must be dark, light or system.")
  if "language" in x.preferences and x.preferences["language"] not in ("en","te","es"): raise HTTPException(422,"Language must be English, Telugu or Spanish.")
  if x.preferences.get("preferred_ai_model") and x.preferences["preferred_ai_model"] not in allowed_ai_models(): raise HTTPException(422,"Preferred model is not enabled for this workspace.")
+ if "notifications" in x.preferences:
+  notification_options=x.preferences["notifications"]
+  if not isinstance(notification_options,dict) or set(notification_options)-{"workspace_activity","product_updates"}:
+   raise HTTPException(422,"Notification preferences contain unsupported options.")
+  if any(type(value) is not bool for value in notification_options.values()):
+   raise HTTPException(422,"Notification preferences must be boolean values.")
  row=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
  try: existing=json.loads(row.preferences) if row else {}
  except Exception: existing={}
  prefs={**existing,**{k:v for k,v in x.preferences.items() if k in allowed}}
+ if "notifications" in x.preferences:
+  prefs["notifications"]={**{"workspace_activity":True,"product_updates":False},**x.preferences["notifications"]}
  if "custom_assistants" in x.preferences:
   profiles=x.preferences["custom_assistants"]
   if not isinstance(profiles,list) or len(profiles)>10: raise HTTPException(422,"Create up to 10 custom assistants.")
