@@ -455,3 +455,11 @@ This batch does not activate RLS or change production database policy. The conte
 - Extended the read-only preflight to require the exact columns used by ORM entity reads and inserts, including Python-defaulted timestamps, and to reject broad table grants and unrelated table privileges.
 - Kept user reads limited to identity/password-validation fields and updates limited to password/token-version.
 - No production grants, database schema, application connection wiring, secrets or Render settings were changed. A dedicated FastAPI auth session remains a separate implementation/release gate.
+
+
+## Dedicated authentication session: first runtime slice (2026-12-11)
+
+- Added optional `NOVA_AUTH_DATABASE_URL`, a separate SQLAlchemy engine and `AuthSessionDB` factory. The URL must differ from `DATABASE_URL`; a configured connection never silently falls back.
+- Routed login, refresh, logout, password-reset request/consumption and email-verification request/consumption through `auth_db` when configured.
+- Kept registration and authenticated product/API operations on the primary DB because account provisioning and plan/workspace operations exceed the narrow auth role. Login/refresh no longer bootstrap plans; the first authenticated primary-session request does that.
+- Added AST regression tests for dependency routing and documented the shared-session compatibility fallback. No Render secrets, production credentials, grants, schema or deployment were changed.
