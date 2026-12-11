@@ -680,6 +680,7 @@ def add_workspace_member(workspace_id:int,x:WorkspaceMemberCreate,u:User=Depends
  member=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace_id,WorkspaceMembership.user_id==target.id))
  if member: member.role=x.role;member.status="active"
  else: s.add(WorkspaceMembership(workspace_id=workspace_id,user_id=target.id,role=x.role,status="active"))
+ record_workspace_audit(s,workspace_id,u.id,target.id,"member.added",{"role":x.role})
  s.commit()
  return {"workspace_id":workspace_id,"user_id":target.id,"role":x.role,"status":"active"}
 
@@ -702,7 +703,7 @@ async def create_workspace_invite(workspace_id:int,x:WorkspaceInviteCreate,reque
  for old in pending: old.revoked_at=now
  raw=secrets.token_urlsafe(36)
  invite=WorkspaceInvite(workspace_id=workspace_id,invited_email=email,role=x.role,token_hash=hashlib.sha256(raw.encode()).hexdigest(),invited_by_user_id=u.id,expires=now+timedelta(days=7))
- s.add(invite);s.flush()
+ s.add(invite);record_workspace_audit(s,workspace_id,u.id,None,"invite.created",{"email":email,"role":x.role});s.flush()
  base=os.getenv("APP_PUBLIC_URL","").rstrip("/") or str(request.base_url).rstrip("/")
  invite_url=base+"/?workspace_invite="+quote(raw,safe="")
  delivered=False
@@ -733,7 +734,7 @@ def revoke_workspace_invite(workspace_id:int,invite_id:int,u:User=Depends(curren
  if not actor or actor.role not in ("owner","admin") or not org_actor or org_actor.role not in ("owner","admin"): raise HTTPException(403,"Workspace and organization admin access required")
  invite=s.scalar(select(WorkspaceInvite).where(WorkspaceInvite.id==invite_id,WorkspaceInvite.workspace_id==workspace_id,WorkspaceInvite.accepted_at.is_(None),WorkspaceInvite.revoked_at.is_(None)))
  if not invite: raise HTTPException(404,"Pending invitation not found")
- invite.revoked_at=datetime.now(timezone.utc);s.commit()
+ invite.revoked_at=datetime.now(timezone.utc);record_workspace_audit(s,workspace_id,u.id,None,"invite.revoked",{"email":invite.invited_email});s.commit()
 
 @app.post("/api/v1/workspace-invites/accept")
 def accept_workspace_invite(x:WorkspaceInviteAccept,u:User=Depends(current),s:Session=Depends(db)):
@@ -751,7 +752,7 @@ def accept_workspace_invite(x:WorkspaceInviteAccept,u:User=Depends(current),s:Se
  member=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace.id,WorkspaceMembership.user_id==u.id))
  if member: member.role=invite.role;member.status="active"
  else: s.add(WorkspaceMembership(workspace_id=workspace.id,user_id=u.id,role=invite.role,status="active"))
- invite.accepted_at=datetime.now(timezone.utc);s.commit()
+ invite.accepted_at=datetime.now(timezone.utc);record_workspace_audit(s,workspace.id,u.id,u.id,"invite.accepted",{"role":invite.role});s.commit()
  return {"workspace_id":workspace.id,"organization_id":workspace.organization_id,"role":invite.role,"status":"active"}
 
 @app.get("/api/v1/auth/me")
