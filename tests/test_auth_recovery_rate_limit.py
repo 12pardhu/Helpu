@@ -45,8 +45,8 @@ def test_recovery_limiter_uses_longer_window_and_hmac_identity():
     assert "hmac.new" in source
     assert "email.strip().lower()" in source
     assert "status_code=429" in source
-    assert 'purpose+":email:"+identity' in source
-    assert 'purpose+":ip:"+ip_identity' in source
+    assert 'purpose + ":email:" + identity' in source
+    assert 'purpose + ":ip:" + ip_identity' in source
 
 
 def test_rate_limit_store_blocks_at_limit_and_expires_old_entries():
