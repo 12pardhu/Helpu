@@ -367,6 +367,24 @@ def db():
  s=SessionDB()
  try: yield s
  finally: s.close()
+
+def ensure_personal_workspace(user:User,s:Session)->Workspace:
+ row=s.scalar(select(Workspace).join(Organization,Workspace.organization_id==Organization.id).where(Organization.created_by_user_id==user.id,Workspace.kind=="personal"))
+ if row: return row
+ org=Organization(name=(user.name or user.email.split("@")[0])+" Personal",slug="personal-"+str(user.id),created_by_user_id=user.id,status="active")
+ s.add(org); s.flush()
+ workspace=Workspace(organization_id=org.id,name="Personal",slug="personal",kind="personal",created_by_user_id=user.id,status="active")
+ s.add(workspace); s.flush()
+ s.add(OrganizationMembership(organization_id=org.id,user_id=user.id,role="owner",status="active"))
+ s.add(WorkspaceMembership(workspace_id=workspace.id,user_id=user.id,role="owner",status="active"))
+ return workspace
+
+def resolve_workspace(user:User,s:Session,workspace_id:int|None=None)->Workspace:
+ if workspace_id is None: return ensure_personal_workspace(user,s)
+ row=s.scalar(select(Workspace).join(WorkspaceMembership,WorkspaceMembership.workspace_id==Workspace.id).join(OrganizationMembership,OrganizationMembership.organization_id==Workspace.organization_id).where(Workspace.id==workspace_id,Workspace.status=="active",WorkspaceMembership.user_id==user.id,WorkspaceMembership.status=="active",OrganizationMembership.user_id==user.id,OrganizationMembership.status=="active"))
+ if not row: raise HTTPException(404,"Workspace not found")
+ return row
+
 def b64(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 def unb64(s): return base64.urlsafe_b64decode(s+"="*(-len(s)%4))
 def hashpw(p):
@@ -534,7 +552,7 @@ async def register(x:Register,s:Session=Depends(db)):
  email=str(x.email).lower()
  if s.scalar(select(User).where(User.email==email)): raise HTTPException(409,"Email already registered")
  u=User(email=email,name=x.full_name.strip(),password=hashpw(x.password)); s.add(u); s.flush()
- s.add(EmailStatus(user_id=u.id,verified=0)); s.add(UserPlan(user_id=u.id,plan="free",status="active")); s.commit(); s.refresh(u); u.plan="free"; u.plan_status="active"
+ s.add(EmailStatus(user_id=u.id,verified=0)); s.add(UserPlan(user_id=u.id,plan="free",status="active")); s.flush(); ensure_personal_workspace(u,s); s.commit(); s.refresh(u); u.plan="free"; u.plan_status="active"
  if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
   try: await issue_account_token(u,"verify",s)
   except Exception: pass
@@ -581,7 +599,7 @@ def sessions(u:User=Depends(current),s:Session=Depends(db),q:str="",session_type
  return [sessionview(x) for x in s.scalars(query.order_by(CopilotSession.created.desc())).all()]
 @app.post("/api/v1/sessions",status_code=201)
 def new_session(x:NewSession,u:User=Depends(current),s:Session=Depends(db)):
- z=CopilotSession(user_id=u.id,title=x.title,kind=x.session_type); s.add(z); s.commit(); s.refresh(z); return sessionview(z)
+ workspace=resolve_workspace(u,s,x.workspace_id); z=CopilotSession(user_id=u.id,workspace_id=workspace.id,title=x.title,kind=x.session_type); s.add(z); s.commit(); s.refresh(z); return sessionview(z)
 @app.get("/api/v1/sessions/{sid}")
 def get_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
  z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
@@ -602,7 +620,7 @@ def create_collection(payload:dict,u:User=Depends(current),s:Session=Depends(db)
  if not name or len(name)>100: raise HTTPException(422,"Collection name must contain 1–100 characters.")
  if len(description)>300: raise HTTPException(422,"Description must be 300 characters or fewer.")
  if s.scalar(select(KnowledgeCollection).where(KnowledgeCollection.user_id==u.id,func.lower(KnowledgeCollection.name)==name.lower())): raise HTTPException(409,"A collection with this name already exists.")
- row=KnowledgeCollection(user_id=u.id,name=name,description=description); s.add(row); s.commit(); s.refresh(row)
+ workspace=resolve_workspace(u,s,int(payload["workspace_id"]) if payload.get("workspace_id") else None); row=KnowledgeCollection(user_id=u.id,workspace_id=workspace.id,name=name,description=description); s.add(row); s.commit(); s.refresh(row)
  return {"id":row.id,"name":row.name,"description":row.description,"document_count":0,"created_at":row.created.isoformat()}
 @app.get("/api/v1/collections")
 def list_collections(u:User=Depends(current),s:Session=Depends(db)):
@@ -649,7 +667,7 @@ async def upload(file:UploadFile=File(...),collection_id:int|None=Form(None),u:U
   content="\n".join(p.text for p in Doc(io.BytesIO(raw)).paragraphs)
  else: raise HTTPException(415,"Upload PDF, DOCX, TXT or MD")
  if not content.strip(): raise HTTPException(422,"No readable text found")
- d=Document(user_id=u.id,collection_id=collection_id,filename=name[:255],content=content[:500000]); s.add(d); s.commit(); s.refresh(d)
+ workspace=resolve_workspace(u,s); d=Document(user_id=u.id,workspace_id=workspace.id,collection_id=collection_id,filename=name[:255],content=content[:500000]); s.add(d); s.commit(); s.refresh(d)
  from helpu_services.intelligence import split_text
  pieces=split_text(d.content,size=1100,overlap=140)[:500]
  rows=[DocumentChunk(document_id=d.id,user_id=u.id,filename=d.filename,chunk_index=i,content=piece) for i,piece in enumerate(pieces)]
@@ -1336,7 +1354,7 @@ async def create_resume(file:UploadFile=File(...),u:User=Depends(current),s:Sess
  else: raise HTTPException(415,"Upload PDF, DOCX or TXT")
  if not content.strip(): raise HTTPException(422,"No readable text found in resume")
  extracted=extract_resume_fields(content)
- obj=Resume(user_id=u.id,filename=name[:255],content=content[:500000],extracted=json.dumps(extracted))
+ workspace=resolve_workspace(u,s); obj=Resume(user_id=u.id,workspace_id=workspace.id,filename=name[:255],content=content[:500000],extracted=json.dumps(extracted))
  s.add(obj); s.commit(); s.refresh(obj)
  return {"id":obj.id,"filename":obj.filename,"extracted":extracted,"created_at":obj.created.isoformat()}
 @app.post("/api/v1/resumes/{rid}/analyze")
