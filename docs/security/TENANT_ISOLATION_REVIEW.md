@@ -1,0 +1,50 @@
+# NOVA Tenant Isolation and Authorization Review
+
+**Branch:** `feat/commercial-copilot-blueprint`  
+**Status:** In progress — this is an engineering review, not a certification of full multi-tenancy.
+
+## Current isolation model
+
+NOVA currently uses per-user ownership as the primary data boundary. Personal sessions, collections, documents, resumes, settings, usage and related records carry a `user_id`; handlers generally scope lookups and lists to the authenticated user. Team collaboration is an explicit sharing layer over personal documents and sessions, using active team membership plus resource-share records.
+
+This is a useful single-account and shared-team foundation, but it is not yet a generalized tenant/workspace architecture. There is no first-class organization/workspace tenant key consistently carried by every domain record, and database-enforced row-level security is not configured.
+
+## Reviewed authorization surfaces
+
+| Surface | Current guard | Remaining verification |
+|---|---|---|
+| Authentication | Signed access token, expiry and token-version check in HTTP auth dependency | Refresh rotation, concurrent revocation and device/session policy |
+| Personal sessions | Owner-scoped reads, updates and deletes | Audit every session-related endpoint and exports |
+| Collections/documents/chunks | User-scoped ownership checks; collection ownership checked on assignment | Search/retrieval query audit, background tasks and deletion cascades |
+| Resumes | User ownership checks on resource endpoints | Analyze/edit/delete and export negative tests |
+| Meeting intelligence/actions | Session and user IDs used in data model | Verify every action/insight query uses both owner and session scope |
+| Team membership | Active membership required for team routes | Role matrix and membership-change race tests |
+| Shared documents | Explicit team-document share row; member must be active | Verify viewer/member/admin share and revoke policy |
+| Shared sessions | Explicit team-session share row and viewer/editor role | Verify all API and WebSocket operations after revocation |
+| Team audit | Active membership plus owner/admin role; team-scoped pagination | Retention, export controls and tamper-evidence requirements |
+| Transcription WebSocket | Signed token checked before provider use; now also checks token version | Add integration coverage for expired tokens and invalid team credit scope |
+| Team collaboration WebSocket | Signed token, token-version check, active membership and explicit session share | Verify live disconnect/revocation and room cleanup under concurrency |
+| Screen analysis | Authenticated user; optional session checked by shared-session access helper; team membership checked | Ensure team session access is required for all team context paths |
+| Usage and billing | Usage keyed to user; team credits keyed to team | Payments remain disabled; audit aggregation and cross-team accounting |
+| Admin endpoints | Super-admin/email allowlist checks in selected handlers | Centralize admin authorization and test all admin routes |
+
+## Security fix in this batch
+
+The transcription WebSocket previously validated the JWT signature and expiry but did not compare the token's `ver` claim with the user's current `token_version`. That meant a token revoked by account security actions could remain usable on this WebSocket until expiry. The handler now performs the same token-version comparison as the HTTP authentication dependency and the team collaboration WebSocket.
+
+A regression test was added to increment a user's token version and verify that the stale token is rejected during the WebSocket handshake.
+
+## Required next controls before commercial multi-tenancy
+
+1. Define first-class `Organization` and `Workspace` entities, membership roles, active workspace selection and ownership-transfer semantics.
+2. Decide whether users may belong to multiple customer organizations and how personal data is migrated or kept separate.
+3. Add tenant/workspace ownership to every tenant-scoped table, including sessions, messages (through session), meeting insights/actions, documents/chunks, resumes, settings, usage, artifacts, team shares, audit events and background-job payloads.
+4. Enforce tenant scope in a centralized authorization/data-access layer. Do not trust client-supplied tenant IDs; derive active tenant access from authenticated membership.
+5. Add PostgreSQL row-level security only after application-level scope and connection-pool/session context are designed and tested together.
+6. Add cross-tenant negative tests for every resource family and every read/write/export/delete path. Include WebSocket, shared links, AI retrieval and background jobs.
+7. Add migration preflight, data backfill, duplicate/orphan detection, rollback plan and restore rehearsal before production migration.
+8. Review object storage keys, signed URLs, logs, telemetry, caches and embeddings for tenant identifiers and isolation.
+
+## Release rule
+
+Do not describe NOVA as production-ready multi-tenant SaaS until the tenant model, migration, authorization matrix, cross-tenant tests, PostgreSQL policy, backup/restore and operational controls have all passed. Keep payments disabled. Do not deploy or mutate production infrastructure as part of this review.
