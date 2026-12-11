@@ -106,7 +106,11 @@ def main() -> int:
                 raise AssertionError("WITH CHECK allowed ownership reassignment")
 
             connection.execute(text("RESET ROLE"))
-            connection.execute(text("DROP ROLE nova_rls_probe_runtime"))
+
+        # The ON COMMIT DROP temp table is gone before its temporary test role
+        # is removed, so the role has no remaining object grants.
+        with engine.begin() as connection:
+            connection.execute(text("DROP ROLE IF EXISTS nova_rls_probe_runtime"))
     finally:
         engine.dispose()
 
