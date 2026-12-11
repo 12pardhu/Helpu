@@ -85,3 +85,15 @@ Migration `0017_tenant_integrity_constraints` adds database-level ownership chec
 The migration is deliberately PostgreSQL-only. Other dialects print a skip notice and continue without database enforcement. It does not add RLS and does not enforce that share recipients remain active members; recipient authorization is still checked by the application and preflight scanner. It also does not cover every tenant-bearing table, object storage, caches, embeddings or telemetry.
 
 **Before applying:** restore a staging backup, run `scripts/tenant_integrity_preflight.py`, resolve every failed check, rehearse upgrade and downgrade, and verify all application flows that remove memberships. The migration does not repair inconsistent records. Do not run it against production without a separate approved backup/rollback and maintenance plan.
+
+
+## Transaction-local principal context groundwork
+
+The application now sets PostgreSQL transaction-local settings after successful HTTP or WebSocket authentication:
+
+- `app.user_id` is the authenticated user ID.
+- `app.workspace_id` is the selected workspace ID, or an empty setting when no workspace is selected.
+- The settings use PostgreSQL `set_config(..., true)`, so they are local to the current transaction and do not intentionally persist when a pooled connection is reused.
+- SQLite is a no-op and retains existing application-layer authorization.
+
+This is groundwork only. **No RLS policies are enabled by this change.** Before enabling RLS, every route, background task, migration, websocket, and internal service query must be classified; shared-resource policies must preserve explicit grants; unauthenticated registration/login paths must be handled; and tests must run under a non-owner, non-BYPASSRLS database role. PostgreSQL superusers, table owners (unless FORCE ROW LEVEL SECURITY is applied), and BYPASSRLS roles can bypass policies. Do not treat transaction context alone as tenant isolation.
