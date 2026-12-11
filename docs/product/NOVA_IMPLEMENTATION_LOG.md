@@ -401,3 +401,11 @@ This batch does not activate RLS or change production database policy. The conte
 - Added the probe to the PostgreSQL 16 CI job after schema/context and synthetic RLS checks.
 - This is a database lock-semantics probe using a uniquely named disposable table. It does not exercise FastAPI dependency/session lifecycle or prove the full refresh endpoint under concurrent HTTP requests.
 - CI status for this new commit has not yet been returned; do not treat the probe as passed until GitHub Actions completes.
+
+## One-time account-token consumption hardening (2026-12-11)
+
+- Added PostgreSQL `SELECT FOR UPDATE` to the token lookup in password reset, JSON email verification, and email-verification link consumption. The token's `used` flag and the corresponding password/verification update remain in the same transaction and commit.
+- Added AST regression coverage for all three consumers.
+- Added `scripts/postgres_account_token_lock_probe.py` and wired it into the disposable PostgreSQL CI job. The probe verifies row-lock serialization for a synthetic one-time token table.
+- Scope note: the probe tests PostgreSQL locking semantics, not the full HTTP handlers. Email-based user discovery still occurs before token validation; a separate narrowly privileged pre-authentication database path is required before application-table RLS can be enabled.
+- No production database, deployment, secrets, or RLS settings changed.
