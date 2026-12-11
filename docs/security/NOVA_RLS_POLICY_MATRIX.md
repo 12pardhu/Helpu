@@ -129,3 +129,10 @@ The checker is read-only and does not create roles, grant privileges, alter sche
 The read-only pre-authentication role preflight now rejects table-wide `SELECT` on `public.users`. It requires column-level `SELECT` only for `id`, `email`, `name`, `password` and `token_version`, and column-level `UPDATE` only for `password` and `token_version`. It also rejects table-level `INSERT`, `DELETE`, `TRUNCATE`, `REFERENCES` and `TRIGGER` on `users`, plus `CREATE` on the public schema. The PostgreSQL CI fixture mirrors these narrow grants.
 
 This is still a grant-eligibility check, not runtime isolation: FastAPI continues to use the shared `DATABASE_URL` / `SessionDB`; no separate authentication engine or session dependency is wired. The preflight does not grant or revoke privileges and must be run against a disposable/staging database before considering any runtime rollout.
+
+
+## Authentication role: token-table column grants
+
+The disposable PostgreSQL fixture and read-only role preflight now define column-scoped access for all four authentication tables. `users` permits reads of identity/password-validation fields and updates only to password/token-version. `account_tokens` permits the required token lookup/creation fields and updates only to `used`; `refresh_tokens` updates only `revoked`; `email_status` updates only verification fields. Broad table-level SELECT/INSERT/UPDATE and unrelated table privileges are rejected. ORM entity reads include every mapped column, including `created`, so the required read grants explicitly include it.
+
+This remains a grant-contract and CI-fixture improvement only. FastAPI still uses the shared `DATABASE_URL` / `SessionDB`; do not provision production grants or enable a second connection until route-level runtime separation, transaction boundaries, and end-to-end tests are implemented.
