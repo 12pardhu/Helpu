@@ -574,6 +574,9 @@ class RefreshRequest(BaseModel):
  refresh_token:str=Field(min_length=20,max_length=200)
 class OrganizationCreate(BaseModel):
  name:str=Field(min_length=2,max_length=160)
+class OrganizationMemberUpdate(BaseModel):
+ role:str|None=Field(default=None,pattern="^(admin|member)$")
+ status:str|None=Field(default=None,pattern="^(active|suspended)$")
 class WorkspaceCreate(BaseModel):
  name:str=Field(min_length=2,max_length=120)
 class WorkspaceMemberCreate(BaseModel):
@@ -679,6 +682,45 @@ def create_organization(x:OrganizationCreate,u:User=Depends(current),s:Session=D
  s.add(OrganizationMembership(organization_id=org.id,user_id=u.id,role="owner",status="active"))
  s.add(WorkspaceMembership(workspace_id=workspace.id,user_id=u.id,role="owner",status="active"));s.commit()
  return {"id":org.id,"name":org.name,"slug":org.slug,"default_workspace":{"id":workspace.id,"name":workspace.name}}
+
+def organization_admin_context(organization_id:int,u:User,s:Session)->tuple[Organization,OrganizationMembership]:
+ org=s.get(Organization,organization_id)
+ if not org or org.status!="active": raise HTTPException(404,"Organization not found")
+ actor=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==organization_id,OrganizationMembership.user_id==u.id,OrganizationMembership.status=="active"))
+ if not actor or actor.role not in ("owner","admin"): raise HTTPException(403,"Organization admin access required")
+ return org,actor
+
+@app.get("/api/v1/organizations/{organization_id}/members")
+def list_organization_members(organization_id:int,u:User=Depends(current),s:Session=Depends(db)):
+ organization_admin_context(organization_id,u,s)
+ rows=s.execute(select(OrganizationMembership,User).join(User,User.id==OrganizationMembership.user_id).where(OrganizationMembership.organization_id==organization_id).order_by(OrganizationMembership.created,User.email)).all()
+ return [{"user_id":member.user_id,"email":person.email,"name":person.name,"role":member.role,"status":member.status,"joined_at":member.created.isoformat()} for member,person in rows]
+
+@app.patch("/api/v1/organizations/{organization_id}/members/{user_id}")
+def update_organization_member(organization_id:int,user_id:int,x:OrganizationMemberUpdate,u:User=Depends(current),s:Session=Depends(db)):
+ organization,actor=organization_admin_context(organization_id,u,s)
+ if x.role is None and x.status is None: raise HTTPException(422,"Provide a role or status change")
+ target=s.scalar(select(OrganizationMembership).where(OrganizationMembership.organization_id==organization_id,OrganizationMembership.user_id==user_id))
+ if not target: raise HTTPException(404,"Organization member not found")
+ if target.role=="owner": raise HTTPException(409,"Organization ownership cannot be changed through member administration")
+ if user_id==u.id and x.status=="suspended": raise HTTPException(409,"You cannot suspend your own organization membership")
+ if x.role=="admin" and actor.role!="owner": raise HTTPException(403,"Only organization owners can promote administrators")
+ changes={}
+ if x.role is not None:
+  changes["role"]={"from":target.role,"to":x.role}
+  target.role=x.role
+ if x.status is not None:
+  changes["status"]={"from":target.status,"to":x.status}
+  target.status=x.status
+ workspaces=s.scalars(select(Workspace).where(Workspace.organization_id==organization_id)).all()
+ for workspace in workspaces:
+  membership=s.scalar(select(WorkspaceMembership).where(WorkspaceMembership.workspace_id==workspace.id,WorkspaceMembership.user_id==user_id))
+  if membership and x.status is not None:
+   membership.status=x.status
+  if membership:
+   record_workspace_audit(s,workspace.id,u.id,user_id,"organization.member.updated",changes)
+ s.commit()
+ return {"organization_id":organization_id,"user_id":user_id,"role":target.role,"status":target.status}
 
 @app.get("/api/v1/workspaces")
 def list_workspaces(organization_id:int|None=None,u:User=Depends(current),s:Session=Depends(db)):
