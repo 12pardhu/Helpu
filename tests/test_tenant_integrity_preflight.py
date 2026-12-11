@@ -11,9 +11,9 @@ def test_tenant_integrity_preflight_detects_owner_and_membership_mismatches():
         connection.execute(text("CREATE TABLE organization_memberships (id INTEGER PRIMARY KEY, organization_id INTEGER, user_id INTEGER, status TEXT)"))
         for table in ("copilot_sessions", "knowledge_collections", "documents", "resumes"):
             connection.execute(text(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, user_id INTEGER, workspace_id INTEGER)"))
-        connection.execute(text("CREATE TABLE document_shares (id INTEGER PRIMARY KEY, document_id INTEGER, owner_user_id INTEGER)"))
-        connection.execute(text("CREATE TABLE resume_shares (id INTEGER PRIMARY KEY, resume_id INTEGER, owner_user_id INTEGER)"))
-        connection.execute(text("CREATE TABLE session_member_shares (id INTEGER PRIMARY KEY, session_id INTEGER, owner_user_id INTEGER)"))
+        connection.execute(text("CREATE TABLE document_shares (id INTEGER PRIMARY KEY, document_id INTEGER, owner_user_id INTEGER, recipient_user_id INTEGER)"))
+        connection.execute(text("CREATE TABLE resume_shares (id INTEGER PRIMARY KEY, resume_id INTEGER, owner_user_id INTEGER, recipient_user_id INTEGER)"))
+        connection.execute(text("CREATE TABLE session_member_shares (id INTEGER PRIMARY KEY, session_id INTEGER, owner_user_id INTEGER, recipient_user_id INTEGER)"))
         connection.execute(text("CREATE TABLE meeting_insights (id INTEGER PRIMARY KEY, session_id INTEGER, user_id INTEGER)"))
         connection.execute(text("CREATE TABLE meeting_action_items (id INTEGER PRIMARY KEY, session_id INTEGER, user_id INTEGER)"))
 
@@ -26,9 +26,9 @@ def test_tenant_integrity_preflight_detects_owner_and_membership_mismatches():
         connection.execute(text("INSERT INTO resumes VALUES (1, 1, 10)"))
 
         # Deliberately inconsistent share and child ownership rows.
-        connection.execute(text("INSERT INTO document_shares VALUES (1, 1, 2)"))
-        connection.execute(text("INSERT INTO resume_shares VALUES (1, 1, 2)"))
-        connection.execute(text("INSERT INTO session_member_shares VALUES (1, 1, 2)"))
+        connection.execute(text("INSERT INTO document_shares VALUES (1, 1, 2, 3)"))
+        connection.execute(text("INSERT INTO resume_shares VALUES (1, 1, 2, 3)"))
+        connection.execute(text("INSERT INTO session_member_shares VALUES (1, 1, 2, 3)"))
         connection.execute(text("INSERT INTO meeting_insights VALUES (1, 1, 2)"))
         connection.execute(text("INSERT INTO meeting_action_items VALUES (1, 1, 2)"))
 
@@ -37,8 +37,11 @@ def test_tenant_integrity_preflight_detects_owner_and_membership_mismatches():
     assert results["workspace_resource_owner_membership:copilot_sessions"]["status"] == "pass"
     assert results["workspace_resource_owner_membership:documents"]["status"] == "pass"
     assert results["document_share_owner_mismatch"]["status"] == "fail"
+    assert results["document_share_recipient_membership"]["status"] == "fail"
     assert results["resume_share_owner_mismatch"]["status"] == "fail"
+    assert results["resume_share_recipient_membership"]["status"] == "fail"
     assert results["session_share_owner_mismatch"]["status"] == "fail"
+    assert results["session_share_recipient_membership"]["status"] == "fail"
     assert results["meeting_insight_owner_mismatch"]["status"] == "fail"
     assert results["meeting_action_owner_mismatch"]["status"] == "fail"
 
