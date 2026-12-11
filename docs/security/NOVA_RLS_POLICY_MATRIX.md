@@ -101,3 +101,16 @@ A future implementation should separate the pre-authentication operations from t
 - No dedicated authentication, webhook, worker or migration roles have been provisioned.
 - The Stripe webhook remains disabled by the existing feature gate.
 - Do not enable RLS until the selected design has integration tests for account enumeration resistance, password reset, token replay/expiry, refresh rotation, registration bootstrap, and privilege boundaries.
+
+## Authentication context binding update
+
+The authenticated tenant context is now bound at these safe points:
+
+- Registration: immediately after the new user row is flushed and an immutable numeric user ID exists, before creating account-owned rows and the personal workspace.
+- Login: only after the password hash has been verified, before reading or creating user-owned plan/refresh-token state.
+- Refresh: only after the presented opaque refresh token resolves to a non-revoked, non-expired token row, before loading the corresponding user row.
+- Logout: only after the presented token resolves to its owning user, before changing its revoked state.
+
+These changes do **not** solve pre-authentication access. Registration's duplicate-email lookup, login's initial user/password lookup, refresh/logout's initial refresh-token lookup, and email-verification/reset token discovery still occur before a trusted principal is established. They must remain on a narrowly scoped authentication database path/role until a dedicated role and grant design is implemented. Do not claim that `users`, `refresh_tokens`, `account_tokens`, or email-status tables are protected by the end-user RLS context merely because later statements in the same request are bound.
+
+Regression coverage is in `tests/test_auth_context_binding.py`; it asserts ordering in the registration, login, refresh and logout handlers. These are source-structure tests, not a substitute for PostgreSQL tests executed with separate authentication and runtime roles.
