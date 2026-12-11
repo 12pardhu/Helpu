@@ -1,0 +1,144 @@
+"""Run real FastAPI auth endpoints against disposable PostgreSQL roles.
+
+The app is imported only after both database URLs and the expected restricted
+role are configured. Never run this against production or a shared database.
+"""
+import os
+import secrets
+import sys
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+
+
+def main() -> int:
+    primary_url = os.getenv("DATABASE_URL", "").strip()
+    auth_url = os.getenv("NOVA_AUTH_DATABASE_URL", "").strip()
+    expected_role = os.getenv("NOVA_AUTH_RUNTIME_ROLE", "").strip()
+    if not all((primary_url, auth_url, expected_role)):
+        print("FAIL: DATABASE_URL, NOVA_AUTH_DATABASE_URL, and NOVA_AUTH_RUNTIME_ROLE are required")
+        return 2
+    os.environ.setdefault("JWT_SECRET", secrets.token_urlsafe(48))
+    os.environ.setdefault("ENVIRONMENT", "ci")
+    os.environ.setdefault("AUTO_CREATE_TABLES", "false")
+    os.environ.setdefault("REQUIRE_EMAIL_VERIFICATION", "true")
+
+    import helpu as api
+    from fastapi.testclient import TestClient
+
+    if api.auth_engine is None:
+        print("FAIL: dedicated auth engine was not configured")
+        return 2
+
+    email = f"nova-http-auth-{secrets.token_hex(8)}@example.invalid"
+    password = "Initial-Probe-Password-2026!"
+    new_password = "Rotated-Probe-Password-2026!"
+    user_id = None
+    checks = []
+
+    try:
+        with api.SessionDB() as primary:
+            user = api.User(email=email, name="NOVA HTTP Auth Probe", password=api.hashpw(password))
+            primary.add(user)
+            primary.flush()
+            user_id = user.id
+            primary.add(api.EmailStatus(user_id=user_id, verified=0))
+            primary.add(api.UserPlan(user_id=user_id, plan="free", status="active"))
+            primary.commit()
+
+        client = TestClient(api.app)
+        bad_login = client.post("/api/v1/auth/login", json={"email": email, "password": "incorrect"})
+        assert bad_login.status_code == 401, f"wrong password status={bad_login.status_code}"
+        checks.append("wrong-password rejection")
+
+        login = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, f"login status={login.status_code}: {login.text}"
+        access_before_reset = login.json()["access_token"]
+        refresh_initial = login.json()["refresh_token"]
+        gated = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_before_reset}"})
+        assert gated.status_code == 403, f"unverified account gate status={gated.status_code}"
+        checks.append("login and unverified-account access gate")
+
+        rotated = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_initial})
+        assert rotated.status_code == 200, f"refresh status={rotated.status_code}: {rotated.text}"
+        refresh_rotated = rotated.json()["refresh_token"]
+        replay = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_initial})
+        assert replay.status_code == 401, f"refresh replay status={replay.status_code}"
+        checks.append("refresh rotation and old-token replay rejection")
+
+        logout = client.post("/api/v1/auth/logout", json={"refresh_token": refresh_rotated})
+        assert logout.status_code == 200, f"logout status={logout.status_code}"
+        after_logout = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_rotated})
+        assert after_logout.status_code == 401, f"post-logout refresh status={after_logout.status_code}"
+        checks.append("logout revocation")
+
+        reset_secret = secrets.token_urlsafe(36)
+        with api.SessionDB() as primary:
+            primary.add(api.AccountToken(
+                user_id=user_id, purpose="reset",
+                token_hash=api.account_token_hash(reset_secret),
+                expires=datetime.now(timezone.utc) + timedelta(minutes=20), used=0,
+            ))
+            primary.commit()
+
+        mismatch = client.post("/api/v1/auth/reset-password", json={
+            "email": "wrong-owner@example.invalid", "token": reset_secret, "new_password": new_password,
+        })
+        assert mismatch.status_code == 400, f"reset email mismatch status={mismatch.status_code}"
+        reset = client.post("/api/v1/auth/reset-password", json={
+            "email": email, "token": reset_secret, "new_password": new_password,
+        })
+        assert reset.status_code == 200, f"password reset status={reset.status_code}: {reset.text}"
+        reset_replay = client.post("/api/v1/auth/reset-password", json={
+            "email": email, "token": reset_secret, "new_password": "Another-Probe-Password-2026!",
+        })
+        assert reset_replay.status_code == 400, f"reset replay status={reset_replay.status_code}"
+        old_password_login = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert old_password_login.status_code == 401, f"old password status={old_password_login.status_code}"
+        stale_access = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_before_reset}"})
+        assert stale_access.status_code == 401, f"pre-reset access token status={stale_access.status_code}"
+        checks.append("password reset, owner binding, one-time token, and session invalidation")
+
+        new_login = client.post("/api/v1/auth/login", json={"email": email, "password": new_password})
+        assert new_login.status_code == 200, f"new-password login status={new_login.status_code}"
+        new_access = new_login.json()["access_token"]
+
+        verify_secret = secrets.token_urlsafe(36)
+        with api.SessionDB() as primary:
+            primary.add(api.AccountToken(
+                user_id=user_id, purpose="verify",
+                token_hash=api.account_token_hash(verify_secret),
+                expires=datetime.now(timezone.utc) + timedelta(minutes=20), used=0,
+            ))
+            primary.commit()
+
+        verify_mismatch = client.get("/api/v1/auth/verify-email", params={
+            "email": "wrong-owner@example.invalid", "token": verify_secret,
+        })
+        assert verify_mismatch.status_code == 400, f"verification email mismatch status={verify_mismatch.status_code}"
+        verified = client.get("/api/v1/auth/verify-email", params={"email": email, "token": verify_secret})
+        assert verified.status_code == 200, f"email verification status={verified.status_code}: {verified.text}"
+        verify_replay = client.get("/api/v1/auth/verify-email", params={"email": email, "token": verify_secret})
+        assert verify_replay.status_code == 400, f"verification replay status={verify_replay.status_code}"
+        me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {new_access}"})
+        assert me.status_code == 200, f"verified account access status={me.status_code}"
+        checks.append("email verification, owner binding, replay rejection, and access restoration")
+
+        print("PASS: PostgreSQL two-role HTTP authentication integration")
+        for check in checks:
+            print(f"- {check}")
+        return 0
+    except Exception as exc:
+        print(f"FAIL: PostgreSQL HTTP authentication integration: {exc}")
+        raise
+    finally:
+        if user_id is not None:
+            with api.SessionDB() as primary:
+                primary.query(api.User).filter(api.User.id == user_id).delete(synchronize_session=False)
+                primary.commit()
+        api.auth_engine.dispose()
+        api.engine.dispose()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
