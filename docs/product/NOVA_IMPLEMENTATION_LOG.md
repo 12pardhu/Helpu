@@ -198,3 +198,15 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Unverified accounts receive a clear authorization error and the socket is closed before audio provider setup or capture begins.
 - Added a regression test for the unverified-account WebSocket path.
 - No production configuration or deployment was changed.
+
+
+## Cross-organization isolation regression coverage (2026-12-11)
+
+- Added negative tests spanning two separately created organizations and workspaces.
+- Verified guessed session, resume and document identifiers remain unreadable to a user outside the owning organization.
+- Verified an administrator from one organization cannot administer another organization's workspace.
+- Verified direct document sharing rejects a recipient who is not an active member of the resource's workspace.
+- Verified AI document retrieval returns no private documents from another organization.
+- Added the scope and limitations to `docs/security/TENANT_ISOLATION_REVIEW.md`.
+
+This is application/API regression coverage, not PostgreSQL RLS certification or a complete audit of exports, WebSockets, workers, object storage, caches or telemetry. No production data, deployment, secrets or payments were changed.
