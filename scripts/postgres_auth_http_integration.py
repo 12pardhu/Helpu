@@ -274,6 +274,43 @@ def main() -> int:
         member_workspaces = client.get("/api/v1/workspaces", headers=member_headers)
         assert member_workspaces.status_code == 200, f"member workspace list status={member_workspaces.status_code}"
         assert any(item["id"] == workspace_id for item in member_workspaces.json()), "active member cannot see workspace"
+
+        # Organization suspension cascades to workspace visibility. Reactivate
+        # before exercising the narrower workspace role boundary.
+        org_suspended = client.patch(
+            f"/api/v1/organizations/{organization_id}/members/{member_user_id}",
+            json={"status": "suspended"},
+            headers=owner_headers,
+        )
+        assert org_suspended.status_code == 200, f"organization suspension status={org_suspended.status_code}: {org_suspended.text}"
+        after_org_suspension = client.get("/api/v1/workspaces", headers=member_headers)
+        assert after_org_suspension.status_code == 200 and all(
+            item["id"] != workspace_id for item in after_org_suspension.json()
+        ), "organization suspension did not remove workspace visibility"
+        org_reactivated = client.patch(
+            f"/api/v1/organizations/{organization_id}/members/{member_user_id}",
+            json={"status": "active"},
+            headers=owner_headers,
+        )
+        assert org_reactivated.status_code == 200, f"organization reactivation status={org_reactivated.status_code}: {org_reactivated.text}"
+
+        viewer_role = client.patch(
+            f"/api/v1/workspaces/{workspace_id}/members/{member_user_id}",
+            json={"role": "viewer"},
+            headers=owner_headers,
+        )
+        assert viewer_role.status_code == 200 and viewer_role.json()["role"] == "viewer", (
+            f"viewer role update status={viewer_role.status_code}: {viewer_role.text}"
+        )
+        viewer_read = client.get(f"/api/v1/sessions?workspace_id={workspace_id}", headers=member_headers)
+        assert viewer_read.status_code == 200, f"viewer read access status={viewer_read.status_code}"
+        viewer_write = client.post(
+            "/api/v1/sessions",
+            json={"title": "Viewer write must be denied", "workspace_id": workspace_id},
+            headers=member_headers,
+        )
+        assert viewer_write.status_code == 403, f"viewer write status={viewer_write.status_code}: {viewer_write.text}"
+
         suspended = client.delete(
             f"/api/v1/workspaces/{workspace_id}/members/{member_user_id}",
             headers=owner_headers,
@@ -282,9 +319,11 @@ def main() -> int:
         after_suspension = client.get("/api/v1/workspaces", headers=member_headers)
         assert after_suspension.status_code == 200, f"suspended member workspace list status={after_suspension.status_code}"
         assert all(item["id"] != workspace_id for item in after_suspension.json()), "suspended member retained workspace visibility"
+        revoked_read = client.get(f"/api/v1/sessions?workspace_id={workspace_id}", headers=member_headers)
+        assert revoked_read.status_code in (403, 404), f"suspended member retained workspace read access: {revoked_read.status_code}"
         member_organizations = client.get("/api/v1/organizations", headers=member_headers)
         assert member_organizations.status_code == 200 and member_organizations.json() == [], "suspended member retained organization visibility"
-        checks.append("tenant membership suspension immediately removes workspace and organization visibility")
+        checks.append("organization suspension/reactivation, viewer read-only enforcement, and immediate workspace suspension revocation")
 
         print("PASS: PostgreSQL two-role HTTP authentication integration")
         for check in checks:
