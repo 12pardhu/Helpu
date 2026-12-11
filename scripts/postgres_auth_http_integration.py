@@ -345,6 +345,62 @@ def main() -> int:
         )
         assert uploaded.status_code == 201, f"workspace document upload status={uploaded.status_code}: {uploaded.text}"
         document_id = uploaded.json()["id"]
+
+        # Collections are private to their owner even when both users are active
+        # members of the same workspace.
+        member_collection = client.post(
+            "/api/v1/collections",
+            json={"name": "Member-private knowledge", "workspace_id": workspace_id},
+            headers=member_headers,
+        )
+        assert member_collection.status_code == 201, (
+            f"member collection create status={member_collection.status_code}: {member_collection.text}"
+        )
+        member_collection_id = member_collection.json()["id"]
+        owner_collections = client.get(
+            f"/api/v1/collections?workspace_id={workspace_id}", headers=owner_headers
+        )
+        assert owner_collections.status_code == 200 and all(
+            item["id"] != member_collection_id for item in owner_collections.json()
+        ), "workspace membership exposed another user's private knowledge collection"
+        foreign_collection_move = client.patch(
+            f"/api/v1/documents/{document_id}",
+            json={"collection_id": member_collection_id},
+            headers=owner_headers,
+        )
+        assert foreign_collection_move.status_code == 404, (
+            f"document was moved into another user's collection: {foreign_collection_move.status_code}"
+        )
+        with api.SessionDB() as primary:
+            from sqlalchemy.exc import IntegrityError
+
+            try:
+                with primary.begin_nested():
+                    primary.query(api.Document).filter(api.Document.id == document_id).update(
+                        {"collection_id": member_collection_id}, synchronize_session=False
+                    )
+                    primary.flush()
+            except IntegrityError:
+                pass
+            else:
+                raise AssertionError("database accepted a document link to another user's collection")
+
+            try:
+                with primary.begin_nested():
+                    primary.add(api.DocumentChunk(
+                        document_id=document_id,
+                        user_id=member_user_id,
+                        filename="forged-chunk.txt",
+                        chunk_index=999,
+                        content="This chunk belongs to a different user.",
+                    ))
+                    primary.flush()
+            except IntegrityError:
+                pass
+            else:
+                raise AssertionError("database accepted a document chunk with a mismatched owner")
+        checks.append("private knowledge collections, same-owner document links, and document-chunk owner integrity")
+
         shared = client.post(
             f"/api/v1/documents/{document_id}/shares",
             json={"recipient_user_id": member_user_id, "permission": "viewer"},
