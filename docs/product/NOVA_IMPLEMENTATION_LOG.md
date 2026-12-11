@@ -210,3 +210,14 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Added the scope and limitations to `docs/security/TENANT_ISOLATION_REVIEW.md`.
 
 This is application/API regression coverage, not PostgreSQL RLS certification or a complete audit of exports, WebSockets, workers, object storage, caches or telemetry. No production data, deployment, secrets or payments were changed.
+
+
+## Live transcription workspace authorization (2026-12-11)
+
+- The transcription WebSocket handshake now accepts an optional `workspace_id` while preserving legacy clients that do not send one.
+- When a workspace is selected, the handshake resolves it through the active workspace and organization memberships before provider setup or audio processing.
+- Viewer memberships are rejected because the stream is a write-capable collaboration operation.
+- The WebSocket path now invokes the same session-retention enforcement used by authenticated HTTP requests after authentication and verification checks.
+- Added regression coverage for cross-organization workspace access and viewer-role rejection.
+
+Legacy `team_id` credit selection remains a separate, backward-compatible TeamMember authorization path; it is not treated as a Workspace identifier. Clients must send `workspace_id` to request workspace-scoped live transcription. No production deployment, database migration or payment setting was changed.
