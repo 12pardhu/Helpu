@@ -31,7 +31,7 @@ def _create_tables_if_missing(bind):
             sa.Column("slug", sa.String(140), nullable=False),
             sa.Column("kind", sa.String(20), nullable=False, server_default="team"),
             sa.Column("status", sa.String(20), nullable=False, server_default="active"),
-            sa.Column("created_by_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
+            sa.Column("created_by_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
             sa.Column("created", sa.DateTime(), nullable=False),
             sa.UniqueConstraint("organization_id", "slug", name="uq_workspace_org_slug"),
         )
