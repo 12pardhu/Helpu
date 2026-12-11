@@ -439,3 +439,11 @@ This batch does not activate RLS or change production database policy. The conte
 - The checker verifies database/schema access, narrowly scoped privileges for `users`, `account_tokens`, `refresh_tokens`, and `email_status`, token sequence usage, and rejects table-wide UPDATE on `users` in favor of column-level updates to `password` and `token_version`.
 - PostgreSQL CI now creates a disposable `nova_auth_runtime` role with fixture grants and runs the preflight. Added static regression tests for the checker’s fail-closed/read-only design.
 - Important boundary: FastAPI still uses the single `DATABASE_URL` / `SessionDB`; no separate authentication connection is wired. The CI role fixture proves grant checks only and is not production role configuration or RLS certification. No production permissions, schema, secrets, or Render settings changed.
+
+
+## Pre-authentication database role: column-level read boundary (2026-12-11)
+
+- Tightened the read-only PostgreSQL auth-role preflight to reject table-wide `SELECT` on `users`; the role must receive column-level reads only for `id`, `email`, `name`, `password` and `token_version`.
+- Kept password and token-version writes column-scoped and rejected unexpected table-level write/DDL-related privileges on `users` and `CREATE` on the public schema.
+- Updated the disposable PostgreSQL CI fixture to use the narrow column grants.
+- This does not wire a dedicated auth engine into FastAPI and does not change any production grants, database schema, secrets or Render settings. Runtime role separation remains an explicit release gate.
