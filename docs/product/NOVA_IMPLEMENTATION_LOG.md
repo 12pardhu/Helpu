@@ -149,3 +149,14 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Payments remain disabled and excluded. No production deployment or database migration was performed.
 - CI validation for the latest branch head is pending; the UI and backend changes are not considered release-ready until all required jobs pass.
 
+## Resume and session member sharing (2026-12-11)
+
+- Added explicit viewer-only member grants for resumes and Copilot sessions, separate from expiring public session links.
+- Sharing is limited to team-workspace resources and active members of the same workspace and organization. Personal workspace resources and self-sharing are rejected.
+- Added owner-only active grant listing and revocation endpoints; re-sharing after revocation reactivates the existing grant.
+- Added recipient shared-resource list and read-only detail endpoints. Every read rechecks active workspace and organization membership, so suspension immediately blocks access.
+- Added workspace audit events for share and revoke actions.
+- Added migration \`0016_resource_member_shares\` for \`resume_shares\` and \`session_member_shares\`.
+- Added Knowledge UI controls to share resumes and sessions with a workspace member by email, inspect/revoke active grants, and refresh/read received shared resources.
+- Public session share links remain a separate feature with their existing expiry and revocation behavior.
+- Payments remain excluded. No production migration or deployment was run. CI validation is pending.
