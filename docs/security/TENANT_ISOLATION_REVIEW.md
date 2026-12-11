@@ -55,3 +55,18 @@ Do not describe NOVA as production-ready multi-tenant SaaS until the tenant mode
 The collaboration test suite now includes a negative isolation scenario spanning two independently created organizations. It verifies that a user from another organization cannot read guessed session, resume or document IDs, cannot use a foreign workspace as their active query scope, cannot obtain shared-resource access without an explicit same-workspace grant, and receives no AI-retrieval documents for another tenant's private document. Organization membership administration remains restricted to organization administrators.
 
 These are API/application-layer regression tests; they do not establish PostgreSQL RLS or certify every export, WebSocket, background-job, cache or storage path. Those surfaces remain separate release gates.
+
+
+## Export and asynchronous processing review (2026-12-11)
+
+- Reviewed the meeting Markdown export and full-session JSON export routes.
+- Both currently scope queries to the authenticated owner's `user_id`; workspace membership or a guessed resource ID does not grant export access.
+- Added regression tests confirming another account receives no sessions and receives a not-found response for a guessed meeting export ID.
+- Repository inspection found no configured Celery/RQ/worker queue or dedicated background-job execution path in the current application entrypoint. This is a codebase observation, not proof that external infrastructure has no jobs.
+- Document and resume downloads are not currently exposed as separate export endpoints in the inspected API routes. Existing shared-resource readers remain explicit viewer-only APIs.
+
+### Remaining database isolation work
+
+The current tenancy model uses nullable `workspace_id` foreign keys on legacy resource tables and application-level membership checks. Standard foreign keys ensure a workspace exists but do not ensure that the resource's `user_id` is a member of that workspace, nor that a share's owner/recipient belong to the same organization. Those are cross-table invariants and need a deliberate PostgreSQL migration strategy (composite keys/foreign keys or carefully validated triggers) after checking existing production data.
+
+No PostgreSQL RLS policies, tenant composite constraints, production migrations, queue infrastructure or deployment changes are claimed by this review. Migration 0012 backfills personal workspaces; later migrations add sharing tables. Production database changes remain out of scope pending a separate staging rehearsal and backup/rollback plan.
