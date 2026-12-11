@@ -556,7 +556,9 @@ def current(c:HTTPAuthorizationCredentials=Depends(bearer),s:Session=Depends(db)
   h,p,sig=c.credentials.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),f"{h}.{p}".encode(),hashlib.sha256).digest())
   claims=json.loads(unb64(p))
   if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
-  u=s.get(User,int(claims["sub"]))
+  principal_id=int(claims["sub"])
+  set_tenant_context(s,principal_id)
+  u=s.get(User,principal_id)
   if u and int(claims.get("ver",0))!=int(u.token_version or 0): raise ValueError()
  except Exception: raise HTTPException(401,"Invalid or expired session")
  if not u: raise HTTPException(401,"Account not found")
@@ -1349,7 +1351,9 @@ async def websocket_transcription(ws:WebSocket):
   try:
    h,p,sig=raw_token.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),(h+"."+p).encode(),hashlib.sha256).digest()); claims=json.loads(unb64(p))
    if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
-   user=dbs.get(User,int(claims["sub"]))
+   principal_id=int(claims["sub"])
+    set_tenant_context(dbs,principal_id)
+    user=dbs.get(User,principal_id)
    if not user or int(claims.get("ver",0))!=int(user.token_version or 0): raise ValueError()
   except Exception:
    await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
@@ -2069,7 +2073,9 @@ async def team_session_socket(ws:WebSocket,team_id:int,session_id:int):
   try:
    h,p,sig=raw.split("."); expected=b64(hmac.new(JWT_SECRET.encode(),(h+"."+p).encode(),hashlib.sha256).digest()); claims=json.loads(unb64(p))
    if not hmac.compare_digest(sig,expected) or claims["exp"]<datetime.now(timezone.utc).timestamp(): raise ValueError()
-   user=dbs.get(User,int(claims["sub"]))
+   principal_id=int(claims["sub"])
+    set_tenant_context(dbs,principal_id)
+    user=dbs.get(User,principal_id)
    if not user or int(claims.get("ver",0))!=int(user.token_version or 0): raise ValueError()
   except Exception:
    await ws.send_json({"type":"error","message":"Authentication failed"}); await ws.close(code=4401); return
