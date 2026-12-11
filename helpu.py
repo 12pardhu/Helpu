@@ -641,6 +641,8 @@ async def register(x:Register,s:Session=Depends(db)):
  email=str(x.email).lower()
  if s.scalar(select(User).where(User.email==email)): raise HTTPException(409,"Email already registered")
  u=User(email=email,name=x.full_name.strip(),password=hashpw(x.password)); s.add(u); s.flush()
+ # Identity now exists; bind context before creating account-owned rows.
+ set_tenant_context(s,u.id)
  s.add(EmailStatus(user_id=u.id,verified=0)); s.add(UserPlan(user_id=u.id,plan="free",status="active")); s.flush(); ensure_personal_workspace(u,s); s.commit(); s.refresh(u); u.plan="free"; u.plan_status="active"
  if os.getenv("REQUIRE_EMAIL_VERIFICATION","false").lower()=="true":
   try: await issue_account_token(u,"verify",s)
@@ -652,6 +654,8 @@ async def register(x:Register,s:Session=Depends(db)):
 def login(x:Login,s:Session=Depends(db)):
  u=s.scalar(select(User).where(User.email==str(x.email).lower()))
  if not u or not checkpw(x.password,u.password): raise HTTPException(401,"Incorrect email or password")
+ # Do not bind an unverified email lookup; bind only after password verification.
+ set_tenant_context(s,u.id)
  ensure_user_plan(u,s)
  return {"access_token":token(u),"refresh_token":issue_refresh_token(u,s),"user":userview(u)}
 
@@ -660,6 +664,8 @@ def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
  digest=hashlib.sha256(x.refresh_token.encode()).hexdigest()
  row=s.scalar(select(RefreshToken).where(RefreshToken.token_hash==digest,RefreshToken.revoked==0))
  if not row or row.expires.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(401,"Refresh token expired or revoked")
+ # The opaque refresh token establishes the principal; bind before loading User.
+ set_tenant_context(s,row.user_id)
  user=s.get(User,row.user_id)
  if not user: raise HTTPException(401,"Account not found")
  ensure_user_plan(user,s)
@@ -671,7 +677,10 @@ def refresh_auth(x:RefreshRequest,s:Session=Depends(db)):
 def logout_auth(x:RefreshRequest,s:Session=Depends(db)):
  digest=hashlib.sha256(x.refresh_token.encode()).hexdigest()
  row=s.scalar(select(RefreshToken).where(RefreshToken.token_hash==digest))
- if row: row.revoked=1; s.commit()
+ if row:
+  # Bind only after the presented token resolves to its owning user.
+  set_tenant_context(s,row.user_id)
+  row.revoked=1; s.commit()
  return {"message":"Signed out."}
 
 @app.get("/api/v1/organizations")
