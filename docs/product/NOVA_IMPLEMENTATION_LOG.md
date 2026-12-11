@@ -334,3 +334,10 @@ This batch does not activate RLS or change production database policy. The conte
 - Shortened the revision identifier to `0017_tenant_integrity` and updated migration 0018's parent/revision identifiers (`0018_rls_ctx_helpers`). The migration filenames remain unchanged.
 - Added `tests/test_alembic_revision_ids.py` to enforce the 32-character limit and uniqueness for all migration revision IDs.
 - The initial PostgreSQL run failed at the Alembic version-row update before reaching migration 0018. It did not reach the helper smoke test. A fresh CI run is required to verify the correction.
+
+
+## Restricted-role RLS policy probe (2026-12-11)
+
+- Added `scripts/postgres_rls_policy_probe.py`, which creates a disposable temporary probe table, enables and forces RLS on that table only, and runs as a non-login restricted role.
+- The probe verifies fail-closed behavior with absent/malformed context, owner-only row visibility, and `WITH CHECK` rejection of cross-tenant inserts and ownership reassignment.
+- Added the probe to the PostgreSQL 16 CI job after the migration and context smoke steps. It is a representative policy harness; it does not install policies on NOVA application tables or certify every access path.
