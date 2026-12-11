@@ -1,39 +1,68 @@
-from helpu_services.tenant_context import set_tenant_context
+from helpu_services.tenant_context import (
+    _restore_context_after_transaction_begin,
+    set_tenant_context,
+)
 
 
-class FakeBind:
+class FakeDialect:
     def __init__(self, name):
-        self.dialect = type("Dialect", (), {"name": name})()
+        self.name = name
 
 
-class FakeSession:
-    def __init__(self, dialect):
-        self.bind = FakeBind(dialect)
+class FakeConnection:
+    def __init__(self):
         self.statements = []
-
-    def get_bind(self):
-        return self.bind
 
     def execute(self, statement, params):
         self.statements.append((str(statement), params))
 
 
+class FakeSession:
+    def __init__(self, dialect):
+        self.dialect = FakeDialect(dialect)
+        self.info = {}
+        self.current_connection = FakeConnection()
+        self.active = dialect == "postgresql"
+
+    def get_bind(self):
+        return type("Bind", (), {"dialect": self.dialect})()
+
+    def in_transaction(self):
+        return self.active
+
+    def connection(self):
+        return self.current_connection
+
+
 def test_tenant_context_is_noop_for_sqlite():
     session = FakeSession("sqlite")
     assert set_tenant_context(session, 42, 7) is False
-    assert session.statements == []
+    assert session.info == {}
+    assert session.current_connection.statements == []
 
 
-def test_tenant_context_sets_transaction_local_postgres_settings():
+def test_tenant_context_sets_current_postgres_transaction():
     session = FakeSession("postgresql")
     assert set_tenant_context(session, 42, 7) is True
-    assert len(session.statements) == 2
-    assert session.statements[0][1] == {"user_id": "42"}
-    assert session.statements[1][1] == {"workspace_id": "7"}
-    assert all("set_config" in sql and ", true)" in sql for sql, _ in session.statements)
+    assert session.info["nova_tenant_context"] == ("42", "7")
+    statements = session.current_connection.statements
+    assert len(statements) == 2
+    assert statements[0][1] == {"user_id": "42"}
+    assert statements[1][1] == {"workspace_id": "7"}
+    assert all("set_config" in sql and ", true)" in sql for sql, _ in statements)
+
+
+def test_tenant_context_is_restored_for_later_transactions():
+    session = FakeSession("postgresql")
+    set_tenant_context(session, 42, 7)
+    next_connection = FakeConnection()
+    _restore_context_after_transaction_begin(session, None, next_connection)
+    assert len(next_connection.statements) == 2
+    assert next_connection.statements[0][1] == {"user_id": "42"}
+    assert next_connection.statements[1][1] == {"workspace_id": "7"}
 
 
 def test_tenant_context_clears_workspace_when_not_selected():
     session = FakeSession("postgresql")
     set_tenant_context(session, 42)
-    assert session.statements[1][1] == {"workspace_id": ""}
+    assert session.current_connection.statements[1][1] == {"workspace_id": ""}
