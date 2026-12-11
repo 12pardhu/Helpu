@@ -1544,11 +1544,15 @@ def usage_summary(u:User=Depends(current),s:Session=Depends(db)):
  audio=audio_quota_snapshot(u,s)
  return {"period_start":start.isoformat(),"period_end":now.isoformat(),"plan":plan.plan,"request_count":len(rows),"input_tokens":sum(x.input_tokens for x in rows),"output_tokens":sum(x.output_tokens for x in rows),"by_category":{k:sum(1 for x in rows if x.category==k) for k in sorted({x.category for x in rows})},"quota_enforced":True,"ai_quota":ai_quota_snapshot(u,s),"audio_quota":audio}
 
+def nova_payments_enabled()->bool:
+ return os.getenv("NOVA_PAYMENTS_ENABLED","false").strip().lower() in ("1","true","yes")
+
 @app.get("/api/v1/billing/overview")
 def billing_overview(u:User=Depends(current),s:Session=Depends(db)):
  plan=ensure_user_plan(u,s)
- configured=bool(os.getenv("STRIPE_SECRET_KEY") and os.getenv("STRIPE_AUDIO_CREDIT_PRICE_ID") and os.getenv("STRIPE_WEBHOOK_SECRET"))
- return {"plan":plan.plan,"status":plan.status,"billing_provider":"stripe" if configured else None,"billing_provider_configured":configured,"checkout_enabled":configured,"payment_methods":[],"invoices":[],"message":"Stripe checkout is enabled; credits are granted only after verified webhooks." if configured else "Checkout is disabled until Stripe secret, credit price, and webhook signing secret are configured."}
+ configured=nova_payments_enabled() and bool(os.getenv("STRIPE_SECRET_KEY") and os.getenv("STRIPE_AUDIO_CREDIT_PRICE_ID") and os.getenv("STRIPE_WEBHOOK_SECRET"))
+ message="Stripe checkout is enabled; credits are granted only after verified webhooks." if configured else "Payments are disabled for the NOVA launch. Free usage allowances remain available."
+ return {"plan":plan.plan,"status":plan.status,"billing_provider":"stripe" if configured else None,"billing_provider_configured":configured,"checkout_enabled":configured,"payment_methods":[],"invoices":[],"message":message}
 
 def credit_balance(s:Session,user_id:int,team_id:int|None=None)->int:
  query=select(func.coalesce(func.sum(CreditLedger.delta_seconds),0))
@@ -1563,6 +1567,8 @@ def billing_credits(u:User=Depends(current),s:Session=Depends(db)):
 
 @app.post("/api/v1/billing/checkout")
 async def create_credit_checkout(x:CheckoutCreate,u:User=Depends(current),s:Session=Depends(db)):
+ if not nova_payments_enabled():
+  raise HTTPException(503,"Payments are disabled for the NOVA launch.")
  secret=os.getenv("STRIPE_SECRET_KEY","").strip()
  price=os.getenv("STRIPE_AUDIO_CREDIT_PRICE_ID","").strip()
  if not secret or not price:
@@ -1586,6 +1592,8 @@ async def create_credit_checkout(x:CheckoutCreate,u:User=Depends(current),s:Sess
 
 @app.post("/api/v1/webhooks/stripe")
 async def stripe_webhook(request:Request,s:Session=Depends(db)):
+ if not nova_payments_enabled():
+  raise HTTPException(503,"Payments are disabled for the NOVA launch.")
  secret=os.getenv("STRIPE_WEBHOOK_SECRET","").strip()
  if not secret: raise HTTPException(503,"Stripe webhook is not configured.")
  payload=await request.body()
