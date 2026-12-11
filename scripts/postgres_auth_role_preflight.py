@@ -11,11 +11,11 @@ from sqlalchemy import create_engine, text
 
 
 REQUIRED_TABLE_PRIVILEGES = {
-    "users": ("SELECT",),
     "account_tokens": ("SELECT", "INSERT", "UPDATE"),
     "refresh_tokens": ("SELECT", "INSERT", "UPDATE"),
     "email_status": ("SELECT", "UPDATE"),
 }
+REQUIRED_USER_COLUMN_SELECTS = ("id", "email", "name", "password", "token_version")
 REQUIRED_USER_COLUMN_UPDATES = ("password", "token_version")
 
 
@@ -113,6 +113,24 @@ def main() -> int:
                         failures.append(f"missing {privilege} on public.{table}")
                 print(f"public.{table}: table privileges={','.join(granted) or '-'}")
 
+            broad_user_select = connection.execute(text("""
+                SELECT has_table_privilege(:role, 'public.users', 'SELECT')
+            """), {"role": auth_role}).scalar_one()
+            if broad_user_select:
+                failures.append(
+                    "authentication role has table-wide SELECT on users; "
+                    "grant SELECT only on id, email, name, password and token_version"
+                )
+
+            for column in REQUIRED_USER_COLUMN_SELECTS:
+                ok = connection.execute(text("""
+                    SELECT has_column_privilege(
+                        :role, 'public.users', :column_name, 'SELECT'
+                    )
+                """), {"role": auth_role, "column_name": column}).scalar_one()
+                if not ok:
+                    failures.append(f"missing SELECT on public.users.{column}")
+
             for column in REQUIRED_USER_COLUMN_UPDATES:
                 ok = connection.execute(text("""
                     SELECT has_column_privilege(
@@ -132,6 +150,19 @@ def main() -> int:
                     """), {"role": auth_role, "sequence_name": sequence_name}).scalar_one()
                     if not can_use:
                         failures.append(f"missing USAGE on sequence for public.{table}.id")
+
+            for privilege in ("INSERT", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                has_extra = connection.execute(text("""
+                    SELECT has_table_privilege(:role, 'public.users', :privilege)
+                """), {"role": auth_role, "privilege": privilege}).scalar_one()
+                if has_extra:
+                    failures.append(f"authentication role has unexpected {privilege} on public.users")
+
+            can_create_schema = connection.execute(text("""
+                SELECT has_schema_privilege(:role, 'public', 'CREATE')
+            """), {"role": auth_role}).scalar_one()
+            if can_create_schema:
+                failures.append("authentication role has CREATE on public schema")
 
             broad_update = connection.execute(text("""
                 SELECT has_table_privilege(:role, 'public.users', 'UPDATE')
