@@ -44,6 +44,10 @@ def test_settings_validation_and_analytics():
     assert invalid.status_code==422
     stats=asyncio.run(req("GET","/api/v1/analytics/overview",headers=h))
     assert stats.status_code==200 and stats.json()["total_sessions"]==0
+    assert stats.json()["ai_requests"]==0
+    assert stats.json()["ai_quota"]["limit_requests"]==100
+    assert stats.json()["audio_quota"]["limit_seconds"]==1800
+    assert stats.json()["activity_window_days"]==30
 
 def test_subscription_plans_do_not_claim_payment_ready():
     response=asyncio.run(req("GET","/api/v1/subscription/plans"))

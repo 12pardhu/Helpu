@@ -2374,15 +2374,27 @@ def put_settings(x:SettingsUpdate,u:User=Depends(current),s:Session=Depends(db))
 
 @app.get("/api/v1/analytics/overview")
 def analytics(u:User=Depends(current),s:Session=Depends(db)):
- total=s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id)) or 0
- usage=s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id).order_by(UsageRecord.created.desc()).limit(500)).all()
- by_category={}; by_model={}; daily={}; monthly={}
- for item in usage:
-  by_category[item.category]=by_category.get(item.category,0)+1
-  by_model[item.model]=by_model.get(item.model,0)+1
-  day=item.created.date().isoformat(); month=day[:7]
-  daily[day]=daily.get(day,0)+1; monthly[month]=monthly.get(month,0)+1
- return {"total_sessions":total,"ai_requests":len(usage),"input_tokens":sum(x.input_tokens for x in usage),"output_tokens":sum(x.output_tokens for x in usage),"requests_by_category":by_category,"requests_by_model":by_model,"daily_activity":daily,"monthly_activity":monthly,"recent_activity":[{"category":x.category,"model":x.model,"created_at":x.created.isoformat()} for x in usage[:20]]}
+ now=datetime.now(timezone.utc); since=now-timedelta(days=30); month_since=now-timedelta(days=365)
+ total=s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id,active_session_owner_filter(u.id))) or 0
+ ai_requests=s.scalar(select(func.count(UsageRecord.id)).where(UsageRecord.user_id==u.id)) or 0
+ input_tokens=s.scalar(select(func.coalesce(func.sum(UsageRecord.input_tokens),0)).where(UsageRecord.user_id==u.id)) or 0
+ output_tokens=s.scalar(select(func.coalesce(func.sum(UsageRecord.output_tokens),0)).where(UsageRecord.user_id==u.id)) or 0
+ category_rows=s.execute(select(UsageRecord.category,func.count(UsageRecord.id)).where(UsageRecord.user_id==u.id).group_by(UsageRecord.category)).all()
+ model_rows=s.execute(select(UsageRecord.model,func.count(UsageRecord.id)).where(UsageRecord.user_id==u.id).group_by(UsageRecord.model)).all()
+ daily_rows=s.execute(select(func.date(UsageRecord.created),func.count(UsageRecord.id)).where(UsageRecord.user_id==u.id,UsageRecord.created>=since).group_by(func.date(UsageRecord.created)).order_by(func.date(UsageRecord.created))).all()
+ monthly={}
+ daily={str(day):int(count) for day,count in daily_rows}
+ for day,count in daily.items():
+  month=day[:7]; monthly[month]=monthly.get(month,0)+count
+ recent=s.scalars(select(UsageRecord).where(UsageRecord.user_id==u.id).order_by(UsageRecord.created.desc()).limit(20)).all()
+ return {
+  "total_sessions":total,"ai_requests":int(ai_requests),"input_tokens":int(input_tokens),"output_tokens":int(output_tokens),
+  "requests_by_category":{str(k):int(v) for k,v in category_rows},
+  "requests_by_model":{str(k):int(v) for k,v in model_rows},
+  "daily_activity":daily,"monthly_activity":monthly,
+  "activity_window_days":30,"recent_activity":[{"category":x.category,"model":x.model,"created_at":x.created.isoformat()} for x in recent],
+  "ai_quota":ai_quota_snapshot(u,s),"audio_quota":audio_quota_snapshot(u,s)
+ }
 @app.get("/api/v1/admin/overview")
 def admin_overview(u:User=Depends(current),s:Session=Depends(db)):
  if not is_admin(u): raise HTTPException(403,"Administrator access required")

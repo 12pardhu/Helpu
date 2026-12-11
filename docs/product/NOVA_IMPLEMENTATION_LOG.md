@@ -570,3 +570,12 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Expanded platform-admin overview with aggregate organization/workspace counts, plan distribution, daily signups for the last 30 days, and usage categories for the last 7 days. The response contains aggregate metadata only and does not expose customer prompts, transcripts, or document contents.
 - Added tests for default and environment-overridden plan limits, paid-plan availability, subscription entitlement reporting, and payments remaining disabled by default.
 - No payment activation, production secret changes, production database changes, or deployment actions were performed.
+
+
+## Analytics accuracy and entitlement visibility (2026-12-11)
+
+- Reworked user analytics to calculate all-time request and token totals from database aggregates rather than truncating totals to the latest 500 records.
+- Daily activity is now a 30-day window, monthly activity is derived consistently from that window, and recent activity is separately capped at 20 events.
+- Session totals now apply the same active workspace/organization membership filter as session listing.
+- Added live AI/audio quota snapshots to analytics so usage dashboards can show remaining entitlements without duplicating quota logic.
+- Expanded API regression assertions for the analytics activity window and quota payload.
