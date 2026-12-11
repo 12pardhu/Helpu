@@ -105,6 +105,11 @@ export default function App() {
   const [mode,setMode]=useState("interview");
   const [style,setStyle]=useState("interview-ready");
   const [documents,setDocuments]=useState<DocumentItem[]>([]);
+  const [receivedSharedDocuments,setReceivedSharedDocuments]=useState<any[]>([]);
+  const [receivedSharedResumes,setReceivedSharedResumes]=useState<any[]>([]);
+  const [receivedSharedSessions,setReceivedSharedSessions]=useState<any[]>([]);
+  const [activeSharedDocument,setActiveSharedDocument]=useState<any|null>(null);
+  const [sharedResourceViewer,setSharedResourceViewer]=useState<{kind:"resume"|"session";title:string;content:string}|null>(null);
   const [collections,setCollections]=useState<CollectionItem[]>([]);
   const [activeCollectionId,setActiveCollectionId]=useState("");
   const [selectedDocs,setSelectedDocs]=useState<number[]>([]);
@@ -112,17 +117,28 @@ export default function App() {
   const [resumeId,setResumeId]=useState<number|null>(null);
   const [analytics,setAnalytics]=useState<any>(null);
   const [prefs,setPrefs]=useState<any>({theme:"light",language:"en",retention_days:90,save_transcripts:true});
+  const [notifications,setNotifications]=useState<any[]>([]);
+  const [notificationUnread,setNotificationUnread]=useState(0);
   const [activeAssistant,setActiveAssistant]=useState("");
   const [assistantName,setAssistantName]=useState("");
   const [assistantDescription,setAssistantDescription]=useState("");
   const [assistantInstructions,setAssistantInstructions]=useState("");
   const [providers,setProviders]=useState<any>(null);
+  const [workspaces,setWorkspaces]=useState<any[]>([]);
+  const [activeWorkspaceId,setActiveWorkspaceId]=useState<number|null>(null);
+  const [workspaceManagerOpen,setWorkspaceManagerOpen]=useState(false);
+  const [workspaceMembers,setWorkspaceMembers]=useState<any[]>([]);
+  const [organizationMembers,setOrganizationMembers]=useState<any[]>([]);
+  const [workspaceInvites,setWorkspaceInvites]=useState<any[]>([]);
+  const [workspaceAudit,setWorkspaceAudit]=useState<any[]>([]);
+  const [workspaceManagerBusy,setWorkspaceManagerBusy]=useState(false);
   const [teams,setTeams]=useState<TeamItem[]>([]);
   const [activeTeamId,setActiveTeamId]=useState<number|null>(null);
   const [useTeamCredits,setUseTeamCredits]=useState(false);
   const [useTeamContext,setUseTeamContext]=useState(false);
   const [teamDocuments,setTeamDocuments]=useState<TeamResource[]>([]);
   const [teamSessions,setTeamSessions]=useState<TeamResource[]>([]);
+  const [teamAuditEvents,setTeamAuditEvents]=useState<any[]>([]);
   const [collabSession,setCollabSession]=useState<any>(null);
   const [collabEvents,setCollabEvents]=useState<any[]>([]);
   const [collabDraft,setCollabDraft]=useState("");
@@ -153,12 +169,103 @@ export default function App() {
   const autoAnswerRef=useRef(true);
   const answerEnd=useRef<HTMLDivElement|null>(null);
 
+  function workspacePath(path:string) { return activeWorkspaceId ? path+(path.includes("?")?"&":"?")+"workspace_id="+activeWorkspaceId : path; }
+
   async function loadCore() {
     const me=await api<User>("/auth/me"); setUser(me);
+    const workspaceRows=await api<any[]>("/workspaces");setWorkspaces(workspaceRows);
+    const selected=activeWorkspaceId&&workspaceRows.some(row=>row.id===activeWorkspaceId)?activeWorkspaceId:(workspaceRows[0]?.id??null);
+    setActiveWorkspaceId(selected);
+    const suffix=selected?"?workspace_id="+selected:"";
     const [sess,docs,res,groups,teamRows]=await Promise.all([
-      api<Session[]>("/sessions"),api<DocumentItem[]>("/documents"),api<Resume[]>("/resumes"),api<CollectionItem[]>("/collections"),api<TeamItem[]>("/teams")
+      api<Session[]>("/sessions"+suffix),api<DocumentItem[]>("/documents"+suffix),api<Resume[]>("/resumes"+suffix),api<CollectionItem[]>("/collections"+suffix),api<TeamItem[]>("/teams")
     ]);
     setSessions(sess); setDocuments(docs); setResumes(res); setCollections(groups); setTeams(teamRows);
+  }
+  async function switchWorkspace(id:number) {
+    setActiveWorkspaceId(id);
+    const suffix="?workspace_id="+id;
+    try {
+      const [sess,docs,res,groups]=await Promise.all([api<Session[]>("/sessions"+suffix),api<DocumentItem[]>("/documents"+suffix),api<Resume[]>("/resumes"+suffix),api<CollectionItem[]>("/collections"+suffix)]);
+      setSessions(sess);setDocuments(docs);setResumes(res);setCollections(groups);setSessionId(null);setMessages([]);setActiveCollectionId("");setSelectedDocs([]);
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function createWorkspace() {
+    const current=workspaces.find(row=>row.id===activeWorkspaceId);if(!current)return;
+    const name=window.prompt("Workspace name:");if(!name?.trim())return;
+    try {
+      const created=await api<any>("/organizations/"+current.organization_id+"/workspaces",{method:"POST",body:JSON.stringify({name:name.trim()})});
+      const rows=await api<any[]>("/workspaces");setWorkspaces(rows);await switchWorkspace(created.id);setStatus("Workspace created.");
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function inviteWorkspaceMember() {
+    if(!activeWorkspaceId)return;
+    const email=window.prompt("Email address to invite:");if(!email?.trim())return;
+    const role=window.prompt("Role: admin, member or viewer","member")||"member";
+    if(!["admin","member","viewer"].includes(role)){setError("Choose admin, member or viewer.");return;}
+    try {
+      const invite=await api<any>("/workspaces/"+activeWorkspaceId+"/invites",{method:"POST",body:JSON.stringify({email:email.trim(),role})});
+      if(invite.token){await navigator.clipboard?.writeText(invite.token).catch(()=>{});setStatus("Invitation created. Email delivery is not configured; the invitation token was copied when clipboard access was available: "+invite.token);}
+      else setStatus("Workspace invitation emailed to "+email.trim()+".");
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function loadWorkspaceManager() {
+    if(!activeWorkspaceId)return;
+    setWorkspaceManagerBusy(true);
+    try {
+      const currentWorkspace=workspaces.find((row:any)=>row.id===activeWorkspaceId);
+      const [members,invites,audit,orgMembers]=await Promise.all([
+        api<any[]>("/workspaces/"+activeWorkspaceId+"/members"),
+        api<any[]>("/workspaces/"+activeWorkspaceId+"/invites"),
+        api<any[]>("/workspaces/"+activeWorkspaceId+"/audit"),
+        currentWorkspace?.organization_id?api<any[]>("/organizations/"+currentWorkspace.organization_id+"/members"):Promise.resolve([])
+      ]);
+      setWorkspaceMembers(members);setWorkspaceInvites(invites);setWorkspaceAudit(audit);setOrganizationMembers(orgMembers);
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+    finally { setWorkspaceManagerBusy(false); }
+  }
+  async function openWorkspaceManager() {
+    setWorkspaceManagerOpen(true);
+    await loadWorkspaceManager();
+  }
+  async function updateWorkspaceMember(userId:number,change:{role?:string;status?:string}) {
+    if(!activeWorkspaceId)return;
+    try {
+      await api("/workspaces/"+activeWorkspaceId+"/members/"+userId,{method:"PATCH",body:JSON.stringify(change)});
+      setStatus("Workspace member updated.");await loadWorkspaceManager();
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function updateOrganizationMember(userId:number,change:{role?:string;status?:string}) {
+    const currentWorkspace=workspaces.find((row:any)=>row.id===activeWorkspaceId);
+    if(!currentWorkspace?.organization_id)return;
+    try {
+      await api("/organizations/"+currentWorkspace.organization_id+"/members/"+userId,{method:"PATCH",body:JSON.stringify(change)});
+      setStatus("Organization member updated.");await loadWorkspaceManager();
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function revokeWorkspaceInvite(inviteId:number) {
+    if(!activeWorkspaceId)return;
+    try {
+      await api("/workspaces/"+activeWorkspaceId+"/invites/"+inviteId,{method:"DELETE"});
+      setStatus("Invitation revoked.");await loadWorkspaceManager();
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function createOrganization() {
+    const name=window.prompt("Organization name:");if(!name?.trim())return;
+    try {
+      const created=await api<any>("/organizations",{method:"POST",body:JSON.stringify({name:name.trim()})});
+      const rows=await api<any[]>("/workspaces");setWorkspaces(rows);
+      if(created.default_workspace?.id)await switchWorkspace(created.default_workspace.id);
+      setStatus("Organization and default workspace created.");
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function markNotificationRead(notificationId:string) {
+    try { await api("/notifications/"+encodeURIComponent(notificationId)+"/read",{method:"POST"}); setNotifications(items=>items.map(item=>item.id===notificationId?{...item,read:true}:item)); setNotificationUnread(count=>Math.max(0,count-1)); }
+    catch(e:any) { setError(readableError(e?.message??e)); }
+  }
+  async function markAllNotificationsRead() {
+    try { await api("/notifications/read-all",{method:"POST"}); setNotifications(items=>items.map(item=>({...item,read:true}))); setNotificationUnread(0); }
+    catch(e:any) { setError(readableError(e?.message??e)); }
   }
   async function loadTab(target:Tab) {
     try {
@@ -168,8 +275,8 @@ export default function App() {
       }
       if(target==="analytics") setAnalytics(await api("/analytics/overview"));
       if(target==="settings") {
-        const [s,p,m]=await Promise.all([api("/settings"),api("/ai/providers"),api("/auth/me")]);
-        setPrefs(s.preferences||{}); setProviders(p); setFullName(m.full_name||"");
+        const [s,p,m,n]=await Promise.all([api("/settings"),api("/ai/providers"),api("/auth/me"),api("/notifications")]);
+        setPrefs(s.preferences||{}); setProviders(p); setFullName(m.full_name||""); setNotifications(n.items||[]); setNotificationUnread(n.unread_count||0);
       }
       if(target==="plans") {
         const [p,s,b,c,u]=await Promise.all([api("/subscription/plans"),api("/subscription/status"),api("/billing/overview"),api("/billing/credits"),api("/usage/summary")]);
@@ -182,6 +289,15 @@ export default function App() {
     } catch(e:any) { setError(readableError(e?.message ?? e)); }
   }
   useEffect(()=>{ if(accessToken) loadCore().catch(()=>{accessToken="";refreshToken="";localStorage.removeItem("helpu_token");localStorage.removeItem("helpu_refresh")}); },[]);
+  useEffect(()=>{
+    if(!user)return;
+    const url=new URL(window.location.href);
+    const inviteToken=url.searchParams.get("workspace_invite");
+    if(!inviteToken)return;
+    api("/workspace-invites/accept",{method:"POST",body:JSON.stringify({token:inviteToken})})
+      .then(async()=>{url.searchParams.delete("workspace_invite");window.history.replaceState({}, "", url.pathname+url.search+url.hash);await loadCore();setStatus("Workspace invitation accepted.");})
+      .catch((e:any)=>{url.searchParams.delete("workspace_invite");window.history.replaceState({}, "", url.pathname+url.search+url.hash);setError(readableError(e?.message??e));});
+  },[user]);
   useEffect(()=>{ if(user) loadTab(tab); },[tab,user]);
   useEffect(()=>{if(user&&tab==="teams"&&activeTeamId)loadTeamWorkspace(activeTeamId);},[activeTeamId,tab,user]);
   useEffect(()=>()=>{collabSocket.current?.close();if(collabPollTimer.current!==null)window.clearInterval(collabPollTimer.current);},[]);
@@ -200,7 +316,7 @@ export default function App() {
       if(data.verification_required){setStatus(data.message);return}
       accessToken=data.access_token;refreshToken=data.refresh_token||"";
       localStorage.setItem("helpu_token",accessToken);localStorage.setItem("helpu_refresh",refreshToken);
-      await loadCore();setStatus("Welcome to HELPU.");
+      await loadCore();setStatus("Welcome to NOVA.");
     } catch(e:any){setError(e.message)} finally{setBusy(false)}
   }
   async function forgotPassword() {
@@ -218,11 +334,11 @@ export default function App() {
     setUser(null);setSessions([]);setMessages([]);setSessionId(null);setTab("copilot");
   }
   async function refreshSessions() {
-    const q=new URLSearchParams();if(sessionSearch)q.set("q",sessionSearch);if(sessionFilter)q.set("session_type",sessionFilter);
+    const q=new URLSearchParams();if(activeWorkspaceId)q.set("workspace_id",String(activeWorkspaceId));if(sessionSearch)q.set("q",sessionSearch);if(sessionFilter)q.set("session_type",sessionFilter);
     setSessions(await api("/sessions?"+q.toString()));
   }
   async function createSession(kind=sessionType) {
-    const s=await api<Session>("/sessions",{method:"POST",body:JSON.stringify({title:"New "+kind+" session",session_type:kind})});
+    const s=await api<Session>("/sessions",{method:"POST",body:JSON.stringify({title:"New "+kind+" session",session_type:kind,workspace_id:activeWorkspaceId})});
     setSessionId(s.id);setSessionType(kind);setMode(kind);setMessages([]);setMeetingInsight(null);setMeetingTranscript("");setSessions(old=>[s,...old]);return s.id;
   }
   async function openSession(id:number) {
@@ -249,17 +365,13 @@ export default function App() {
       catch { window.prompt("Copy this read-only share link (expires in 7 days):",result.url); }
     } catch(e:any) { setError(e.message); }
   }
-  async function purchaseCredits(teamId?:number) {
-    try {
-      const result=await api<any>("/billing/checkout",{method:"POST",body:JSON.stringify(teamId?{team_id:teamId}:{})});
-      if(!result.checkout_url)throw new Error("Payment provider did not return a checkout URL.");
-      window.location.assign(result.checkout_url);
-    }catch(e:any){setError(e.message)}
-  }
   async function loadTeamWorkspace(teamId:number) {
     try {
       const [docs,shared]=await Promise.all([api<TeamResource[]>("/teams/"+teamId+"/documents"),api<TeamResource[]>("/teams/"+teamId+"/sessions")]);
       setTeamDocuments(docs);setTeamSessions(shared);
+      const role=teams.find(team=>team.id===teamId)?.role;
+      if(role==="owner"||role==="admin") setTeamAuditEvents(await api<any[]>("/teams/"+teamId+"/audit"));
+      else setTeamAuditEvents([]);
     } catch(e:any){setError(e.message)}
   }
   async function createTeam() {
@@ -463,22 +575,89 @@ export default function App() {
   }
   async function uploadDocument(file?:File) {
     if(!file)return;setBusy(true);setError("");
-    try{const form=new FormData();form.append("file",file);if(activeCollectionId&&activeCollectionId!=="__unassigned__")form.append("collection_id",activeCollectionId);const result=await api("/documents",{method:"POST",body:form});setStatus(file.name+" uploaded · "+result.chunks+" chunks · "+result.retrieval+" retrieval");const docs=await api<DocumentItem[]>("/documents");setDocuments(docs);setCollections(await api("/collections"));if(activeCollectionId)setSelectedDocs(docs.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:d.collection_id===Number(activeCollectionId)).map(d=>d.id))}
+    try{const form=new FormData();form.append("file",file);if(activeCollectionId&&activeCollectionId!=="__unassigned__")form.append("collection_id",activeCollectionId);if(activeWorkspaceId)form.append("workspace_id",String(activeWorkspaceId));const result=await api("/documents",{method:"POST",body:form});setStatus(file.name+" uploaded · "+result.chunks+" chunks · "+result.retrieval+" retrieval");const docs=await api<DocumentItem[]>(workspacePath("/documents"));setDocuments(docs);setCollections(await api(workspacePath("/collections")));if(activeCollectionId)setSelectedDocs(docs.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:d.collection_id===Number(activeCollectionId)).map(d=>d.id))}
     catch(e:any){setError(e.message)}finally{setBusy(false)}
   }
   async function uploadResume(file?:File) {
     if(!file)return;setBusy(true);
-    try{const form=new FormData();form.append("file",file);await api("/resumes",{method:"POST",body:form});setResumes(await api("/resumes"));setStatus(file.name+" uploaded and analyzed")}
+    try{const form=new FormData();form.append("file",file);if(activeWorkspaceId)form.append("workspace_id",String(activeWorkspaceId));await api("/resumes",{method:"POST",body:form});setResumes(await api(workspacePath("/resumes")));setStatus(file.name+" uploaded and analyzed")}
     catch(e:any){setError(e.message)}finally{setBusy(false)}
   }
-  async function deleteDocument(id:number) {await api("/documents/"+id,{method:"DELETE"});setDocuments(await api("/documents"));setCollections(await api("/collections"));setSelectedDocs(v=>v.filter(x=>x!==id))}
+  async function deleteDocument(id:number) {await api("/documents/"+id,{method:"DELETE"});setDocuments(await api(workspacePath("/documents")));setCollections(await api(workspacePath("/collections")));setSelectedDocs(v=>v.filter(x=>x!==id))}
   async function reindexDocument(id:number) {try{const x=await api("/documents/"+id+"/reindex",{method:"POST"});setStatus("Indexed "+x.chunks_indexed+" chunks")}catch(e:any){setError(e.message)}}
-  async function deleteResume(id:number) {await api("/resumes/"+id,{method:"DELETE"});setResumes(await api("/resumes"))}
+  async function deleteResume(id:number) {await api("/resumes/"+id,{method:"DELETE"});setResumes(await api(workspacePath("/resumes")))}
   function toggleDoc(id:number) {setSelectedDocs(v=>v.includes(id)?v.filter(x=>x!==id):[...v,id])}
-  async function createCollection(){const name=window.prompt("Collection name:");if(!name?.trim())return;try{const created=await api<CollectionItem>("/collections",{method:"POST",body:JSON.stringify({name:name.trim()})});setCollections(await api("/collections"));chooseCollection(String(created.id));setStatus("Knowledge collection created.")}catch(e:any){setError(e.message)}}
-  async function renameCollection(id:number,currentName:string){const name=window.prompt("Rename collection:",currentName);if(!name?.trim())return;try{await api("/collections/"+id,{method:"PATCH",body:JSON.stringify({name:name.trim()})});setCollections(await api("/collections"));setStatus("Collection renamed.")}catch(e:any){setError(e.message)}}
-  async function deleteCollection(id:number){if(!window.confirm("Delete this collection? Its documents will remain in your knowledge library."))return;try{await api("/collections/"+id,{method:"DELETE"});setCollections(await api("/collections"));setDocuments(await api("/documents"));if(activeCollectionId===String(id)){setActiveCollectionId("");setSelectedDocs([])}setStatus("Collection deleted. Documents were kept in your library.")}catch(e:any){setError(e.message)}}
-  async function moveDocument(id:number,value:string){try{await api("/documents/"+id,{method:"PATCH",body:JSON.stringify({collection_id:value||null})});const docs=await api<DocumentItem[]>("/documents");setDocuments(docs);setCollections(await api("/collections"));if(activeCollectionId)setSelectedDocs(docs.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:d.collection_id===Number(activeCollectionId)).map(d=>d.id))}catch(e:any){setError(e.message)}}
+  async function shareDocumentWithMember(id:number) {
+    if(!activeWorkspaceId){setError("Select a workspace before sharing.");return;}
+    const email=window.prompt("Share this document with a member's email address:");
+    if(!email?.trim())return;
+    try {
+      const members=await api<any[]>("/workspaces/"+activeWorkspaceId+"/members");
+      const member=members.find(item=>String(item.email||"").toLowerCase()===email.trim().toLowerCase()&&item.status==="active");
+      if(!member){setError("No active member with that email was found in this workspace.");return;}
+      await api("/documents/"+id+"/shares",{method:"POST",body:JSON.stringify({recipient_user_id:member.user_id,permission:"viewer"})});
+      setStatus("Document shared with "+member.email+" as read-only.");
+    } catch(e:any){setError(e.message)}
+  }
+  async function manageDocumentShares(id:number) {
+    try {
+      const grants=await api<any[]>("/documents/"+id+"/shares");
+      if(!grants.length){setStatus("This document has no active direct shares.");return;}
+      const selected=window.prompt("Active share recipient user IDs: "+grants.map(g=>g.recipient_user_id+" (grant #"+g.id+")").join(", ")+"\nEnter a grant ID to revoke, or Cancel to keep access:");
+      if(!selected)return;
+      const grant=grants.find(g=>String(g.id)===selected.trim());
+      if(!grant){setError("That active share grant was not found.");return;}
+      if(!confirm("Revoke this recipient's access to the document?"))return;
+      await api("/documents/"+id+"/shares/"+grant.id,{method:"DELETE"});
+      setStatus("Document access revoked immediately.");
+    } catch(e:any){setError(e.message)}
+  }
+  async function shareResumeWithMember(id:number) {
+    if(!activeWorkspaceId){setError("Select a workspace before sharing.");return;}
+    const email=window.prompt("Share this resume with a workspace member's email:");
+    if(!email?.trim())return;
+    try{const members=await api<any[]>("/workspaces/"+activeWorkspaceId+"/members");const member=members.find(item=>String(item.email||"").toLowerCase()===email.trim().toLowerCase()&&item.status==="active");if(!member){setError("No active member with that email was found in this workspace.");return;}await api("/resumes/"+id+"/shares",{method:"POST",body:JSON.stringify({recipient_user_id:member.user_id,permission:"viewer"})});setStatus("Resume shared read-only with "+member.email+".");}catch(e:any){setError(e.message)}
+  }
+  async function manageResumeShares(id:number) {
+    try{const grants=await api<any[]>("/resumes/"+id+"/shares");if(!grants.length){setStatus("No active resume shares.");return;}const selected=window.prompt("Active grant IDs: "+grants.map(g=>g.id+" → user #"+g.recipient_user_id).join(", ")+"\nEnter a grant ID to revoke:");if(!selected)return;const grant=grants.find(g=>String(g.id)===selected.trim());if(!grant){setError("Active share grant not found.");return;}if(!confirm("Revoke this resume share?"))return;await api("/resumes/"+id+"/shares/"+grant.id,{method:"DELETE"});setStatus("Resume access revoked.");}catch(e:any){setError(e.message)}
+  }
+  async function shareSessionWithMember(id:number) {
+    if(!activeWorkspaceId){setError("Select a workspace before sharing.");return;}
+    const email=window.prompt("Share this session with a workspace member's email:");
+    if(!email?.trim())return;
+    try{const members=await api<any[]>("/workspaces/"+activeWorkspaceId+"/members");const member=members.find(item=>String(item.email||"").toLowerCase()===email.trim().toLowerCase()&&item.status==="active");if(!member){setError("No active member with that email was found in this workspace.");return;}await api("/sessions/"+id+"/member-shares",{method:"POST",body:JSON.stringify({recipient_user_id:member.user_id,permission:"viewer"})});setStatus("Session shared read-only with "+member.email+".");}catch(e:any){setError(e.message)}
+  }
+  async function manageSessionMemberShares(id:number) {
+    try{const grants=await api<any[]>("/sessions/"+id+"/member-shares");if(!grants.length){setStatus("No active session member shares.");return;}const selected=window.prompt("Active grant IDs: "+grants.map(g=>g.id+" → user #"+g.recipient_user_id).join(", ")+"\nEnter a grant ID to revoke:");if(!selected)return;const grant=grants.find(g=>String(g.id)===selected.trim());if(!grant){setError("Active share grant not found.");return;}if(!confirm("Revoke this session share?"))return;await api("/sessions/"+id+"/member-shares/"+grant.id,{method:"DELETE"});setStatus("Session access revoked.");}catch(e:any){setError(e.message)}
+  }
+  async function refreshSharedResumes(){try{const rows=await api<any[]>("/shared/resumes");setReceivedSharedResumes(rows);setStatus(rows.length+" shared resumes found.");}catch(e:any){setError(e.message)}}
+  async function refreshSharedSessions(){try{const rows=await api<any[]>("/shared/sessions");setReceivedSharedSessions(rows);setStatus(rows.length+" shared sessions found.");}catch(e:any){setError(e.message)}}
+  async function openSharedResume(id:number){
+    try{
+      const item=await api<any>("/shared/resumes/"+id);
+      setSharedResourceViewer({kind:"resume",title:item.filename||"Shared resume",content:item.content||"No resume text is available."});
+    }catch(e:any){setError(e.message)}
+  }
+  async function openSharedSession(id:number){
+    try{
+      const item=await api<any>("/shared/sessions/"+id);
+      const transcript=(item.messages||[]).map((m:any)=>String(m.role||"message").toUpperCase()+"\n"+String(m.content||"")).join("\n\n");
+      setSharedResourceViewer({kind:"session",title:item.title||"Shared session",content:transcript||"This session has no messages."});
+    }catch(e:any){setError(e.message)}
+  }
+  async function loadReceivedSharedDocuments() {
+    try{setReceivedSharedDocuments(await api<any[]>("/shared/documents"));setStatus("Shared documents refreshed.");}
+    catch(e:any){setError(e.message)}
+  }
+  async function openReceivedSharedDocument(id:number) {
+    try{setActiveSharedDocument(await api<any>("/shared/documents/"+id));}
+    catch(e:any){setError(e.message)}
+  }
+
+  async function createCollection(){const name=window.prompt("Collection name:");if(!name?.trim())return;try{const created=await api<CollectionItem>("/collections",{method:"POST",body:JSON.stringify({name:name.trim(),workspace_id:activeWorkspaceId})});setCollections(await api(workspacePath("/collections")));chooseCollection(String(created.id));setStatus("Knowledge collection created.")}catch(e:any){setError(e.message)}}
+  async function renameCollection(id:number,currentName:string){const name=window.prompt("Rename collection:",currentName);if(!name?.trim())return;try{await api("/collections/"+id,{method:"PATCH",body:JSON.stringify({name:name.trim()})});setCollections(await api(workspacePath("/collections")));setStatus("Collection renamed.")}catch(e:any){setError(e.message)}}
+  async function deleteCollection(id:number){if(!window.confirm("Delete this collection? Its documents will remain in your knowledge library."))return;try{await api("/collections/"+id,{method:"DELETE"});setCollections(await api(workspacePath("/collections")));setDocuments(await api(workspacePath("/documents")));if(activeCollectionId===String(id)){setActiveCollectionId("");setSelectedDocs([])}setStatus("Collection deleted. Documents were kept in your library.")}catch(e:any){setError(e.message)}}
+  async function moveDocument(id:number,value:string){try{await api("/documents/"+id,{method:"PATCH",body:JSON.stringify({collection_id:value||null})});const docs=await api<DocumentItem[]>(workspacePath("/documents"));setDocuments(docs);setCollections(await api(workspacePath("/collections")));if(activeCollectionId)setSelectedDocs(docs.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:d.collection_id===Number(activeCollectionId)).map(d=>d.id))}catch(e:any){setError(e.message)}}
   function chooseCollection(value:string){setActiveCollectionId(value);setSelectedDocs(value==="__unassigned__"?documents.filter(d=>!d.collection_id).map(d=>d.id):value?documents.filter(d=>d.collection_id===Number(value)).map(d=>d.id):[])}
   async function startAudio(system=false) {
     try{
@@ -531,7 +710,7 @@ export default function App() {
           if(item.type==="ready") {
             media.start(2500);
             setRecording(true);
-            setStatus("Live transcription is active. HELPU is listening only while capture is on.");
+            setStatus("Live transcription is active. NOVA is listening only while capture is on.");
           } else if(item.type==="transcript"&&item.text) {
             liveTranscript.current=[...liveTranscript.current,item.text].slice(-12);
             setPrompt(current=>[current,item.text].filter(Boolean).join("\n"));
@@ -562,7 +741,7 @@ export default function App() {
           } else if(item.type==="error") {
             setError(item.message||"Live transcription failed.");
           }
-        } catch { setError("HELPU received an unreadable transcription event."); }
+        } catch { setError("NOVA received an unreadable transcription event."); }
       };
       socket.onerror=()=>setError("Live transcription connection failed. Check the speech provider configuration.");
       socket.onclose=()=>{
@@ -635,7 +814,7 @@ export default function App() {
       screenStreamRef.current=active;
       track.addEventListener("ended",()=>{if(screenStreamRef.current===active)void stopContinuousScreen();},{once:true});
       setContinuousScreen(true);
-      setStatus("Continuous screen understanding is ON. HELPU sends a reduced screenshot every 8 seconds while this visible session is active.");
+      setStatus("Continuous screen understanding is ON. NOVA sends a reduced screenshot every 8 seconds while this visible session is active.");
       const captureFrame=async()=>{
         if(screenFrameBusy.current||screenStreamRef.current!==active||video.readyState<2)return;
         screenFrameBusy.current=true;
@@ -684,7 +863,7 @@ export default function App() {
     try{await api("/auth/change-password",{method:"POST",body:JSON.stringify({current_password:current,new_password:next})});setStatus("Password changed. Please sign in again.");await logout()}catch(e:any){setError(e.message)}
   }
   async function deleteAccount() {
-    const p=window.prompt("Enter your password to permanently delete your HELPU account.");if(!p||!confirm("Permanently delete your account and stored content?"))return;
+    const p=window.prompt("Enter your password to permanently delete your NOVA account.");if(!p||!confirm("Permanently delete your account and stored content?"))return;
     try{await api("/auth/me",{method:"DELETE",body:JSON.stringify({password:p})});await logout()}catch(e:any){setError(e.message)}
   }
   async function updatePlan(id:number) {
@@ -697,7 +876,7 @@ export default function App() {
   if(!user) return <div className="auth-screen">
     <div className="auth-card">
       <div className="brand-mark"><BrainCircuit size={25}/></div>
-      <div className="eyebrow">YOUR AI WORK COPILOT</div><h1>HELPU</h1>
+      <div className="eyebrow">YOUR AI WORK COPILOT</div><h1>NOVA</h1>
       <p className="muted">One intelligent workspace for interviews, meetings and technical work.</p>
       <div className="auth-fields">
         {register&&<input value={fullName} onChange={e=>setFullName(e.target.value)} placeholder="Full name"/>}
@@ -705,7 +884,7 @@ export default function App() {
         <input value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="Password (10+ characters)" onKeyDown={e=>e.key==="Enter"&&authenticate()}/>
         <button className="primary full" disabled={busy||!email||!password||(register&&!fullName)} onClick={authenticate}>{busy?"Please wait…":register?"Create account":"Sign in"}</button>
       </div>
-      <div className="auth-actions"><button onClick={()=>{setShowAuth(false);setRegister(false)}}>Back to HELPU home</button><button onClick={()=>setRegister(!register)}>{register?"Already have an account? Sign in":"Create an account"}</button><button onClick={forgotPassword}>Forgot password?</button><button onClick={resendVerification}>Resend verification</button></div>
+      <div className="auth-actions"><button onClick={()=>{setShowAuth(false);setRegister(false)}}>Back to NOVA home</button><button onClick={()=>setRegister(!register)}>{register?"Already have an account? Sign in":"Create an account"}</button><button onClick={forgotPassword}>Forgot password?</button><button onClick={resendVerification}>Resend verification</button></div>
       {error&&<div className="alert error">{error}</div>}{status&&<div className="alert success">{status}</div>}
       <div className="auth-foot">Free beta · No payment details required</div>
     </div>
@@ -721,18 +900,47 @@ export default function App() {
 
   return <div className="shell">
     <aside className="sidebar">
-      <div className="brand"><div className="brand-mark"><BrainCircuit size={22}/></div><div><b>HELPU</b><small>AI WORK COPILOT</small></div></div>
+      <div className="brand"><div className="brand-mark"><BrainCircuit size={22}/></div><div><b>NOVA</b><small>AI WORK COPILOT</small></div></div>
       <div className="workspace-label">WORKSPACE</div>
-      <nav>{nav.map(n=><button key={n.id} className={tab===n.id?"active":""} onClick={()=>setTab(n.id)}><n.icon size={17}/>{navLabel(n.label,prefs.language||"en")}</button>)}</nav>
+      <nav>{nav.map(n=><button key={n.id} className={tab===n.id?"active":""} onClick={()=>setTab(n.id)}><n.icon size={17}/>{navLabel(n.label,prefs.language||"en")}{n.id==="settings"&&notificationUnread>0&&<span className="nav-count">{notificationUnread>99?"99+":notificationUnread}</span>}</button>)}</nav>
       <div className="sidebar-bottom"><div className="user-mini"><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div><div><b>{user.full_name||user.email}</b><small>{user.plan?.toUpperCase()} PLAN</small></div></div><button className="logout" onClick={logout}><LogOut size={16}/> Sign out</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">HELPU WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createWorkspace}>New workspace</button><button className="secondary" onClick={openWorkspaceManager}><Users size={15}/> Manage workspace</button><button className="secondary" onClick={inviteWorkspaceMember}>Invite member</button><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
       {error&&<div className="alert error">{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
       {status&&<div className="alert success">{status}<button onClick={()=>setStatus("")}><X size={14}/></button></div>}
 
+      {workspaceManagerOpen&&<div className="nova-modal-backdrop" role="presentation" onClick={()=>setWorkspaceManagerOpen(false)}>
+        <section className="nova-modal workspace-manager-modal" role="dialog" aria-modal="true" aria-labelledby="workspace-manager-title" onClick={event=>event.stopPropagation()}>
+          <div className="nova-modal-head"><div><span className="eyebrow">WORKSPACE GOVERNANCE</span><h3 id="workspace-manager-title">{workspaces.find((w:any)=>w.id===activeWorkspaceId)?.name||"Workspace"} · Members & access</h3><p className="muted">Manage active membership, roles, pending invitations and recent audit activity.</p></div><button className="icon-btn" aria-label="Close workspace manager" onClick={()=>setWorkspaceManagerOpen(false)}><X size={18}/></button></div>
+          <div className="workspace-manager-toolbar"><button className="primary" onClick={inviteWorkspaceMember}>Invite member</button><button className="secondary" onClick={loadWorkspaceManager} disabled={workspaceManagerBusy}><RefreshCw size={14}/> Refresh</button></div>
+          <div className="workspace-manager-section"><div className="panel-head"><div><h4>Organization members</h4><p className="muted">{organizationMembers.length} organization memberships · suspending a member revokes access to all organization workspaces</p></div></div>
+            <div className="resource-list">{organizationMembers.map((member:any)=><div className="resource-row workspace-member-row" key={member.user_id}>
+              <div className="resource-meta"><b>{member.name||member.email}</b><small>{member.email} · {member.status}</small></div>
+              <div className="workspace-member-actions"><select aria-label={"Organization role for "+member.email} value={member.role} disabled={member.role==="owner"||member.status!=="active"} onChange={e=>updateOrganizationMember(member.user_id,{role:e.target.value})}><option value="admin" disabled={workspaces.find((w:any)=>w.id===activeWorkspaceId)?.role!=="owner"&&member.role!=="admin"}>Admin</option><option value="member">Member</option><option value="owner">Owner</option></select>
+                {member.role!=="owner"&&<button className="text-btn" onClick={()=>updateOrganizationMember(member.user_id,{status:member.status==="active"?"suspended":"active"})}>{member.status==="active"?"Suspend org access":"Reactivate org access"}</button>}
+              </div>
+            </div>)}{!organizationMembers.length&&<p className="muted">No organization members found.</p>}</div>
+          </div>
+          <div className="workspace-manager-section"><div className="panel-head"><div><h4>Members</h4><p className="muted">{workspaceMembers.length} workspace memberships</p></div></div>
+            <div className="resource-list">{workspaceMembers.map((member:any)=><div className="resource-row workspace-member-row" key={member.user_id}>
+              <div className="resource-meta"><b>{member.name||member.email}</b><small>{member.email} · #{member.user_id} · {member.status}</small></div>
+              <div className="workspace-member-actions"><select aria-label={"Role for "+member.email} value={member.role} disabled={member.role==="owner"||member.status!=="active"} onChange={e=>updateWorkspaceMember(member.user_id,{role:e.target.value})}><option value="admin" disabled={workspaces.find((w:any)=>w.id===activeWorkspaceId)?.role!=="owner"&&member.role!=="admin"}>Admin</option><option value="member">Member</option><option value="viewer">Viewer</option><option value="owner">Owner</option></select>
+                {member.role!=="owner"&&<button className="text-btn" onClick={()=>updateWorkspaceMember(member.user_id,{status:member.status==="active"?"suspended":"active"})}>{member.status==="active"?"Suspend":"Reactivate"}</button>}
+              </div>
+            </div>)}{!workspaceMembers.length&&<p className="muted">No members found.</p>}</div>
+          </div>
+          <div className="workspace-manager-section"><div className="panel-head"><div><h4>Pending invitations</h4><p className="muted">{workspaceInvites.length} awaiting acceptance</p></div></div>
+            <div className="resource-list">{workspaceInvites.map((invite:any)=><div className="resource-row" key={invite.id}><div className="resource-meta"><b>{invite.email}</b><small>{invite.role} · Expires {new Date(invite.expires_at).toLocaleDateString()}</small></div><button className="text-btn danger-text" onClick={()=>revokeWorkspaceInvite(invite.id)}>Revoke</button></div>)}{!workspaceInvites.length&&<p className="muted">No pending invitations.</p>}</div>
+          </div>
+          <div className="workspace-manager-section"><div className="panel-head"><div><h4>Recent audit activity</h4><p className="muted">Latest workspace governance events</p></div></div>
+            <div className="resource-list">{workspaceAudit.slice(0,8).map((event:any)=><div className="resource-row" key={event.id}><div className="resource-meta"><b>{String(event.action||"").replace(/\./g," ")}</b><small>{event.resource_type||"workspace"}{event.resource_id?" · #"+event.resource_id:""} · Actor #{event.actor_user_id||"—"}</small></div><small>{new Date(event.created_at).toLocaleString()}</small></div>)}{!workspaceAudit.length&&<p className="muted">No audit events recorded yet.</p>}</div>
+          </div>
+          <div className="nova-modal-actions"><span className="muted">Owner accounts cannot be demoted or suspended here.</span><button className="primary" onClick={()=>setWorkspaceManagerOpen(false)}>Done</button></div>
+        </section>
+      </div>}
       {tab==="copilot"&&showSetup&&<section className="panel setup-panel">
-        <div className="setup-copy"><span className="eyebrow">YOUR FIRST 3 STEPS</span><h3>Make HELPU ready for your next interview</h3><p>Add your background and role details so answers can be grounded in your own experience.</p></div>
+        <div className="setup-copy"><span className="eyebrow">YOUR FIRST 3 STEPS</span><h3>Make NOVA ready for your next interview</h3><p>Add your background and role details so answers can be grounded in your own experience.</p></div>
         <div className="setup-steps">
           <button className={resumes.length?"setup-step complete":"setup-step"} onClick={()=>setTab("resumes")}><span className="setup-number">{resumes.length?<Check size={15}/>: "01"}</span><span><b>Add your resume</b><small>{resumes.length?"Resume added":"Upload your latest resume"}</small></span><span className="setup-action">{resumes.length?"Done":"Add"}</span></button>
           <button className={documents.length?"setup-step complete":"setup-step"} onClick={()=>setTab("knowledge")}><span className="setup-number">{documents.length?<Check size={15}/>: "02"}</span><span><b>Add job description or notes</b><small>{documents.length?"Knowledge added":"Upload a JD or preparation notes"}</small></span><span className="setup-action">{documents.length?"Done":"Add"}</span></button>
@@ -746,11 +954,11 @@ export default function App() {
           <div className="controls-row"><label>Knowledge collection<select value={activeCollectionId} onChange={e=>chooseCollection(e.target.value)}><option value="">No collection selected</option><option value="__unassigned__">Unassigned documents</option>{collections.map(group=><option key={group.id} value={group.id}>{group.name} ({group.document_count})</option>)}</select></label>
             <label>Mode<select value={mode} onChange={e=>setMode(e.target.value)}><option value="interview">Interview copilot</option><option value="meeting">Meeting copilot</option><option value="coding">Coding assistant</option><option value="document">Document assistant</option><option value="general">General assistant</option></select></label>
             <label>Delivery style<select value={style} onChange={e=>setStyle(e.target.value)}><option value="interview-ready">Interview-ready</option><option value="concise">Concise</option><option value="star">STAR method</option><option value="detailed">Detailed</option><option value="step-by-step">Step by step</option><option value="technical">Technical deep dive</option></select></label>
-            <label>Custom assistant<select value={activeAssistant} onChange={e=>setActiveAssistant(e.target.value)}><option value="">Default HELPU</option>{(prefs.custom_assistants||[]).map((item:any)=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label>Custom assistant<select value={activeAssistant} onChange={e=>setActiveAssistant(e.target.value)}><option value="">Default NOVA</option>{(prefs.custom_assistants||[]).map((item:any)=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           </div>
-          {messages.length>0&&<div className="message-history">{messages.slice(-8).map((m,i)=><div key={i} className={"message "+m.role}><b>{m.role==="user"?"You":"HELPU"}</b><p>{m.content}</p></div>)}</div>}
+          {messages.length>0&&<div className="message-history">{messages.slice(-8).map((m,i)=><div key={i} className={"message "+m.role}><b>{m.role==="user"?"You":"NOVA"}</b><p>{m.content}</p></div>)}</div>}
           <div className="prompt-area interview-composer">
-            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={mode==="meeting"?"Paste or review the meeting transcript. HELPU will extract decisions, risks and trackable actions…":"Type the interviewer’s question here. HELPU will prepare one short, natural answer you can say aloud…"}/>
+            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={mode==="meeting"?"Paste or review the meeting transcript. NOVA will extract decisions, risks and trackable actions…":"Type the interviewer’s question here. NOVA will prepare one short, natural answer you can say aloud…"}/>
             <div className="prompt-tools">
               <span><Check size={13}/> User-controlled capture · Private sessions</span><label className="live-auto-toggle"><input type="checkbox" checked={autoAnswer} onChange={e=>{setAutoAnswer(e.target.checked);autoAnswerRef.current=e.target.checked;}}/> Auto-answer detected questions</label>{activeTeamId&&<><label className="live-auto-toggle"><input type="checkbox" checked={useTeamContext} onChange={e=>setUseTeamContext(e.target.checked)}/> Use team knowledge/session</label><label className="live-auto-toggle"><input type="checkbox" checked={useTeamCredits} onChange={e=>setUseTeamCredits(e.target.checked)}/> Use team audio credits</label></>}
               <div><button className="secondary" onClick={()=>startLiveAudio(false)} disabled={recording}><Mic size={15}/> Live mic</button><button className="secondary" onClick={()=>startLiveAudio(true)} disabled={recording}><Headphones size={15}/> Live system audio</button><button className="secondary" onClick={analyzeScreen} disabled={screenBusy}><Monitor size={15}/> Screen</button>{continuousScreen?<button className="danger" onClick={stopContinuousScreen}><Monitor size={15}/> Stop screen</button>:<button className="secondary" onClick={startContinuousScreen} disabled={recording||screenBusy}><Monitor size={15}/> Continuous screen</button>}{recording&&<button className="danger" onClick={stopLiveAudio}>Stop capture</button>}</div>
@@ -787,18 +995,19 @@ export default function App() {
         </aside>
       </div>}
 
-      {tab==="knowledge"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR KNOWLEDGE</span><h3>Knowledge collections</h3><p className="muted">Group resumes, job descriptions, technical notes and reference files. Documents are private to your account and searchable by the Copilot.</p></div><button className="primary" onClick={createCollection}><Plus size={16}/> New collection</button></div><div className="collection-grid">{collections.map(group=><div className={activeCollectionId===String(group.id)?"collection-card selected":"collection-card"} key={group.id}><button className="collection-select" onClick={()=>chooseCollection(String(group.id))}><BookOpen size={18}/><b>{group.name}</b><small>{group.document_count} documents</small>{group.description&&<span>{group.description}</span>}</button><div className="collection-actions"><button className="text-btn" onClick={()=>renameCollection(group.id,group.name)}>Rename</button><button className="text-btn danger-text" onClick={()=>deleteCollection(group.id)}>Delete</button></div></div>)}<button className={activeCollectionId==="__unassigned__"?"collection-card selected":"collection-card"} onClick={()=>chooseCollection("__unassigned__")}><BookOpen size={18}/><b>Unassigned documents</b><small>{documents.filter(d=>!d.collection_id).length} documents</small></button></div><div className="knowledge-toolbar"><div><b>{activeCollectionId==="__unassigned__"?"Unassigned documents":activeCollectionId?collections.find(x=>String(x.id)===activeCollectionId)?.name:"All knowledge"}</b><small>Upload into the selected collection. Move existing files using the collection selector.</small></div><label className="primary upload-btn"><Upload size={16}/> Upload document<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadDocument(e.target.files?.[0])}/></label></div><div className="resource-list">{documents.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:!activeCollectionId||d.collection_id===Number(activeCollectionId)).map(d=><div className="resource-row" key={d.id}><div className="file-icon"><FileText size={18}/></div><div className="resource-meta"><b>{d.filename}</b><small>{d.characters.toLocaleString()} characters · Document ID {d.id}</small></div><select aria-label={"Collection for "+d.filename} value={d.collection_id?String(d.collection_id):""} onChange={e=>moveDocument(d.id,e.target.value)}><option value="">Unassigned</option>{collections.map(group=><option key={group.id} value={group.id}>{group.name}</option>)}</select><button className="secondary" onClick={()=>reindexDocument(d.id)}><RefreshCw size={14}/> Reindex</button><button className="icon-btn danger-icon" onClick={()=>deleteDocument(d.id)}><Trash2 size={16}/></button></div>)}{documents.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:!activeCollectionId||d.collection_id===Number(activeCollectionId)).length===0&&<div className="empty-state"><BookOpen size={30}/><b>No documents in this view yet</b><span>Create a collection and upload a document to start grounding AI responses in your own material.</span></div>}</div></section>}
+      {tab==="knowledge"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR KNOWLEDGE</span><h3>Knowledge collections</h3><p className="muted">Group resumes, job descriptions, technical notes and reference files. Documents are private to your account and searchable by the Copilot.</p></div><button className="primary" onClick={createCollection}><Plus size={16}/> New collection</button></div><div className="collection-grid">{collections.map(group=><div className={activeCollectionId===String(group.id)?"collection-card selected":"collection-card"} key={group.id}><button className="collection-select" onClick={()=>chooseCollection(String(group.id))}><BookOpen size={18}/><b>{group.name}</b><small>{group.document_count} documents</small>{group.description&&<span>{group.description}</span>}</button><div className="collection-actions"><button className="text-btn" onClick={()=>renameCollection(group.id,group.name)}>Rename</button><button className="text-btn danger-text" onClick={()=>deleteCollection(group.id)}>Delete</button></div></div>)}<button className={activeCollectionId==="__unassigned__"?"collection-card selected":"collection-card"} onClick={()=>chooseCollection("__unassigned__")}><BookOpen size={18}/><b>Unassigned documents</b><small>{documents.filter(d=>!d.collection_id).length} documents</small></button></div><div className="knowledge-toolbar"><div><b>{activeCollectionId==="__unassigned__"?"Unassigned documents":activeCollectionId?collections.find(x=>String(x.id)===activeCollectionId)?.name:"All knowledge"}</b><small>Upload into the selected collection. Move existing files using the collection selector.</small></div><label className="primary upload-btn"><Upload size={16}/> Upload document<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadDocument(e.target.files?.[0])}/></label></div><div className="resource-list">{documents.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:!activeCollectionId||d.collection_id===Number(activeCollectionId)).map(d=><div className="resource-row" key={d.id}><div className="file-icon"><FileText size={18}/></div><div className="resource-meta"><b>{d.filename}</b><small>{d.characters.toLocaleString()} characters · Document ID {d.id}</small></div><select aria-label={"Collection for "+d.filename} value={d.collection_id?String(d.collection_id):""} onChange={e=>moveDocument(d.id,e.target.value)}><option value="">Unassigned</option>{collections.map(group=><option key={group.id} value={group.id}>{group.name}</option>)}</select><button className="secondary" onClick={()=>shareDocumentWithMember(d.id)}><Share2 size={14}/> Share</button><button className="secondary" onClick={()=>manageDocumentShares(d.id)}>Access</button><button className="secondary" onClick={()=>reindexDocument(d.id)}><RefreshCw size={14}/> Reindex</button><button className="icon-btn danger-icon" onClick={()=>deleteDocument(d.id)}><Trash2 size={16}/></button></div>)}{documents.filter(d=>activeCollectionId==="__unassigned__"?!d.collection_id:!activeCollectionId||d.collection_id===Number(activeCollectionId)).length===0&&<div className="empty-state"><BookOpen size={30}/><b>No documents in this view yet</b><span>Create a collection and upload a document to start grounding AI responses in your own material.</span></div>}</div><section className="panel assistant-manager"><div className="panel-head"><div><span className="eyebrow">SHARED WITH ME</span><h3>Direct document shares</h3><p className="muted">Documents explicitly shared with your account. Access is read-only and can be revoked by the owner.</p></div><button className="secondary" onClick={loadReceivedSharedDocuments}>Refresh</button></div><div className="resource-list">{receivedSharedDocuments.map(doc=><div className="resource-row" key={doc.id}><div className="resource-meta"><b>{doc.filename}</b><small>Workspace #{doc.workspace_id} · Read only</small></div><button className="secondary" onClick={()=>openReceivedSharedDocument(doc.id)}>Read</button></div>)}{!receivedSharedDocuments.length&&<p className="muted">No shared documents loaded. Select Refresh to check for new shares.</p>}</div>{activeSharedDocument&&<div className="panel"><div className="panel-head"><h3>{activeSharedDocument.filename}</h3><button className="secondary" onClick={()=>setActiveSharedDocument(null)}>Close</button></div><pre className="shared-document-content">{activeSharedDocument.content}</pre></div>}</section></section>}
 
-      {tab==="resumes"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">RESUME INTELLIGENCE</span><h3>Candidate and personal resumes</h3><p className="muted">Extract experience, skills and projects. Always review extracted information before relying on it.</p></div><label className="primary upload-btn"><Upload size={16}/> Upload resume<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadResume(e.target.files?.[0])}/></label></div><div className="resource-list">{resumes.map(r=><div className="resume-card" key={r.id}><div className="resource-row"><div className="file-icon"><UserRound size={18}/></div><div className="resource-meta"><b>{r.filename}</b><small>{Object.keys(r.extracted||{}).length} extracted fields</small></div><button className="icon-btn danger-icon" onClick={()=>deleteResume(r.id)}><Trash2 size={16}/></button></div><div className="tag-list">{Object.entries(r.extracted||{}).slice(0,12).map(([k,v])=><span key={k}>{k}: {String(v).slice(0,90)}</span>)}</div></div>)}{!resumes.length&&<div className="empty-state"><FileText size={30}/><b>No resumes uploaded</b><span>Upload a resume to analyze skills, experience and projects.</span></div>}</div></section>}
+      {tab==="resumes"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">RESUME INTELLIGENCE</span><h3>Candidate and personal resumes</h3><p className="muted">Extract experience, skills and projects. Always review extracted information before relying on it.</p><button className="secondary" onClick={refreshSharedResumes}>Refresh shared resumes ({receivedSharedResumes.length})</button>{receivedSharedResumes.map(item=><div className="resource-row" key={"shared-resume-"+item.id}><b>{item.filename} · Read only</b><button className="secondary" onClick={()=>openSharedResume(item.id)}>Read</button></div>)}</div><label className="primary upload-btn"><Upload size={16}/> Upload resume<input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>uploadResume(e.target.files?.[0])}/></label></div><div className="resource-list">{resumes.map(r=><div className="resume-card" key={r.id}><div className="resource-row"><div className="file-icon"><UserRound size={18}/></div><div className="resource-meta"><b>{r.filename}</b><small>{Object.keys(r.extracted||{}).length} extracted fields</small></div><button className="secondary" onClick={()=>shareResumeWithMember(r.id)}><Share2 size={14}/> Share</button><button className="secondary" onClick={()=>manageResumeShares(r.id)}>Access</button><button className="icon-btn danger-icon" onClick={()=>deleteResume(r.id)}><Trash2 size={16}/></button></div><div className="tag-list">{Object.entries(r.extracted||{}).slice(0,12).map(([k,v])=><span key={k}>{k}: {String(v).slice(0,90)}</span>)}</div></div>)}{!resumes.length&&<div className="empty-state"><FileText size={30}/><b>No resumes uploaded</b><span>Upload a resume to analyze skills, experience and projects.</span></div>}</div></section>}
 
-      {tab==="history"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR WORK</span><h3>Session history</h3></div><button className="secondary" onClick={exportSessions}>Export sessions</button></div><div className="filter-row"><div className="search-input"><Search size={16}/><input value={sessionSearch} onChange={e=>setSessionSearch(e.target.value)} placeholder="Search session titles"/></div><select value={sessionFilter} onChange={e=>setSessionFilter(e.target.value)}><option value="">All types</option><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select><button className="secondary" onClick={refreshSessions}>Search</button></div><div className="resource-list">{sessions.map(s=><div className="resource-row" key={s.id}><div className="file-icon"><ClipboardList size={18}/></div><div className="resource-meta"><b>{s.title}</b><small>{s.session_type} · {new Date(s.created_at).toLocaleString()}</small></div><button className="secondary" onClick={()=>openSession(s.id)}>Open</button><button className="secondary" onClick={()=>shareSession(s.id)}>Share</button><button className="icon-btn" onClick={()=>renameSession(s.id)}>Rename</button><button className="icon-btn danger-icon" onClick={()=>deleteSession(s.id)}><Trash2 size={16}/></button></div>)}</div></section>}
+      {tab==="history"&&<section className="panel page-panel"><div className="panel-head"><div><span className="eyebrow">YOUR WORK</span><h3>Session history</h3><button className="secondary" onClick={refreshSharedSessions}>Refresh shared sessions ({receivedSharedSessions.length})</button>{receivedSharedSessions.map(item=><div className="resource-row" key={"shared-session-"+item.id}><b>{item.title} · Read only</b><button className="secondary" onClick={()=>openSharedSession(item.id)}>Read</button></div>)}</div><button className="secondary" onClick={exportSessions}>Export sessions</button></div><div className="filter-row"><div className="search-input"><Search size={16}/><input value={sessionSearch} onChange={e=>setSessionSearch(e.target.value)} placeholder="Search session titles"/></div><select value={sessionFilter} onChange={e=>setSessionFilter(e.target.value)}><option value="">All types</option><option value="interview">Interview</option><option value="meeting">Meeting</option><option value="coding">Coding</option><option value="general">General</option></select><button className="secondary" onClick={refreshSessions}>Search</button></div><div className="resource-list">{sessions.map(s=><div className="resource-row" key={s.id}><div className="file-icon"><ClipboardList size={18}/></div><div className="resource-meta"><b>{s.title}</b><small>{s.session_type} · {new Date(s.created_at).toLocaleString()}</small></div><button className="secondary" onClick={()=>openSession(s.id)}>Open</button><button className="secondary" onClick={()=>shareSession(s.id)}>Link</button><button className="secondary" onClick={()=>shareSessionWithMember(s.id)}>Share with member</button><button className="secondary" onClick={()=>manageSessionMemberShares(s.id)}>Access</button><button className="icon-btn" onClick={()=>renameSession(s.id)}>Rename</button><button className="icon-btn danger-icon" onClick={()=>deleteSession(s.id)}><Trash2 size={16}/></button></div>)}</div></section>}
 
       {tab==="teams"&&<section className="panel page-panel">
         <div className="panel-head"><div><span className="eyebrow">SHARED WORKSPACE</span><h3>Teams & collaboration</h3><p className="muted">Share selected documents and sessions with team members. Access is controlled by team membership and session role.</p></div><div><button className="secondary" onClick={acceptTeamInvite}>Accept invite</button> <button className="primary" onClick={createTeam}><Plus size={16}/> Create team</button></div></div>
         <div className="controls-row"><label>Team workspace<select value={activeTeamId||""} onChange={e=>setActiveTeamId(e.target.value?Number(e.target.value):null)}><option value="">Select a team</option>{teams.map(team=><option key={team.id} value={team.id}>{team.name} · {team.role}</option>)}</select></label>{activeTeamId&&<><button className="secondary" onClick={inviteTeamMember}>Invite member</button><button className="secondary" onClick={shareTeamDocument}><Share2 size={14}/> Share document</button><button className="secondary" onClick={shareTeamSession}><Share2 size={14}/> Share session</button></>}</div>
         {activeTeamId?<>
           <div className="collection-grid"><div className="collection-card"><b>Shared documents</b><small>{teamDocuments.length} resources</small>{teamDocuments.map(doc=><div className="resource-row" key={doc.id}><span>{doc.filename} · ID {doc.id}</span><button className="text-btn danger-text" onClick={()=>unshareTeamDocument(doc.id)}>Unshare</button></div>)}</div><div className="collection-card"><b>Shared sessions</b><small>{teamSessions.length} sessions</small>{teamSessions.map(sess=><div className="quick-item" key={sess.id}><span><b>{sess.title}</b><small>{sess.session_type} · {sess.role} · #{sess.id}</small></span><div><button className="text-btn" onClick={()=>openTeamCollaboration(activeTeamId,sess.id)}>Collaborate</button>{sess.role==="editor"&&<><button className="text-btn" onClick={()=>useTeamSession(activeTeamId,sess.id)}>Use in Copilot</button><button className="text-btn danger-text" onClick={()=>unshareTeamSession(sess.id)}>Unshare</button></>}</div></div>)}</div></div>
-          {collabSession&&collabSession.team_id===activeTeamId&&<div className="panel assistant-manager"><div className="panel-head"><div><span className="eyebrow">LIVE COLLABORATION</span><h3>{collabSession.title}</h3></div><span className="plan-pill">{collabSession.role}</span></div><div className="message-history">{(collabSession.messages||[]).map((message:any)=><div className={"message "+message.role} key={"session-"+message.id}><b>{message.role==="assistant"?"HELPU":"Session history"}</b><p>{message.content}</p></div>)}{collabEvents.map((event:any)=><div className="message user" key={event.id||event.created_at}><b>Member {event.actor_user_id||"Activity"}</b>{event.payload?.prompt&&<p>Question: {event.payload.prompt}</p>}<p>{event.payload?.content||event.payload?.answer||event.type}</p></div>)}{!collabEvents.length&&!(collabSession.messages||[]).length&&<p className="muted">No collaboration messages yet.</p>}</div><div className="prompt-area"><textarea value={collabDraft} onChange={e=>setCollabDraft(e.target.value)} placeholder={collabSession.read_only?"This shared session is read-only.":"Write a message to the team…"} disabled={collabSession.read_only}/><button className="primary" onClick={sendCollaborationMessage} disabled={collabSession.read_only||!collabDraft.trim()}>Send to team</button></div></div>}
+          {(teams.find(team=>team.id===activeTeamId)?.role==="owner"||teams.find(team=>team.id===activeTeamId)?.role==="admin")&&<section className="panel assistant-manager"><div className="panel-head"><div><span className="eyebrow">GOVERNANCE</span><h3>Team audit log</h3><p className="muted">Recent membership and shared-resource changes. Visible to team owners and admins.</p></div><button className="secondary" onClick={()=>loadTeamWorkspace(Number(activeTeamId))}>Refresh</button></div><div className="resource-list">{teamAuditEvents.map(event=><div className="resource-row" key={event.id}><div className="resource-meta"><b>{event.action.replace(/\./g," ")}</b><small>{event.resource_type}{event.resource_id?" · #"+event.resource_id:""} · Actor #{event.actor_user_id}</small></div><small>{new Date(event.created_at).toLocaleString()}</small></div>)}{!teamAuditEvents.length&&<p className="muted">No audit events yet.</p>}</div></section>}
+          {collabSession&&collabSession.team_id===activeTeamId&&<div className="panel assistant-manager"><div className="panel-head"><div><span className="eyebrow">LIVE COLLABORATION</span><h3>{collabSession.title}</h3></div><span className="plan-pill">{collabSession.role}</span></div><div className="message-history">{(collabSession.messages||[]).map((message:any)=><div className={"message "+message.role} key={"session-"+message.id}><b>{message.role==="assistant"?"NOVA":"Session history"}</b><p>{message.content}</p></div>)}{collabEvents.map((event:any)=><div className="message user" key={event.id||event.created_at}><b>Member {event.actor_user_id||"Activity"}</b>{event.payload?.prompt&&<p>Question: {event.payload.prompt}</p>}<p>{event.payload?.content||event.payload?.answer||event.type}</p></div>)}{!collabEvents.length&&!(collabSession.messages||[]).length&&<p className="muted">No collaboration messages yet.</p>}</div><div className="prompt-area"><textarea value={collabDraft} onChange={e=>setCollabDraft(e.target.value)} placeholder={collabSession.read_only?"This shared session is read-only.":"Write a message to the team…"} disabled={collabSession.read_only}/><button className="primary" onClick={sendCollaborationMessage} disabled={collabSession.read_only||!collabDraft.trim()}>Send to team</button></div></div>}
         </>:<div className="empty-state"><Users size={30}/><b>No team selected</b><span>Create a team workspace to share documents and collaborate on sessions.</span></div>}
       </section>}
 
@@ -808,12 +1017,35 @@ export default function App() {
 
       {tab==="settings"&&<section className="panel page-panel"><div className="eyebrow">ACCOUNT</div><h3>Profile and preferences</h3><div className="settings-grid"><label>Full name<input value={fullName} onChange={e=>setFullName(e.target.value)}/></label>
 <label>Appearance<select value={prefs.theme||"dark"} onChange={e=>setPrefs({...prefs,theme:e.target.value})}><option value="dark">Dark</option><option value="light">Light</option><option value="system">Follow system</option></select></label>
-<label>Interface language<select value={prefs.language||"en"} onChange={e=>setPrefs({...prefs,language:e.target.value})}><option value="en">English</option><option value="te">తెలుగు (Telugu)</option><option value="es">Español (Spanish)</option></select></label><div className="settings-action"><button className="secondary" onClick={saveProfile}>Save profile</button></div><label>Preferred AI model<select value={prefs.preferred_ai_model||providers?.chat?.model||""} onChange={e=>setPrefs({...prefs,preferred_ai_model:e.target.value})}>{(providers?.chat?.allowed_models||[providers?.chat?.model].filter(Boolean)).map((m:string)=><option key={m} value={m}>{m}</option>)}</select></label><label>Transcript retention<select value={prefs.retention_days||90} onChange={e=>setPrefs({...prefs,retention_days:Number(e.target.value)})}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={180}>180 days</option><option value={365}>1 year</option></select></label><label className="check-setting"><input type="checkbox" checked={prefs.save_transcripts!==false} onChange={e=>setPrefs({...prefs,save_transcripts:e.target.checked})}/> Save copilot transcripts in session history</label><div className="settings-action"><button className="primary" onClick={saveSettings}>Save preferences</button></div></div><div className="panel assistant-manager"><div className="eyebrow">PERSONAL WORKFLOWS</div><h3>Custom AI assistants</h3><p className="muted">Create reusable instructions for interview coaching, coding reviews, meeting notes or other repeatable tasks. Profiles are private to your account.</p><div className="settings-grid"><label>Assistant name<input value={assistantName} onChange={e=>setAssistantName(e.target.value)} placeholder="e.g. Senior Java Interview Coach"/></label><label>Short description<input value={assistantDescription} onChange={e=>setAssistantDescription(e.target.value)} placeholder="What this assistant specializes in"/></label><label className="wide">Instructions<textarea value={assistantInstructions} onChange={e=>setAssistantInstructions(e.target.value)} maxLength={2000} placeholder="Describe its role, response structure, tone and constraints. Do not include secrets."/></label><div className="settings-action"><button className="secondary" onClick={addCustomAssistant}>Add assistant</button></div></div><div className="assistant-list">{(prefs.custom_assistants||[]).map((item:any)=><div className="provider-card" key={item.id}><b>{item.name}</b><span>{item.description||"Custom workflow"}</span><small>{item.instructions.length} / 2000 instruction characters</small><button className="danger" onClick={()=>removeCustomAssistant(item.id)}>Remove</button></div>)}</div><div className="settings-action"><button className="primary" onClick={saveSettings}>Save assistants and preferences</button></div></div><div className="provider-grid"><div className="provider-card"><b>Chat provider</b><span>{providers?.chat?.provider||"—"}</span><small>{providers?.chat?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Speech-to-text</b><span>{providers?.transcription?.provider||"—"}</span><small>{providers?.transcription?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Screen vision</b><span>{providers?.vision?.model||"—"}</span><small>{providers?.vision?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Document embeddings</b><span>{providers?.embeddings?.model||"—"}</span><small>{providers?.embeddings?.configured?"API key configured":"API key missing"}</small></div></div><div className="danger-zone"><h3>Security</h3><label>Current password<input id="currentPassword" type="password" placeholder="Current password"/></label><label>New password<input id="newPassword" type="password" placeholder="New password (10+ characters)"/></label><button className="secondary" onClick={changePassword}>Change password</button><hr/><button className="danger" onClick={deleteAccount}>Delete my account</button></div></section>}
+<label>Interface language<select value={prefs.language||"en"} onChange={e=>setPrefs({...prefs,language:e.target.value})}><option value="en">English</option><option value="te">తెలుగు (Telugu)</option><option value="es">Español (Spanish)</option></select></label><div className="settings-action"><button className="secondary" onClick={saveProfile}>Save profile</button></div><label>Preferred AI model<select value={prefs.preferred_ai_model||providers?.chat?.model||""} onChange={e=>setPrefs({...prefs,preferred_ai_model:e.target.value})}>{(providers?.chat?.allowed_models||[providers?.chat?.model].filter(Boolean)).map((m:string)=><option key={m} value={m}>{m}</option>)}</select></label><label>Transcript retention<select value={prefs.retention_days||90} onChange={e=>setPrefs({...prefs,retention_days:Number(e.target.value)})}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={180}>180 days</option><option value={365}>1 year</option></select></label><label className="check-setting"><input type="checkbox" checked={prefs.save_transcripts!==false} onChange={e=>setPrefs({...prefs,save_transcripts:e.target.checked})}/> Save copilot transcripts in session history</label><div className="settings-action"><button className="primary" onClick={saveSettings}>Save preferences</button></div></div><div className="panel assistant-manager"><div className="eyebrow">NOTIFICATIONS</div><h3>Notification preferences</h3><p className="muted">Choose the optional product and workspace updates you want NOVA to prepare for your account. Essential account-security notices remain enabled.</p><div className="settings-grid"><label className="check-setting"><input type="checkbox" checked={prefs.notifications?.workspace_activity!==false} onChange={e=>setPrefs({...prefs,notifications:{...(prefs.notifications||{}),workspace_activity:e.target.checked}})}/> Workspace activity updates</label><label className="check-setting"><input type="checkbox" checked={prefs.notifications?.product_updates===true} onChange={e=>setPrefs({...prefs,notifications:{...(prefs.notifications||{}),product_updates:e.target.checked}})}/> Product news and feature announcements</label><div className="settings-action"><button className="secondary" onClick={saveSettings}>Save notification preferences</button></div></div></div><div className="panel assistant-manager"><div className="eyebrow">INBOX</div><div className="settings-action" style={{justifyContent:"space-between"}}><h3>Notifications {notificationUnread>0&&<span className="plan-pill">{notificationUnread} unread</span>}</h3><button className="secondary" disabled={notificationUnread===0} onClick={markAllNotificationsRead}>Mark all read</button></div>{notifications.length===0?<p className="muted">You are all caught up. Workspace updates and product announcements will appear here when generated.</p>:<div className="assistant-list">{notifications.map((item:any)=><div className="provider-card" key={item.id}><b>{item.title}</b><span>{item.message}</span><small>{item.kind} · {new Date(item.created_at).toLocaleString()}</small>{!item.read&&<button className="secondary" onClick={()=>markNotificationRead(item.id)}>Mark read</button>}</div>)}</div>}</div><div className="panel assistant-manager"><div className="eyebrow">PERSONAL WORKFLOWS</div><h3>Custom AI assistants</h3><p className="muted">Create reusable instructions for interview coaching, coding reviews, meeting notes or other repeatable tasks. Profiles are private to your account.</p><div className="settings-grid"><label>Assistant name<input value={assistantName} onChange={e=>setAssistantName(e.target.value)} placeholder="e.g. Senior Java Interview Coach"/></label><label>Short description<input value={assistantDescription} onChange={e=>setAssistantDescription(e.target.value)} placeholder="What this assistant specializes in"/></label><label className="wide">Instructions<textarea value={assistantInstructions} onChange={e=>setAssistantInstructions(e.target.value)} maxLength={2000} placeholder="Describe its role, response structure, tone and constraints. Do not include secrets."/></label><div className="settings-action"><button className="secondary" onClick={addCustomAssistant}>Add assistant</button></div></div><div className="assistant-list">{(prefs.custom_assistants||[]).map((item:any)=><div className="provider-card" key={item.id}><b>{item.name}</b><span>{item.description||"Custom workflow"}</span><small>{item.instructions.length} / 2000 instruction characters</small><button className="danger" onClick={()=>removeCustomAssistant(item.id)}>Remove</button></div>)}</div><div className="settings-action"><button className="primary" onClick={saveSettings}>Save assistants and preferences</button></div></div><div className="provider-grid"><div className="provider-card"><b>Chat provider</b><span>{providers?.chat?.provider||"—"}</span><small>{providers?.chat?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Speech-to-text</b><span>{providers?.transcription?.provider||"—"}</span><small>{providers?.transcription?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Screen vision</b><span>{providers?.vision?.model||"—"}</span><small>{providers?.vision?.configured?"API key configured":"API key missing"}</small></div><div className="provider-card"><b>Document embeddings</b><span>{providers?.embeddings?.model||"—"}</span><small>{providers?.embeddings?.configured?"API key configured":"API key missing"}</small></div></div><div className="danger-zone"><h3>Security</h3><label>Current password<input id="currentPassword" type="password" placeholder="Current password"/></label><label>New password<input id="newPassword" type="password" placeholder="New password (10+ characters)"/></label><button className="secondary" onClick={changePassword}>Change password</button><hr/><button className="danger" onClick={deleteAccount}>Delete my account</button></div></section>}
 
-      {tab==="plans"&&<section className="page-panel"><div className="panel current-plan"><span className="eyebrow">YOUR SUBSCRIPTION</span><h3>{subscription?.plan?.toUpperCase()||user.plan?.toUpperCase()} plan</h3><p>{subscription?.status||"active"} · {billingOverview?.checkout_enabled?"Stripe checkout configured":"Payment checkout not configured"}</p></div><div className="stats-grid"><div className="panel stat-card"><span>AI requests this month</span><b>{usageSummary?.ai_quota?.used_requests??usageSummary?.request_count??0} / {usageSummary?.ai_quota?.limit_requests??"—"}</b><small>{usageSummary?.ai_quota?.remaining_requests??"—"} remaining</small></div><div className="panel stat-card"><span>Audio trial minutes used</span><b>{Math.ceil((usageSummary?.audio_quota?.used_seconds||0)/60)} / {Math.floor((usageSummary?.audio_quota?.limit_seconds||0)/60)}</b><small>{Math.floor((usageSummary?.audio_quota?.remaining_seconds||0)/60)} trial minutes remaining</small></div><div className="panel stat-card"><span>Personal audio credits</span><b>{Math.floor((credits?.personal_credit_seconds||0)/60)} min</b><small>Purchased pay-as-you-go balance</small></div></div><div className="row-actions"><button className="primary" disabled={!billingOverview?.checkout_enabled} onClick={()=>purchaseCredits()}>Buy personal audio credits</button>{activeTeamId&&<button className="secondary" disabled={!billingOverview?.checkout_enabled||!["owner","admin"].includes(teams.find(t=>t.id===activeTeamId)?.role||"")} onClick={()=>purchaseCredits(activeTeamId)}>Buy team credits</button>}<button className="secondary" onClick={()=>loadTab("plans")}>Refresh usage</button></div><div className="plan-grid">{plans.map(p=><div className="panel plan-card" key={p.id}><span className="eyebrow">{p.status}</span><h3>{p.name}</h3><p>{p.id==="free"?"Includes a configurable monthly AI request allowance and audio trial.": "Higher usage allowances can be configured by the workspace owner."}</p>{(p.features||[]).map((f:string)=><div className="feature-line" key={f}><Check size={14}/>{f}</div>)}</div>)}</div>{!billingOverview?.checkout_enabled&&<p className="muted">Usage quotas are enforced. Paid checkout remains disabled until Stripe secret, credit price and webhook signing secret are configured.</p>}</section>}
+      {tab==="plans"&&<section className="page-panel billing-page">
+        <div className="billing-hero panel">
+          <div><span className="eyebrow">NOVA ACCOUNT · USAGE & BILLING</span><h3>{(subscription?.plan||user.plan||"free").toUpperCase()} workspace plan</h3><p>{subscription?.status||"active"} · Your current allowances and balances, updated from your account.</p></div>
+          <div className="billing-status"><span className="status-dot"/><b>Free beta active</b><small>{billingOverview?.checkout_enabled?"Checkout configured":"Payments currently disabled"}</small></div>
+        </div>
+        <div className="billing-notice"><Shield size={18}/><div><b>Payments are safely disabled for this launch</b><span>{billingOverview?.message||"Your free allowances remain available. No checkout or payment method is required."}</span></div></div>
+        <div className="billing-section-head"><div><span className="eyebrow">CURRENT CYCLE</span><h3>Usage at a glance</h3><p className="muted">Monthly usage is measured against the limits assigned to your plan.</p></div><button className="secondary" onClick={()=>loadTab("plans")}><RefreshCw size={14}/> Refresh usage</button></div>
+        <div className="usage-grid">
+          <div className="panel usage-card"><div className="usage-card-top"><span className="usage-icon"><Sparkles size={18}/></span><span className="eyebrow">AI REQUESTS</span></div><div className="usage-numbers"><b>{usageSummary?.ai_quota?.used_requests??usageSummary?.request_count??0}</b><span>/ {usageSummary?.ai_quota?.limit_requests??"—"}</span></div><div className="usage-track"><span style={{width:Math.min(100,Math.max(0,((usageSummary?.ai_quota?.used_requests??usageSummary?.request_count??0)/Math.max(1,usageSummary?.ai_quota?.limit_requests||1))*100))+"%"}}/></div><div className="usage-foot"><span>Used this month</span><b>{usageSummary?.ai_quota?.remaining_requests??"—"} remaining</b></div></div>
+          <div className="panel usage-card"><div className="usage-card-top"><span className="usage-icon"><AudioLines size={18}/></span><span className="eyebrow">AUDIO MINUTES</span></div><div className="usage-numbers"><b>{Math.ceil((usageSummary?.audio_quota?.used_seconds||0)/60)}</b><span>/ {Math.floor((usageSummary?.audio_quota?.limit_seconds||0)/60)} min</span></div><div className="usage-track"><span className="audio-fill" style={{width:Math.min(100,Math.max(0,((usageSummary?.audio_quota?.used_seconds||0)/Math.max(1,usageSummary?.audio_quota?.limit_seconds||1))*100))+"%"}}/></div><div className="usage-foot"><span>Trial usage this month</span><b>{Math.floor((usageSummary?.audio_quota?.remaining_seconds||0)/60)} min left</b></div></div>
+          <div className="panel usage-card"><div className="usage-card-top"><span className="usage-icon"><Headphones size={18}/></span><span className="eyebrow">PERSONAL CREDITS</span></div><div className="usage-numbers"><b>{Math.floor((credits?.personal_credit_seconds||0)/60)}</b><span>minutes</span></div><p className="usage-description">Available audio credit balance for your personal sessions.</p><div className="usage-foot"><span>Credit balance</span><b>{Math.floor((credits?.personal_credit_seconds||0)%60)} sec remainder</b></div></div>
+        </div>
+        <div className="panel team-credit-panel"><div className="billing-section-head"><div><span className="eyebrow">SHARED RESOURCES</span><h3>Team audio credits</h3><p className="muted">Balances available to teams where you are an active member.</p></div></div>{(credits?.teams||[]).length?<div className="team-credit-grid">{credits.teams.map((team:any)=><div className="team-credit-row" key={team.team_id}><div className="team-credit-avatar"><Users size={17}/></div><div><b>{team.name}</b><small>Team credit pool</small></div><strong>{Math.floor((team.credit_seconds||0)/60)} min</strong></div>)}</div>:<p className="muted">No team credit pools are currently available to your account.</p>}</div>
+        <div className="billing-section-head"><div><span className="eyebrow">PLAN CATALOGUE</span><h3>Available plans</h3><p className="muted">Paid tiers are displayed for product transparency; self-service upgrades are not enabled yet.</p></div></div>
+        <div className="plan-grid">{plans.map(p=><div className={"panel plan-card "+(p.id==="free"?"plan-card-current":"")} key={p.id}><div className="plan-card-head"><span className="eyebrow">{p.status?.replace(/_/g," ")}</span>{p.id==="free"&&<span className="plan-current-tag">CURRENT</span>}</div><h3>{p.name}</h3><p>{p.id==="free"?"Start with the core NOVA copilot, knowledge and meeting workflows.":"Expanded usage allowances and team capabilities, subject to launch configuration."}</p><div className="plan-features">{(p.features||[]).map((feature:string)=><div className="feature-line" key={feature}><Check size={14}/>{feature}</div>)}</div><div className="plan-card-footer">{p.id==="free"?<span>Included in beta</span>:<span>Coming soon</span>}</div></div>)}</div>
+        <div className="billing-footnote"><span>Billing provider</span><b>{billingOverview?.billing_provider||"Not connected"}</b><span>Payment methods</span><b>{billingOverview?.payment_methods?.length||0} on file</b><span>Invoices</span><b>{billingOverview?.invoices?.length||0} available</b></div>
+      </section>}
 
       {tab==="admin"&&<section className="panel page-panel"><span className="eyebrow">ADMINISTRATION</span><h3>System overview</h3><div className="stats-grid"><div className="panel stat-card"><span>Users</span><b>{analytics?.users??"—"}</b></div><div className="panel stat-card"><span>Sessions</span><b>{analytics?.sessions??"—"}</b></div><div className="panel stat-card"><span>AI requests</span><b>{analytics?.ai_requests??"—"}</b></div></div><h3>User management</h3><div className="resource-list">{adminUsers.map(u=><div className="resource-row" key={u.id}><div className="resource-meta"><b>{u.full_name||u.email}</b><small>{u.email} · {u.status}</small></div><select id={"plan-"+u.id} defaultValue={u.plan}><option value="free">Free</option><option value="pro">Pro</option><option value="premium">Premium</option></select><button className="secondary" disabled={user.role!=="super_admin"} onClick={()=>updatePlan(u.id)}>Update</button></div>)}</div>{user.role!=="super_admin"&&<p className="muted">Only super administrators can change plan assignments.</p>}</section>}
-      <footer>HELPU beta · AI responses may be inaccurate. Verify important information before acting. <span className="shortcut-hint">Shortcuts: Ctrl/⌘ + Enter to send · Ctrl/⌘ + Shift + N for a new session</span></footer>
+      {sharedResourceViewer&&<div className="nova-modal-backdrop" role="presentation" onClick={()=>setSharedResourceViewer(null)}>
+        <section className="nova-modal" role="dialog" aria-modal="true" aria-labelledby="shared-resource-title" onClick={event=>event.stopPropagation()}>
+          <div className="nova-modal-head"><div><span className="eyebrow">SHARED WITH YOU · READ ONLY</span><h3 id="shared-resource-title">{sharedResourceViewer.title}</h3><p className="muted">This content is shared for viewing. Editing and re-sharing are not available from this view.</p></div><button className="icon-btn" aria-label="Close shared resource" onClick={()=>setSharedResourceViewer(null)}><X size={18}/></button></div>
+          <pre className="nova-shared-content">{sharedResourceViewer.content}</pre>
+          <div className="nova-modal-actions"><span className="muted">Access is checked by NOVA whenever this item is opened.</span><button className="primary" onClick={()=>setSharedResourceViewer(null)}>Close</button></div>
+        </section>
+      </div>}
+      <footer>NOVA beta · AI responses may be inaccurate. Verify important information before acting. <span className="shortcut-hint">Shortcuts: Ctrl/⌘ + Enter to send · Ctrl/⌘ + Shift + N for a new session</span></footer>
     </main>
   </div>;
 }

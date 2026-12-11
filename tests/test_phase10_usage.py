@@ -42,14 +42,36 @@ async def _request(method, path, **kwargs):
 
 
 def test_ai_request_quota_is_enforced_by_api(monkeypatch):
+    # The full suite creates many accounts from one test client IP. Raise the auth
+    # limiter for this isolated quota test so it tests AI quota behavior, not IP throttling.
+    monkeypatch.setenv("RATE_LIMIT_AUTH_PER_MINUTE", "10000")
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "false")
     monkeypatch.setenv("FREE_MONTHLY_AI_REQUESTS", "0")
     email = f"quota-{uuid.uuid4().hex}@example.com"
     created = asyncio.run(_request("POST", "/api/v1/auth/register", json={
         "email": email, "full_name": "Quota QA", "password": "correct-horse-battery"
     }))
+    assert created.status_code == 201, created.text
+    assert "access_token" in created.json(), created.text
     headers = {"Authorization": "Bearer " + created.json()["access_token"]}
     response = asyncio.run(_request("POST", "/api/v1/ai/ask", headers=headers, json={
         "prompt": "Explain a Python list.", "mode": "coding"
     }))
     assert response.status_code == 429
     assert "monthly AI request allowance" in response.json()["detail"]
+
+
+def test_plan_catalog_uses_the_enforced_quota_defaults_and_environment_overrides():
+    from helpu_services.usage import plan_catalog
+    plans = {item["id"]: item for item in plan_catalog({})}
+    assert plans["free"]["status"] == "available"
+    assert plans["free"]["limits"] == {"audio_minutes_per_month": 30, "ai_requests_per_month": 100}
+    assert plans["pro"]["status"] == "coming_soon"
+    configured = {item["id"]: item for item in plan_catalog({
+        "FREE_TRIAL_AUDIO_MINUTES": "15",
+        "FREE_MONTHLY_AI_REQUESTS": "75",
+        "PRO_AUDIO_MINUTES": "600",
+        "PRO_MONTHLY_AI_REQUESTS": "2500",
+    })}
+    assert configured["free"]["limits"] == {"audio_minutes_per_month": 15, "ai_requests_per_month": 75}
+    assert configured["pro"]["limits"] == {"audio_minutes_per_month": 600, "ai_requests_per_month": 2500}

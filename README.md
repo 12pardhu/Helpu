@@ -1,6 +1,12 @@
-# HELPU
+# NOVA
 
-HELPU is an AI-assisted interview, meeting and technical-work copilot. Development follows the HELPU V4.0 specification in staged, testable milestones.
+NOVA is an AI-assisted interview, meeting and technical-work copilot. Development follows the NOVA V4.0 specification in staged, testable milestones.
+
+## Product identity
+
+NOVA is the new product identity for this repository. The legacy Electron protocol (`helpu://`), secure-storage file naming and application ID are intentionally retained during the first rebrand release to preserve existing desktop installations and saved sessions. A later signed migration can move these identifiers safely.
+
+Payments and checkout are disabled for the NOVA launch by default. Usage quotas remain active; Stripe integration is retained in code but requires the explicit `NOVA_PAYMENTS_ENABLED=true` flag in addition to valid Stripe configuration before any checkout or webhook is accepted.
 
 ## Live beta
 - Web beta: https://helpu-ksa1.onrender.com

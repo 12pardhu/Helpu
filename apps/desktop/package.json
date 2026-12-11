@@ -1,8 +1,8 @@
 {
-  "name": "helpu-desktop",
+  "name": "nova-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "HELPU Windows desktop copilot",
+  "description": "NOVA cross-platform desktop AI copilot",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
@@ -30,7 +30,7 @@
   },
   "build": {
     "appId": "com.helpu.desktop",
-    "productName": "HELPU",
+    "productName": "NOVA",
     "directories": {
       "output": "release"
     },
@@ -74,8 +74,8 @@
       ],
       "category": "public.app-category.productivity",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "HELPU uses the microphone only when you explicitly start audio capture.",
-        "NSScreenCaptureDescription": "HELPU captures a screen or window only after you explicitly select it for analysis."
+        "NSMicrophoneUsageDescription": "NOVA uses the microphone only when you explicitly start audio capture.",
+        "NSScreenCaptureDescription": "NOVA captures a screen or window only after you explicitly select it for analysis."
       }
     }
   }

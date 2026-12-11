@@ -21,6 +21,10 @@ export default function App() {
   const [followUpQuestions, setFollowUpQuestions] = useState<string[]>([]);
   const [followUpBusy, setFollowUpBusy] = useState(false);
   const [status, setStatus] = useState("Audio and screen capture are off.");
+  const [sessionHistory, setSessionHistory] = useState<any[]>([]);
+  const [inbox, setInbox] = useState<any[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [panel, setPanel] = useState<"history"|"notifications"|null>(null);
   const [busy, setBusy] = useState(false);
   const [loggedInEmail, setLoggedInEmail] = useState("");
   const [sessionId, setSessionId] = useState<number | null>(null);
@@ -103,7 +107,37 @@ export default function App() {
     api("/auth/me").then((u) => setLoggedInEmail(u.email)).catch(async () => {
       await window.helpuDesktop.clearSharedToken(); setToken(null);
     });
+    void refreshWorkspacePanels();
   }, [token, base]);
+
+  async function refreshWorkspacePanels() {
+    try {
+      const [sessions, notifications] = await Promise.all([api("/sessions"), api("/notifications")]);
+      setSessionHistory(Array.isArray(sessions) ? sessions : []);
+      setInbox(notifications.items || []);
+      setUnreadCount(notifications.unread_count || 0);
+    } catch (error) { setStatus("Workspace refresh: " + (error as Error).message); }
+  }
+
+  async function openHistorySession(id:number) {
+    try {
+      const item=await api("/sessions/"+id);
+      setSessionId(item.id); setMode(item.session_type || "general");
+      void window.helpuDesktop.setActiveSession({sessionId:item.id,mode:item.session_type || "general"});
+      setPrompt(item.transcript || item.content || (Array.isArray(item.messages)?item.messages.map((message:any)=>message.content).join("\n\n"):"")); setPanel(null);
+      setStatus("Session #"+id+" loaded. Continue with its saved context.");
+    } catch(error) { setStatus((error as Error).message); }
+  }
+
+  async function markInboxRead(id:string) {
+    try { await api("/notifications/"+encodeURIComponent(id)+"/read",{method:"POST"}); await refreshWorkspacePanels(); }
+    catch(error) { setStatus((error as Error).message); }
+  }
+
+  async function markInboxReadAll() {
+    try { await api("/notifications/read-all",{method:"POST"}); await refreshWorkspacePanels(); }
+    catch(error) { setStatus((error as Error).message); }
+  }
 
   async function authenticate() {
     setBusy(true); setStatus("Signing in…");
@@ -235,7 +269,7 @@ export default function App() {
             const form = new FormData(); form.append("file", blob, "helpu-audio.webm");
             const result = await api("/transcription/transcribe", { method: "POST", body: form });
             setPrompt((current) => [current, result.text].filter(Boolean).join("\n"));
-            setStatus("Transcription ready. Audio was not stored by HELPU.");
+            setStatus("Transcription ready. Audio was not stored by NOVA.");
           } else setStatus("Capture stopped.");
         } catch (error) { setStatus((error as Error).message); }
         finally {
@@ -381,27 +415,28 @@ export default function App() {
   }
 
   if (!token) return <main className="login-shell">
-    <div className="brand"><Sparkles size={20}/> HELPU <span>DESKTOP</span></div>
+    <div className="brand"><Sparkles size={20}/> NOVA <span>DESKTOP</span></div>
     <section className="login-card">
-      <div className="eyebrow">YOUR AI WORK COMPANION</div><h1>{register ? "Create your HELPU account" : "Welcome back."}</h1>
-      <p>Sign in to connect your secure desktop workspace to HELPU.</p>
+      <div className="eyebrow">YOUR AI WORK COMPANION</div><h1>{register ? "Create your NOVA account" : "Welcome back."}</h1>
+      <p>Sign in to connect your secure desktop workspace to NOVA.</p>
       <label>API server URL<input value={baseUrl} onChange={e => setBaseUrl(e.target.value)} /></label>
       {register && <label>Full name<input value={fullName} onChange={e => setFullName(e.target.value)} /></label>}
       <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
       <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} /></label>
       <button className="primary wide" disabled={busy || !email || !password || (register && !fullName)} onClick={authenticate}><LogIn size={16}/>{busy ? "Please wait…" : register ? "Create account" : "Sign in"}</button>
-      <button className="text-button" onClick={() => setRegister(!register)}>{register ? "Already registered? Sign in" : "New to HELPU? Create an account"}</button>
+      <button className="text-button" onClick={() => setRegister(!register)}>{register ? "Already registered? Sign in" : "New to NOVA? Create an account"}</button>
       <small>{status}</small>
     </section>
     <div className="privacy"><ShieldCheck size={15}/> Tokens are encrypted using Windows-backed Electron safeStorage where available.</div>
   </main>;
 
   return <main className={isFloating ? "app floating" : "app"}>
-    <header className="topbar"><div className="brand"><Sparkles size={18}/> HELPU <span>{isFloating ? "QUICK COPILOT" : "DESKTOP"}</span></div><div className="top-actions"><span className="online"><i/> Connected</span>{isFloating ? <><button className="icon-button" title="Focus main HELPU window" onClick={() => window.helpuDesktop.focusMainWindow()}><Monitor size={16}/></button><button className="icon-button" title="Hide floating assistant" onClick={() => window.helpuDesktop.hideFloatingWindow()}><EyeOff size={16}/></button></> : <button className="icon-button" title="Open floating assistant (Ctrl+Shift+H)" onClick={() => window.helpuDesktop.toggleFloating()}><Pin size={16}/></button>}<button className="icon-button" title="Sign out on all desktop windows" onClick={logout}><LogOut size={16}/></button></div></header>
+    <header className="topbar"><div className="brand"><Sparkles size={18}/> NOVA <span>{isFloating ? "QUICK COPILOT" : "DESKTOP"}</span></div><div className="top-actions"><span className="online"><i/> Connected</span>{isFloating ? <><button className="icon-button" title="Focus main NOVA window" onClick={() => window.helpuDesktop.focusMainWindow()}><Monitor size={16}/></button><button className="icon-button" title="Hide floating assistant" onClick={() => window.helpuDesktop.hideFloatingWindow()}><EyeOff size={16}/></button></> : <button className="icon-button" title="Open floating assistant (Ctrl+Shift+H)" onClick={() => window.helpuDesktop.toggleFloating()}><Pin size={16}/></button>}<button className="icon-button" title="Session history" onClick={()=>{setPanel(panel==="history"?null:"history");void refreshWorkspacePanels();}}><span className="desktop-count">{sessionHistory.length}</span> History</button><button className="icon-button" title="Notifications" onClick={()=>{setPanel(panel==="notifications"?null:"notifications");void refreshWorkspacePanels();}}>Inbox{unreadCount>0&&<span className="desktop-unread">{unreadCount>99?"99+":unreadCount}</span>}</button><button className="icon-button" title="Sign out on all desktop windows" onClick={logout}><LogOut size={16}/></button></div></header>
     {isFloating && <section className="overlay-toolbar">
       <label><input type="checkbox" checked={overlayPinned} onChange={e => { setOverlayPinned(e.target.checked); void window.helpuDesktop.setOverlayOptions({ pinned: e.target.checked, opacity: overlayOpacity }); }}/> Always on top</label>
       <label className="opacity-control">Opacity <input aria-label="Overlay opacity" type="range" min="55" max="100" value={Math.round(overlayOpacity * 100)} onChange={e => { const value = Number(e.target.value) / 100; setOverlayOpacity(value); void window.helpuDesktop.setOverlayOptions({ pinned: overlayPinned, opacity: value }); }}/><span>{Math.round(overlayOpacity * 100)}%</span></label>
     </section>}
+    {panel && <section className="desktop-panel"><div className="desktop-panel-heading"><h2>{panel==="history"?"Recent sessions":"Notifications"}</h2><div className="row-actions"><button className="secondary" onClick={refreshWorkspacePanels}>Refresh</button>{panel==="notifications"&&unreadCount>0&&<button className="secondary" onClick={markInboxReadAll}>Mark all read</button>}<button className="icon-button" onClick={()=>setPanel(null)}>Close</button></div></div>{panel==="history"?(sessionHistory.length?sessionHistory.map(item=><button className="desktop-list-item" key={item.id} onClick={()=>void openHistorySession(item.id)}><span><strong>{item.title||("Session #"+item.id)}</strong><small>{item.session_type||item.kind||"general"} · {item.created_at?new Date(item.created_at).toLocaleString():""}</small></span><span>Open →</span></button>):<p className="desktop-empty">No saved sessions yet.</p>):(inbox.length?inbox.map(item=><div className={"desktop-list-item "+(item.read?"":"unread")} key={item.id}><span><strong>{item.title||"NOVA notification"}</strong><small>{item.message||""}</small><small>{item.created_at?new Date(item.created_at).toLocaleString():""}</small></span>{!item.read&&<button className="secondary" onClick={()=>void markInboxRead(item.id)}>Mark read</button>}</div>):<p className="desktop-empty">You're all caught up.</p>)}</section>}
     {sessionId !== null && <div className="shared-session"><span className="status-dot"/> Shared session #{sessionId} · {mode}</div>}
     <section className="welcome"><div className="eyebrow">PRIVATE AI WORKSPACE</div><h1>{isFloating ? "Stay in your flow." : "Think clearly. Communicate confidently."}</h1><p>{loggedInEmail}</p></section>
     <section className="control-card">
@@ -412,10 +447,10 @@ export default function App() {
         <button className="secondary" disabled={busy || recording} onClick={captureScreen}><MonitorUp size={15}/> Analyze screen</button>{continuousScreen ? <button className="danger" onClick={stopContinuousScreen}><MonitorUp size={15}/> Stop screen</button> : <button className="secondary" disabled={busy || recording} onClick={startContinuousScreen}><MonitorUp size={15}/> Continuous screen</button>}
       </div>
       <div className="status"><span className={recording ? "recording-dot" : "status-dot"}/>{status}</div>
-      <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Ask HELPU, paste an interview question, or describe a technical problem…"/>
+      <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Ask NOVA, paste an interview question, or describe a technical problem…"/>
       <div className="submit-row"><span className="hint">Your audio and screenshots are processed only after you initiate capture.</span><div className="row-actions"><button className="secondary" disabled={busy || !prompt.trim()} onClick={summarizeMeeting}>Summarize meeting</button><button className="primary" disabled={busy || !prompt.trim()} onClick={ask}><Send size={15}/>{busy ? "Working…" : "Generate answer"}</button></div></div>
     </section>
-    {answer && <section className="answer-card"><div className="answer-heading"><h2><Bot size={17}/> HELPU response</h2><button className="icon-button" onClick={copyAnswer} title="Copy response">{copied ? <Check size={16}/> : <Copy size={16}/>}</button></div><div className="answer-text">{answer}</div>{answerSources.length>0&&<div className="status">Sources: {answerSources.map((source:any,index:number)=><span key={source.filename+index}>{source.filename}{source.chunk?" · chunk "+source.chunk:""}{index<answerSources.length-1?" · ":""}</span>)}</div>}{mode==="interview"&&<div className="row-actions"><button className="secondary" disabled={followUpBusy||!sessionId} onClick={generateFollowUps}>{followUpBusy?"Generating…":"Suggest follow-ups"}</button>{followUpQuestions.map((question,index)=><button className="secondary" key={index} onClick={()=>{setPrompt(question);setFollowUpQuestions([]);setStatus("Follow-up loaded. Review and send when ready.");}}>{question}</button>)}</div>}</section>}
+    {answer && <section className="answer-card"><div className="answer-heading"><h2><Bot size={17}/> NOVA response</h2><button className="icon-button" onClick={copyAnswer} title="Copy response">{copied ? <Check size={16}/> : <Copy size={16}/>}</button></div><div className="answer-text">{answer}</div>{answerSources.length>0&&<div className="status">Sources: {answerSources.map((source:any,index:number)=><span key={source.filename+index}>{source.filename}{source.chunk?" · chunk "+source.chunk:""}{index<answerSources.length-1?" · ":""}</span>)}</div>}{mode==="interview"&&<div className="row-actions"><button className="secondary" disabled={followUpBusy||!sessionId} onClick={generateFollowUps}>{followUpBusy?"Generating…":"Suggest follow-ups"}</button>{followUpQuestions.map((question,index)=><button className="secondary" key={index} onClick={()=>{setPrompt(question);setFollowUpQuestions([]);setStatus("Follow-up loaded. Review and send when ready.");}}>{question}</button>)}</div>}</section>}
     <footer><ShieldCheck size={14}/> Capture indicators remain visible. Stop capture at any time. <span>Windows · {window.helpuDesktop.platform}</span></footer>
   </main>;
 }

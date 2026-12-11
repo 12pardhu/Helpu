@@ -100,3 +100,98 @@ jobs:
             apps/desktop/release/*.zip
           if-no-files-found: error
           retention-days: 14
+
+
+  postgres-rls-context:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nova_test
+          POSTGRES_PASSWORD: nova_test
+          POSTGRES_DB: nova_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nova_test -d nova_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest
+      - name: Upgrade disposable PostgreSQL schema
+        run: alembic upgrade head
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+          AUTO_CREATE_TABLES: "false"
+      - name: Verify transaction-local RLS context helpers
+        run: python scripts/postgres_rls_context_smoke.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+      - name: Verify owner RLS policy under restricted role
+        run: python scripts/postgres_rls_policy_probe.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+      - name: Verify concurrent refresh-token rotation locking
+        run: python scripts/postgres_refresh_rotation_lock_probe.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+      - name: Verify one-time account-token consumption locking
+        run: python scripts/postgres_account_token_lock_probe.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+      - name: Prepare isolated pre-authentication role fixture
+        run: |
+          PGPASSWORD=nova_test psql -h localhost -U nova_test -d nova_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE nova_auth_runtime LOGIN PASSWORD 'nova_test';
+          GRANT CONNECT ON DATABASE nova_test TO nova_auth_runtime;
+          GRANT USAGE ON SCHEMA public TO nova_auth_runtime;
+          GRANT SELECT (id, email, name, password, token_version, created) ON public.users TO nova_auth_runtime;
+          GRANT UPDATE (password, token_version) ON public.users TO nova_auth_runtime;
+          GRANT SELECT (id, user_id, purpose, token_hash, expires, used, created) ON public.account_tokens TO nova_auth_runtime;
+          GRANT INSERT (user_id, purpose, token_hash, expires, used, created) ON public.account_tokens TO nova_auth_runtime;
+          GRANT UPDATE (used) ON public.account_tokens TO nova_auth_runtime;
+          GRANT SELECT (id, user_id, token_hash, expires, revoked, created) ON public.refresh_tokens TO nova_auth_runtime;
+          GRANT INSERT (user_id, token_hash, expires, revoked, created) ON public.refresh_tokens TO nova_auth_runtime;
+          GRANT UPDATE (revoked) ON public.refresh_tokens TO nova_auth_runtime;
+          GRANT SELECT (id, user_id, verified, verified_at) ON public.email_status TO nova_auth_runtime;
+          GRANT INSERT (user_id, verified, verified_at) ON public.email_status TO nova_auth_runtime;
+          GRANT UPDATE (verified, verified_at) ON public.email_status TO nova_auth_runtime;
+          DO $body$
+          DECLARE seq_name text;
+          BEGIN
+            seq_name := pg_get_serial_sequence('public.account_tokens', 'id');
+            IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
+            seq_name := pg_get_serial_sequence('public.refresh_tokens', 'id');
+            IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
+            seq_name := pg_get_serial_sequence('public.email_status', 'id');
+            IF seq_name IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO nova_auth_runtime', seq_name); END IF;
+          END $body$;
+          SQL
+      - name: Verify least-privilege pre-authentication role grants
+        run: python scripts/postgres_auth_role_preflight.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+          NOVA_AUTH_RUNTIME_ROLE: nova_auth_runtime
+          NOVA_MIGRATION_ROLE: nova_test
+      - name: Exercise pre-authentication role through its own connection
+        run: python scripts/postgres_auth_role_integration.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+          NOVA_AUTH_DATABASE_URL: postgresql+psycopg://nova_auth_runtime:nova_test@localhost:5432/nova_test
+          NOVA_AUTH_RUNTIME_ROLE: nova_auth_runtime
+      - name: Exercise authentication HTTP flows with separate PostgreSQL roles
+        run: python scripts/postgres_auth_http_integration.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+          NOVA_AUTH_DATABASE_URL: postgresql+psycopg://nova_auth_runtime:nova_test@localhost:5432/nova_test
+          NOVA_AUTH_RUNTIME_ROLE: nova_auth_runtime
+          JWT_SECRET: nova-ci-http-auth-test-secret
+          ENVIRONMENT: ci
+          AUTO_CREATE_TABLES: "false"
+          REQUIRE_EMAIL_VERIFICATION: "true"

@@ -44,6 +44,10 @@ def test_settings_validation_and_analytics():
     assert invalid.status_code==422
     stats=asyncio.run(req("GET","/api/v1/analytics/overview",headers=h))
     assert stats.status_code==200 and stats.json()["total_sessions"]==0
+    assert stats.json()["ai_requests"]==0
+    assert stats.json()["ai_quota"]["limit_requests"]==100
+    assert stats.json()["audio_quota"]["limit_seconds"]==1800
+    assert stats.json()["activity_window_days"]==30
 
 def test_subscription_plans_do_not_claim_payment_ready():
     response=asyncio.run(req("GET","/api/v1/subscription/plans"))
@@ -467,3 +471,138 @@ def test_meeting_intelligence_respects_transcript_saving_preference(monkeypatch)
     exported = asyncio.run(req("GET", f"/api/v1/meetings/{sid}/export", headers=owner))
     assert exported.status_code == 200
     assert "Reviewed Transcript" not in exported.json()["markdown"]
+
+
+def test_notification_preferences_are_validated_and_persisted():
+    h = auth()
+    defaults = asyncio.run(req("GET", "/api/v1/settings", headers=h))
+    assert defaults.status_code == 200
+    assert defaults.json()["preferences"]["notifications"] == {
+        "workspace_activity": True, "product_updates": False
+    }
+
+    saved = asyncio.run(req("PUT", "/api/v1/settings", headers=h, json={
+        "preferences": {"notifications": {
+            "workspace_activity": False, "product_updates": True
+        }}
+    }))
+    assert saved.status_code == 200
+    assert saved.json()["preferences"]["notifications"] == {
+        "workspace_activity": False, "product_updates": True
+    }
+
+    reloaded = asyncio.run(req("GET", "/api/v1/settings", headers=h))
+    assert reloaded.json()["preferences"]["notifications"] == {
+        "workspace_activity": False, "product_updates": True
+    }
+
+    invalid_type = asyncio.run(req("PUT", "/api/v1/settings", headers=h, json={
+        "preferences": {"notifications": {"product_updates": "yes"}}
+    }))
+    assert invalid_type.status_code == 422
+
+    invalid_key = asyncio.run(req("PUT", "/api/v1/settings", headers=h, json={
+        "preferences": {"notifications": {"send_all_data": True}}
+    }))
+    assert invalid_key.status_code == 422
+
+
+def test_notification_inbox_is_user_scoped_and_preferences_are_respected():
+    import helpu
+    h=auth()
+    user=asyncio.run(req("GET","/api/v1/auth/me",headers=h))
+    assert user.status_code==200
+    uid=user.json()["id"]
+    assert helpu.create_user_notification(uid,"Workspace update","A teammate shared a session.")
+    inbox=asyncio.run(req("GET","/api/v1/notifications",headers=h))
+    assert inbox.status_code==200
+    assert inbox.json()["unread_count"]==1
+    item=inbox.json()["items"][0]
+    assert item["title"]=="Workspace update" and item["read"] is False
+    marked=asyncio.run(req("POST",f"/api/v1/notifications/{item['id']}/read",headers=h))
+    assert marked.status_code==200
+    assert asyncio.run(req("GET","/api/v1/notifications",headers=h)).json()["unread_count"]==0
+    other=auth()
+    assert asyncio.run(req("GET","/api/v1/notifications",headers=other)).json()["items"]==[]
+
+def test_notification_preferences_suppress_optional_events():
+    import helpu
+    h=auth()
+    me=asyncio.run(req("GET","/api/v1/auth/me",headers=h))
+    uid=me.json()["id"]
+    saved=asyncio.run(req("PUT","/api/v1/settings",headers=h,json={"preferences":{"notifications":{"workspace_activity":False,"product_updates":False}}}))
+    assert saved.status_code==200
+    assert helpu.create_user_notification(uid,"Optional update","This should be suppressed.") is False
+    assert asyncio.run(req("GET","/api/v1/notifications",headers=h)).json()["items"]==[]
+
+
+def test_workspace_invitation_generates_in_app_notification_for_registered_invitee():
+    owner = auth()
+    member_email = f"feature-{uuid.uuid4().hex}@example.com"
+    member_result = asyncio.run(req("POST", "/api/v1/auth/register", json={
+        "email": member_email, "full_name": "Invited Feature QA", "password": "correct-horse-battery"
+    }))
+    assert member_result.status_code == 201
+    member = {"Authorization": "Bearer " + member_result.json()["access_token"]}
+    organization = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "Notification QA"}))
+    assert organization.status_code == 201
+    workspace_id = organization.json()["default_workspace"]["id"]
+    invited = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/invites", headers=owner, json={"email": member_email, "role": "member"}))
+    assert invited.status_code == 201
+    inbox = asyncio.run(req("GET", "/api/v1/notifications", headers=member))
+    assert inbox.status_code == 200
+    assert any(item["kind"] == "workspace_activity" and item["title"] == "Workspace invitation" for item in inbox.json()["items"])
+
+
+
+def test_workspace_member_role_change_generates_in_app_notification():
+    import helpu
+    owner = auth()
+    member_email = f"member-{uuid.uuid4().hex}@example.com"
+    registered = asyncio.run(req("POST", "/api/v1/auth/register", json={
+        "email": member_email, "full_name": "Workspace Member", "password": "correct-horse-battery"
+    }))
+    assert registered.status_code == 201
+    member = {"Authorization": "Bearer " + registered.json()["access_token"]}
+    organization = asyncio.run(req("POST", "/api/v1/organizations", headers=owner, json={"name": "Role Notification QA"}))
+    assert organization.status_code == 201
+    workspace_id = organization.json()["default_workspace"]["id"]
+    invite = asyncio.run(req("POST", f"/api/v1/workspaces/{workspace_id}/invites", headers=owner, json={"email": member_email, "role": "member"}))
+    assert invite.status_code == 201
+    accepted = asyncio.run(req("POST", "/api/v1/workspace-invites/accept", headers=member, json={"token": invite.json()["token"]}))
+    assert accepted.status_code == 200
+    updated = asyncio.run(req("PATCH", f"/api/v1/workspaces/{workspace_id}/members/{registered.json()['user']['id']}", headers=owner, json={"role": "viewer"}))
+    assert updated.status_code == 200
+    inbox = asyncio.run(req("GET", "/api/v1/notifications", headers=member))
+    assert any(item["title"] == "Workspace access updated" and "viewer" in item["message"] for item in inbox.json()["items"])
+
+
+def test_team_document_and_session_shares_notify_active_members():
+    owner = auth()
+    member_email = f"team-member-{uuid.uuid4().hex}@example.com"
+    registered = asyncio.run(req("POST", "/api/v1/auth/register", json={
+        "email": member_email, "full_name": "Team Member", "password": "correct-horse-battery"
+    }))
+    assert registered.status_code == 201
+    member = {"Authorization": "Bearer " + registered.json()["access_token"]}
+    team = asyncio.run(req("POST", "/api/v1/teams", headers=owner, json={"name": "Notification Team"}))
+    assert team.status_code == 201
+    invite = asyncio.run(req("POST", f"/api/v1/teams/{team.json()['id']}/invites", headers=owner, json={"email": member_email, "role": "member"}))
+    assert invite.status_code == 201
+    accepted = asyncio.run(req("POST", "/api/v1/teams/invites/accept", headers=member, json={"token": invite.json()["token"]}))
+    assert accepted.status_code == 200
+
+    uploaded = asyncio.run(req("POST", "/api/v1/documents", headers=owner, files={"file": ("team-notes.txt", b"Confidential team notes.", "text/plain")}))
+    assert uploaded.status_code == 201
+    document_share = asyncio.run(req("POST", f"/api/v1/teams/{team.json()['id']}/documents/{uploaded.json()['id']}/share", headers=owner))
+    assert document_share.status_code == 201
+
+    session = asyncio.run(req("POST", "/api/v1/sessions", headers=owner, json={"title": "Team planning", "session_type": "meeting"}))
+    assert session.status_code == 201
+    session_share = asyncio.run(req("POST", f"/api/v1/teams/{team.json()['id']}/sessions/{session.json()['id']}/share?role=viewer", headers=owner))
+    assert session_share.status_code == 201
+
+    inbox = asyncio.run(req("GET", "/api/v1/notifications", headers=member))
+    titles = [item["title"] for item in inbox.json()["items"]]
+    assert "Document shared with your team" in titles
+    assert "Session shared with your team" in titles
