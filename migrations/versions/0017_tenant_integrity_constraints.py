@@ -11,7 +11,7 @@ Other dialects retain application-layer checks and emit an explicit skip notice.
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0017_tenant_integrity_constraints"
+revision = "0017_tenant_integrity"
 down_revision = "0016_resource_member_shares"
 branch_labels = None
 depends_on = None
