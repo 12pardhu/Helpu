@@ -9,6 +9,13 @@ from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 
+def _positive_id(value: int, field_name: str) -> str:
+    """Accept only positive integer identities; reject bool and coercible strings."""
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{field_name} must be a positive integer")
+    return str(value)
+
+
 def _apply_context(connection, user_id: str, workspace_id: str) -> None:
     connection.execute(
         text("SELECT set_config('app.user_id', :user_id, true)"),
@@ -38,8 +45,8 @@ def set_tenant_context(
         return False
 
     context = (
-        str(int(user_id)),
-        "" if workspace_id is None else str(int(workspace_id)),
+        _positive_id(user_id, "user_id"),
+        "" if workspace_id is None else _positive_id(workspace_id, "workspace_id"),
     )
     session.info["nova_tenant_context"] = context
 
