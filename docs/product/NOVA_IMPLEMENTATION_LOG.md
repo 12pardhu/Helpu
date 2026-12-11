@@ -190,3 +190,11 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Added regression coverage for member listing, non-admin denial, owner-only administrator promotion, suspension/reactivation propagation, and owner protection.
 - Added organization-member controls to the in-app governance panel, including organization role changes and organization-wide suspend/reactivate actions alongside the existing workspace member controls.
 - Broader cross-organization tenant-isolation review remains follow-up work. No production deployment or migration was performed.
+
+
+## Live transcription authorization parity (2026-12-11)
+
+- Applied the deployment's `REQUIRE_EMAIL_VERIFICATION` policy to the transcription WebSocket handshake, matching the authenticated HTTP API behavior.
+- Unverified accounts receive a clear authorization error and the socket is closed before audio provider setup or capture begins.
+- Added a regression test for the unverified-account WebSocket path.
+- No production configuration or deployment was changed.
