@@ -141,3 +141,7 @@ jobs:
         run: python scripts/postgres_refresh_rotation_lock_probe.py
         env:
           DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
+      - name: Verify one-time account-token consumption locking
+        run: python scripts/postgres_account_token_lock_probe.py
+        env:
+          DATABASE_URL: postgresql+psycopg://nova_test:nova_test@localhost:5432/nova_test
