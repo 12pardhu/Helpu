@@ -584,7 +584,10 @@ def enforce_ai_quota(user:User,s:Session):
 def accessible_session(session_id:int,user:User,s:Session,team_id:int|None=None,write:bool=False):
  sess=s.get(CopilotSession,session_id)
  if not sess: return None
- if sess.user_id==user.id: return sess
+ if sess.user_id==user.id:
+  if sess.workspace_id is not None and s.scalar(select(Workspace.id).where(Workspace.id==sess.workspace_id,active_session_owner_filter(user.id))) is None:
+   return None
+  return sess
  query=select(TeamSessionAccess).join(TeamMember,TeamMember.team_id==TeamSessionAccess.team_id).where(TeamSessionAccess.session_id==session_id,TeamMember.user_id==user.id,TeamMember.status=="active")
  if team_id is not None: query=query.where(TeamSessionAccess.team_id==team_id)
  access=s.scalar(query)
@@ -1002,11 +1005,11 @@ def accept_workspace_invite(x:WorkspaceInviteAccept,u:User=Depends(current),s:Se
 def me(u:User=Depends(current)): return userview(u)
 @app.get("/api/v1/dashboard/summary")
 def summary(u:User=Depends(current),s:Session=Depends(db)):
- rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id).order_by(CopilotSession.created.desc()).limit(5)).all()
- return {"total_sessions":s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id)) or 0,"recent_sessions":[sessionview(x) for x in rows],"ai_provider_configured":bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="anthropic" else os.getenv("GEMINI_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="gemini" else os.getenv("OPENAI_API_KEY")))}
+ rows=s.scalars(select(CopilotSession).where(CopilotSession.user_id==u.id,active_session_owner_filter(u.id)).order_by(CopilotSession.created.desc()).limit(5)).all()
+ return {"total_sessions":s.scalar(select(func.count(CopilotSession.id)).where(CopilotSession.user_id==u.id,active_session_owner_filter(u.id))) or 0,"recent_sessions":[sessionview(x) for x in rows],"ai_provider_configured":bool(os.getenv("AI_API_KEY") or (os.getenv("ANTHROPIC_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="anthropic" else os.getenv("GEMINI_API_KEY") if os.getenv("AI_PROVIDER","openai").lower()=="gemini" else os.getenv("OPENAI_API_KEY")))}
 @app.get("/api/v1/sessions")
 def sessions(u:User=Depends(current),s:Session=Depends(db),q:str="",session_type:str|None=None,workspace_id:int|None=None):
- query=select(CopilotSession).where(CopilotSession.user_id==u.id)
+ query=select(CopilotSession).where(CopilotSession.user_id==u.id,active_session_owner_filter(u.id))
  if workspace_id is not None: query=query.where(CopilotSession.workspace_id==resolve_workspace(u,s,workspace_id).id)
  if q.strip(): query=query.where(CopilotSession.title.ilike("%"+q.strip()+"%"))
  if session_type in ("interview","meeting","coding","general"): query=query.where(CopilotSession.kind==session_type)
@@ -1016,7 +1019,7 @@ def new_session(x:NewSession,u:User=Depends(current),s:Session=Depends(db)):
  workspace=resolve_workspace(u,s,x.workspace_id,write=True); z=CopilotSession(user_id=u.id,workspace_id=workspace.id,title=x.title,kind=x.session_type); s.add(z); s.commit(); s.refresh(z); return sessionview(z)
 @app.get("/api/v1/sessions/{sid}")
 def get_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
- z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id))
+ z=s.scalar(select(CopilotSession).where(CopilotSession.id==sid,CopilotSession.user_id==u.id,active_session_owner_filter(u.id)))
  if not z: raise HTTPException(404,"Session not found")
  return sessionview(z)
 @app.delete("/api/v1/sessions/{sid}",status_code=204)
@@ -1029,6 +1032,11 @@ def delete_session(sid:int,u:User=Depends(current),s:Session=Depends(db)):
  s.delete(z); s.commit()
 def active_workspace_ids_query(user_id:int):
  return select(Workspace.id).join(Organization,Organization.id==Workspace.organization_id).join(WorkspaceMembership,and_(WorkspaceMembership.workspace_id==Workspace.id,WorkspaceMembership.user_id==user_id,WorkspaceMembership.status=="active")).join(OrganizationMembership,and_(OrganizationMembership.organization_id==Organization.id,OrganizationMembership.user_id==user_id,OrganizationMembership.status=="active")).where(Workspace.status=="active",Organization.status=="active")
+
+def active_session_owner_filter(user_id:int):
+ # Legacy unscoped sessions remain owner-only; workspace sessions additionally
+ # require active workspace and organization membership at every access point.
+ return CopilotSession.workspace_id.is_(None) | CopilotSession.workspace_id.in_(active_workspace_ids_query(user_id))
 
 @app.post("/api/v1/collections",status_code=201)
 def create_collection(payload:dict,u:User=Depends(current),s:Session=Depends(db)):
@@ -1766,7 +1774,7 @@ async def summarize_meeting(x:MeetingSummaryIn,u:User=Depends(current),s:Session
 
 @app.get("/api/v1/meetings/{session_id}/intelligence")
 def get_meeting_intelligence(session_id:int,u:User=Depends(current),s:Session=Depends(db)):
- sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting",active_session_owner_filter(u.id)))
  if not sess: raise HTTPException(404,"Meeting session not found")
  insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==session_id,MeetingInsight.user_id==u.id))
  actions=s.scalars(select(MeetingActionItem).where(MeetingActionItem.session_id==session_id,MeetingActionItem.user_id==u.id).order_by(MeetingActionItem.id)).all()
@@ -1775,7 +1783,7 @@ def get_meeting_intelligence(session_id:int,u:User=Depends(current),s:Session=De
 
 @app.patch("/api/v1/meetings/{session_id}/transcript")
 def update_meeting_transcript(session_id:int,x:MeetingTranscriptUpdate,u:User=Depends(current),s:Session=Depends(db)):
- sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting",active_session_owner_filter(u.id)))
  if not sess: raise HTTPException(404,"Meeting session not found")
  insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==session_id,MeetingInsight.user_id==u.id))
  if not insight: raise HTTPException(404,"Analyze this meeting before editing its saved transcript.")
@@ -1784,7 +1792,7 @@ def update_meeting_transcript(session_id:int,x:MeetingTranscriptUpdate,u:User=De
 
 @app.patch("/api/v1/meetings/{session_id}/actions/{action_id}")
 def update_meeting_action(session_id:int,action_id:int,x:MeetingActionUpdate,u:User=Depends(current),s:Session=Depends(db)):
- sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting",active_session_owner_filter(u.id)))
  if not sess: raise HTTPException(404,"Meeting session not found")
  item=s.scalar(select(MeetingActionItem).where(MeetingActionItem.id==action_id,MeetingActionItem.session_id==session_id,MeetingActionItem.user_id==u.id))
  if not item: raise HTTPException(404,"Action item not found")
@@ -1797,7 +1805,7 @@ def update_meeting_action(session_id:int,action_id:int,x:MeetingActionUpdate,u:U
 
 @app.get("/api/v1/meetings/{session_id}/export")
 def export_meeting_minutes(session_id:int,u:User=Depends(current),s:Session=Depends(db)):
- sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting"))
+ sess=s.scalar(select(CopilotSession).where(CopilotSession.id==session_id,CopilotSession.user_id==u.id,CopilotSession.kind=="meeting",active_session_owner_filter(u.id)))
  if not sess: raise HTTPException(404,"Meeting session not found")
  messages=s.scalars(select(Message).where(Message.session_id==sess.id).order_by(Message.id.asc())).all()
  insight=s.scalar(select(MeetingInsight).where(MeetingInsight.session_id==sess.id,MeetingInsight.user_id==u.id))

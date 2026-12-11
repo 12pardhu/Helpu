@@ -563,3 +563,12 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - The ownership check now runs before quota/provider checks and returns a non-disclosing 404 for non-owners.
 - Expanded the disposable PostgreSQL HTTP integration suite: a member with a valid shared-session relationship attempts to summarize the owner's meeting and must receive HTTP 404.
 - This complements migration 0020's composite foreign keys: application authorization and database ownership now enforce the same session-owner boundary.
+
+
+## Workspace session access suspension parity (2026-12-11)
+
+- Session list, dashboard counts, direct detail/delete, and session-owner authorization now require active workspace and organization membership for workspace-bound sessions. Legacy unscoped sessions remain owner-only.
+- The shared session resolver applies the same active-workspace check before returning an owner's workspace session, so AI and meeting operations that use this resolver cannot bypass suspension.
+- Meeting intelligence read/update/export endpoints also apply the active owner-session predicate.
+- Expanded the disposable PostgreSQL HTTP lifecycle suite: it creates a member-owned workspace session, suspends that member, then verifies list/detail/delete access is denied.
+- This is application-layer authorization; application-table RLS remains disabled pending separate staging and policy validation.
