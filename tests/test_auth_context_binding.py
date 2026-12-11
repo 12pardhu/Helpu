@@ -53,7 +53,7 @@ def test_login_binds_context_only_after_password_verification():
     tree = ast.parse(APP.read_text(encoding="utf-8"))
     function = _function(tree, "login")
     assert _call_line(function, "checkpw") < _call_line(function, "set_tenant_context")
-    assert _call_line(function, "set_tenant_context") < _call_line(function, "ensure_user_plan")
+    assert _call_line(function, "set_tenant_context") < _call_line(function, "load_user_plan_view")
 
 
 def test_refresh_binds_context_after_token_validation_before_user_lookup():
