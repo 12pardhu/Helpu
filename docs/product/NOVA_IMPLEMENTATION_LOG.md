@@ -447,3 +447,11 @@ This batch does not activate RLS or change production database policy. The conte
 - Kept password and token-version writes column-scoped and rejected unexpected table-level write/DDL-related privileges on `users` and `CREATE` on the public schema.
 - Updated the disposable PostgreSQL CI fixture to use the narrow column grants.
 - This does not wire a dedicated auth engine into FastAPI and does not change any production grants, database schema, secrets or Render settings. Runtime role separation remains an explicit release gate.
+
+
+## Authentication role: token-table column grants (2026-12-11)
+
+- Replaced table-wide grants on `account_tokens`, `refresh_tokens` and `email_status` in the PostgreSQL CI fixture with explicit column-level SELECT/INSERT/UPDATE grants.
+- Extended the read-only preflight to require the exact columns used by ORM entity reads and inserts, including Python-defaulted timestamps, and to reject broad table grants and unrelated table privileges.
+- Kept user reads limited to identity/password-validation fields and updates limited to password/token-version.
+- No production grants, database schema, application connection wiring, secrets or Render settings were changed. A dedicated FastAPI auth session remains a separate implementation/release gate.
