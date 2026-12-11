@@ -57,3 +57,15 @@
 - No paid infrastructure has been provisioned.
 - No payment integration is active for the NOVA launch.
 - A passing CI run is necessary but not sufficient for production readiness.
+
+
+## CI observation
+
+The first Phase 1 implementation run (GitHub Actions run 478) produced:
+- Web build: passed.
+- Desktop TypeScript/Vite build and Electron main/preload syntax: passed.
+- Backend Python compilation and embedded-web JavaScript validation: passed.
+- Alembic upgrade: failed because the legacy initial migration dynamically creates all current ORM tables, so the newly added audit table existed before revision 0011 attempted to create it.
+- Windows installer and macOS package jobs were still running when inspected.
+
+Revision 0011 has been corrected to inspect existing tables and indexes before creating them. A rerun against the corrected branch head is still required; do not treat this as a green CI result.
