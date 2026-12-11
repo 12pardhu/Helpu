@@ -188,4 +188,5 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Organization suspension/reactivation is propagated to the member's workspace memberships so access is revoked consistently across the organization's workspaces and can be restored by an authorized owner/admin.
 - Organization membership changes are recorded in each affected workspace's append-only audit history.
 - Added regression coverage for member listing, non-admin denial, owner-only administrator promotion, suspension/reactivation propagation, and owner protection.
-- This is the API foundation; the organization administration UI and broader cross-organization tenant-isolation review remain follow-up work. No production deployment or migration was performed.
+- Added organization-member controls to the in-app governance panel, including organization role changes and organization-wide suspend/reactivate actions alongside the existing workspace member controls.
+- Broader cross-organization tenant-isolation review remains follow-up work. No production deployment or migration was performed.
