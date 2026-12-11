@@ -377,3 +377,12 @@ This batch does not activate RLS or change production database policy. The conte
 - Updated the RLS policy matrix to explicitly retain pre-authentication lookups on a separate future authentication-role path. Initial email/password and refresh-token lookups are still pre-context and are not certified by this change.
 - Validation: no GitHub Actions run or combined status was returned for the latest documentation commit at inspection time. Treat this batch as unvalidated until a PR workflow runs.
 - No application-table RLS policies enabled; no deployment, production database, secret, or payment changes.
+
+## Atomic refresh-token rotation (2026-12-11)
+
+- Refresh-token lookup now uses `SELECT ... FOR UPDATE` to serialize concurrent rotations on PostgreSQL.
+- `issue_refresh_token` accepts an opt-in deferred-commit flag; the refresh endpoint creates the replacement without committing independently, then commits old-token revocation and replacement-token insertion together.
+- Existing registration/login call sites retain the default immediate-commit behavior.
+- Added AST regression coverage in `tests/test_refresh_token_rotation.py` for row locking and deferred commit behavior.
+- This prevents a successful refresh response from being issued before the rotation transaction commits. PostgreSQL concurrency behavior still needs a live disposable-DB integration test; the source-level test alone does not prove concurrent behavior.
+- No production database or deployment changes; RLS remains disabled.
