@@ -326,3 +326,11 @@ This batch does not activate RLS or change production database policy. The conte
 - Added `scripts/postgres_rls_context_smoke.py` and a disposable PostgreSQL 16 CI service. CI now upgrades the full Alembic chain against PostgreSQL and exercises malformed IDs, valid IDs, and transaction-local reset behavior.
 - The migration is additive and reversible. No row policies are installed; RLS is not enabled. The smoke test is not a restricted-runtime-role tenant-isolation certification.
 - Remaining blockers before any RLS policy rollout: pre-authentication and background-service access strategy; complete HTTP workspace context propagation; SQL-level audit of every protected query; policy coverage for all 35 model tables and legacy team/capability grants; restricted-role integration tests for read/write/revoke/suspend/expiry behavior; staging rehearsal and rollback.
+
+
+## PostgreSQL migration-chain correction (2026-12-11)
+
+- The new disposable PostgreSQL CI job exposed that the pre-existing Alembic revision identifier for migration 0017 exceeded Alembic's default 32-character `version_num` column.
+- Shortened the revision identifier to `0017_tenant_integrity` and updated migration 0018's parent/revision identifiers (`0018_rls_ctx_helpers`). The migration filenames remain unchanged.
+- Added `tests/test_alembic_revision_ids.py` to enforce the 32-character limit and uniqueness for all migration revision IDs.
+- The initial PostgreSQL run failed at the Alembic version-row update before reaching migration 0018. It did not reach the helper smoke test. A fresh CI run is required to verify the correction.
