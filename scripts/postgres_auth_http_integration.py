@@ -395,7 +395,102 @@ def main() -> int:
         assert revoked_document_read.status_code == 404, (
             f"revoked document remained readable: {revoked_document_read.status_code}"
         )
-        checks.append("explicit document sharing, read-only recipient access, and immediate share revocation")
+        # Exercise the same owner, organization-state and revocation invariants
+        # for shared resumes and sessions, not only documents.
+        with api.SessionDB() as primary:
+            resume = api.Resume(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                filename="tenant-probe-resume.txt",
+                content="NOVA resume share authorization probe",
+                extracted="{}",
+            )
+            primary.add(resume)
+            primary.commit()
+            primary.refresh(resume)
+            resume_id = resume.id
+
+        resume_share = client.post(
+            f"/api/v1/resumes/{resume_id}/shares",
+            json={"recipient_user_id": member_user_id, "permission": "viewer"},
+            headers=owner_headers,
+        )
+        assert resume_share.status_code == 201, f"resume share status={resume_share.status_code}: {resume_share.text}"
+        shared_resume = client.get(
+            f"/api/v1/shared/resumes/{resume_id}", headers=member_headers
+        )
+        assert shared_resume.status_code == 200 and shared_resume.json()["read_only"] is True, (
+            f"shared resume read status={shared_resume.status_code}: {shared_resume.text}"
+        )
+        with api.SessionDB() as primary:
+            primary.query(api.ResumeShare).filter(
+                api.ResumeShare.id == resume_share.json()["id"]
+            ).update({"owner_user_id": member_user_id}, synchronize_session=False)
+            primary.commit()
+        invalid_resume_grant = client.get(
+            f"/api/v1/shared/resumes/{resume_id}", headers=member_headers
+        )
+        assert invalid_resume_grant.status_code == 404, (
+            f"resume share-owner mismatch granted access: {invalid_resume_grant.status_code}"
+        )
+        with api.SessionDB() as primary:
+            primary.query(api.ResumeShare).filter(
+                api.ResumeShare.id == resume_share.json()["id"]
+            ).update({"owner_user_id": user_id}, synchronize_session=False)
+            primary.commit()
+        revoke_resume = client.delete(
+            f"/api/v1/resumes/{resume_id}/shares/{resume_share.json()['id']}",
+            headers=owner_headers,
+        )
+        assert revoke_resume.status_code == 204, f"resume share revocation status={revoke_resume.status_code}"
+        assert client.get(
+            f"/api/v1/shared/resumes/{resume_id}", headers=member_headers
+        ).status_code == 404, "revoked resume remained readable"
+
+        created_session = client.post(
+            "/api/v1/sessions",
+            json={"title": "NOVA session share probe", "session_type": "general", "workspace_id": workspace_id},
+            headers=owner_headers,
+        )
+        assert created_session.status_code == 201, f"session create status={created_session.status_code}: {created_session.text}"
+        session_id = created_session.json()["id"]
+        session_share = client.post(
+            f"/api/v1/sessions/{session_id}/member-shares",
+            json={"recipient_user_id": member_user_id, "permission": "viewer"},
+            headers=owner_headers,
+        )
+        assert session_share.status_code == 201, f"session share status={session_share.status_code}: {session_share.text}"
+        shared_session = client.get(
+            f"/api/v1/shared/sessions/{session_id}", headers=member_headers
+        )
+        assert shared_session.status_code == 200 and shared_session.json()["read_only"] is True, (
+            f"shared session read status={shared_session.status_code}: {shared_session.text}"
+        )
+        with api.SessionDB() as primary:
+            primary.query(api.SessionMemberShare).filter(
+                api.SessionMemberShare.id == session_share.json()["id"]
+            ).update({"owner_user_id": member_user_id}, synchronize_session=False)
+            primary.commit()
+        invalid_session_grant = client.get(
+            f"/api/v1/shared/sessions/{session_id}", headers=member_headers
+        )
+        assert invalid_session_grant.status_code == 404, (
+            f"session share-owner mismatch granted access: {invalid_session_grant.status_code}"
+        )
+        with api.SessionDB() as primary:
+            primary.query(api.SessionMemberShare).filter(
+                api.SessionMemberShare.id == session_share.json()["id"]
+            ).update({"owner_user_id": user_id}, synchronize_session=False)
+            primary.commit()
+        revoke_session = client.delete(
+            f"/api/v1/sessions/{session_id}/member-shares/{session_share.json()['id']}",
+            headers=owner_headers,
+        )
+        assert revoke_session.status_code == 204, f"session share revocation status={revoke_session.status_code}"
+        assert client.get(
+            f"/api/v1/shared/sessions/{session_id}", headers=member_headers
+        ).status_code == 404, "revoked session remained readable"
+        checks.append("document, resume, and session share owner integrity, read-only access, and revocation")
 
         # Organization suspension cascades to workspace visibility. Reactivate
         # before exercising the narrower workspace role boundary.
