@@ -580,3 +580,30 @@ def test_organization_member_admin_controls_and_workspace_access_revocation():
     assert asyncio.run(req("PATCH", f"/api/v1/organizations/{organization_id}/members/{owner_row['user_id']}", headers=owner, json={"role": "member"})).status_code == 409
     assert asyncio.run(req("GET", f"/api/v1/organizations/{organization_id}/members", headers=outsider)).status_code == 403
 
+def test_transcription_websocket_enforces_email_verification_policy(monkeypatch):
+    from fastapi.testclient import TestClient
+    from helpu import SessionDB, User, EmailStatus
+
+    headers, email = auth()
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "true")
+    with SessionDB() as session:
+        user = session.query(User).filter(User.email == email).first()
+        status = session.query(EmailStatus).filter_by(user_id=user.id).first()
+        assert status is not None
+        status.verified = 0
+        session.commit()
+
+    raw_token = headers["Authorization"].split(" ", 1)[1]
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/v1/ws/transcription") as websocket:
+            websocket.send_json({"token": raw_token})
+            message = websocket.receive_json()
+            assert message["type"] == "error"
+            assert "Verify your email" in message["message"]
+            try:
+                websocket.receive_json()
+                assert False, "WebSocket should close after verification rejection"
+            except Exception:
+                pass
+
+
