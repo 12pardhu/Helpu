@@ -18,7 +18,7 @@ Deliver NOVA as an independently implemented product with equivalent user outcom
 
 ### Phase 2 — Missing capability implementation
 - [x] Reuse existing live audio, transcription, question detection, AI answer, screen analysis, coding response, knowledge retrieval, session history, collaboration, quotas and credits foundations.
-- [ ] Complete notification delivery (the current settings only store user preferences).
+- [x] Add a persisted, user-scoped in-app notification inbox with unread filtering, per-item read state, read-all and preference-aware optional event suppression. (Event producers still need wiring across every product workflow.)
 - [ ] Complete invitation and account notification email delivery.
 - [ ] Add end-to-end capture lifecycle, audio quota exhaustion, team-credit debit and collaboration reconnect/resync tests.
 - [ ] Close remaining adaptive interview and session review workflow gaps identified by manual product walkthrough.
@@ -37,7 +37,8 @@ Deliver NOVA as an independently implemented product with equivalent user outcom
 - [x] Stripe Checkout and signed, idempotent webhook foundations exist behind disabled-by-default payment gating.
 - [x] Organization/workspace membership, resource sharing and audit foundations exist.
 - [ ] Validate provider-backed requests with real credentials.
-- [ ] Wire notification and invitation delivery to a configured email provider.
+- [x] Workspace invitations already call the Resend adapter when configured; added notification inbox API and retained safe fallback when email is not configured.
+- [ ] Wire all product workflow events and account notification email delivery to a configured email provider.
 - [ ] Validate Stripe test mode with owner-supplied merchant configuration before considering any payment activation.
 - [ ] Add shared pub/sub for multi-instance collaboration push if required by deployment topology.
 

@@ -599,3 +599,14 @@ A separate FastAPI TestClient suite now runs with the application configured for
 - Investigated the latest CI failure: 156 backend tests passed; one quota API test failed before exercising quota behavior because registration did not return an access token. The suite's shared authentication limiter can be exhausted by preceding tests from the same test IP.
 - Isolated the quota test by setting a high test-only authentication limit and explicitly disabling email-verification gating; added an assertion that surfaces the registration response if setup fails.
 - No production deployment, payment activation, production database change, secret/grant change, or application-table RLS enablement was performed.
+
+
+## Coordinated all-phase implementation batch (2026-12-11)
+
+- Added user-scoped in-app notification inbox endpoints: list, unread-only filtering, unread count, mark one read, and mark all read.
+- Added a bounded notification persistence helper using existing per-user settings JSON (last 100 events; no database migration required).
+- Optional workspace/product events respect notification preferences; essential security category is not suppressed by those optional preference toggles.
+- Added API tests for user isolation, read state and preference suppression.
+- Workspace invitation delivery continues to use the existing Resend adapter when configured; no provider secrets were added or modified.
+- Updated feature-parity programme with actual implementation status and remaining release gates.
+- Still pending: event producer wiring across every workflow, browser/desktop UI for inbox, provider-backed smoke tests, real-device checks, full CI and release acceptance.

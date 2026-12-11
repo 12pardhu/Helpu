@@ -2380,6 +2380,67 @@ def put_settings(x:SettingsUpdate,u:User=Depends(current),s:Session=Depends(db))
  row.preferences=json.dumps(prefs); row.updated=datetime.now(timezone.utc); s.commit()
  return {"preferences":prefs}
 
+def create_user_notification(user_id:int,title:str,message:str,kind:str="workspace_activity",link:str|None=None):
+ """Persist a bounded in-app notification in the user's existing settings record."""
+ if kind not in ("workspace_activity","product_updates","security"):
+  raise ValueError("Unsupported notification category")
+ session=SessionDB()
+ try:
+  row=session.scalar(select(UserSetting).where(UserSetting.user_id==user_id))
+  try: prefs=json.loads(row.preferences) if row else {}
+  except Exception: prefs={}
+  options=prefs.get("notifications",{})
+  if kind=="workspace_activity" and options.get("workspace_activity",True) is False: return False
+  if kind=="product_updates" and options.get("product_updates",False) is False: return False
+  items=prefs.get("inbox",[])
+  if not isinstance(items,list): items=[]
+  items.insert(0,{"id":secrets.token_urlsafe(12),"title":str(title)[:120],"message":str(message)[:500],"kind":kind,"link":str(link)[:500] if link else None,"read":False,"created_at":datetime.now(timezone.utc).isoformat()})
+  prefs["inbox"]=items[:100]
+  if not row: row=UserSetting(user_id=user_id,preferences="{}"); session.add(row)
+  row.preferences=json.dumps(prefs); row.updated=datetime.now(timezone.utc); session.commit()
+  return True
+ finally:
+  session.close()
+
+@app.get("/api/v1/notifications")
+def list_notifications(unread_only:bool=False,limit:int=50,u:User=Depends(current),s:Session=Depends(db)):
+ prefs=user_preferences(u,s); items=prefs.get("inbox",[])
+ if not isinstance(items,list): items=[]
+ if unread_only: items=[item for item in items if isinstance(item,dict) and not item.get("read",False)]
+ items=items[:max(1,min(limit,100))]
+ return {"items":items,"unread_count":sum(1 for item in prefs.get("inbox",[]) if isinstance(item,dict) and not item.get("read",False))}
+
+@app.post("/api/v1/notifications/{notification_id}/read")
+def mark_notification_read(notification_id:str,u:User=Depends(current),s:Session=Depends(db)):
+ row=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
+ try: prefs=json.loads(row.preferences) if row else {}
+ except Exception: prefs={}
+ items=prefs.get("inbox",[])
+ if not isinstance(items,list): items=[]
+ found=False
+ for item in items:
+  if isinstance(item,dict) and item.get("id")==notification_id:
+   item["read"]=True; found=True; break
+ if not found: raise HTTPException(404,"Notification not found")
+ prefs["inbox"]=items
+ if not row: row=UserSetting(user_id=u.id,preferences="{}"); s.add(row)
+ row.preferences=json.dumps(prefs); row.updated=datetime.now(timezone.utc); s.commit()
+ return {"read":True,"notification_id":notification_id}
+
+@app.post("/api/v1/notifications/read-all")
+def mark_all_notifications_read(u:User=Depends(current),s:Session=Depends(db)):
+ row=s.scalar(select(UserSetting).where(UserSetting.user_id==u.id))
+ try: prefs=json.loads(row.preferences) if row else {}
+ except Exception: prefs={}
+ items=prefs.get("inbox",[])
+ if not isinstance(items,list): items=[]
+ for item in items:
+  if isinstance(item,dict): item["read"]=True
+ prefs["inbox"]=items
+ if not row: row=UserSetting(user_id=u.id,preferences="{}"); s.add(row)
+ row.preferences=json.dumps(prefs); row.updated=datetime.now(timezone.utc); s.commit()
+ return {"read_all":True}
+
 @app.get("/api/v1/analytics/overview")
 def analytics(u:User=Depends(current),s:Session=Depends(db)):
  now=datetime.now(timezone.utc); since=now-timedelta(days=30); month_since=now-timedelta(days=365)

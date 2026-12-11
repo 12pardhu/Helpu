@@ -505,3 +505,32 @@ def test_notification_preferences_are_validated_and_persisted():
         "preferences": {"notifications": {"send_all_data": True}}
     }))
     assert invalid_key.status_code == 422
+
+
+def test_notification_inbox_is_user_scoped_and_preferences_are_respected():
+    import helpu
+    h=auth()
+    user=asyncio.run(req("GET","/api/v1/auth/me",headers=h))
+    assert user.status_code==200
+    uid=user.json()["id"]
+    assert helpu.create_user_notification(uid,"Workspace update","A teammate shared a session.")
+    inbox=asyncio.run(req("GET","/api/v1/notifications",headers=h))
+    assert inbox.status_code==200
+    assert inbox.json()["unread_count"]==1
+    item=inbox.json()["items"][0]
+    assert item["title"]=="Workspace update" and item["read"] is False
+    marked=asyncio.run(req("POST",f"/api/v1/notifications/{item['id']}/read",headers=h))
+    assert marked.status_code==200
+    assert asyncio.run(req("GET","/api/v1/notifications",headers=h)).json()["unread_count"]==0
+    other=auth()
+    assert asyncio.run(req("GET","/api/v1/notifications",headers=other)).json()["items"]==[]
+
+def test_notification_preferences_suppress_optional_events():
+    import helpu
+    h=auth()
+    me=asyncio.run(req("GET","/api/v1/auth/me",headers=h))
+    uid=me.json()["id"]
+    saved=asyncio.run(req("PUT","/api/v1/settings",headers=h,json={"preferences":{"notifications":{"workspace_activity":False,"product_updates":False}}}))
+    assert saved.status_code==200
+    assert helpu.create_user_notification(uid,"Optional update","This should be suppressed.") is False
+    assert asyncio.run(req("GET","/api/v1/notifications",headers=h)).json()["items"]==[]
