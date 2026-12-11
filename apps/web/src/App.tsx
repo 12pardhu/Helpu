@@ -124,6 +124,11 @@ export default function App() {
   const [providers,setProviders]=useState<any>(null);
   const [workspaces,setWorkspaces]=useState<any[]>([]);
   const [activeWorkspaceId,setActiveWorkspaceId]=useState<number|null>(null);
+  const [workspaceManagerOpen,setWorkspaceManagerOpen]=useState(false);
+  const [workspaceMembers,setWorkspaceMembers]=useState<any[]>([]);
+  const [workspaceInvites,setWorkspaceInvites]=useState<any[]>([]);
+  const [workspaceAudit,setWorkspaceAudit]=useState<any[]>([]);
+  const [workspaceManagerBusy,setWorkspaceManagerBusy]=useState(false);
   const [teams,setTeams]=useState<TeamItem[]>([]);
   const [activeTeamId,setActiveTeamId]=useState<number|null>(null);
   const [useTeamCredits,setUseTeamCredits]=useState(false);
@@ -200,45 +205,35 @@ export default function App() {
       else setStatus("Workspace invitation emailed to "+email.trim()+".");
     } catch(e:any) { setError(readableError(e?.message??e)); }
   }
-  async function manageWorkspaceInvites() {
+  async function loadWorkspaceManager() {
+    if(!activeWorkspaceId)return;
+    setWorkspaceManagerBusy(true);
+    try {
+      const [members,invites,audit]=await Promise.all([
+        api<any[]>("/workspaces/"+activeWorkspaceId+"/members"),
+        api<any[]>("/workspaces/"+activeWorkspaceId+"/invites"),
+        api<any[]>("/workspaces/"+activeWorkspaceId+"/audit")
+      ]);
+      setWorkspaceMembers(members);setWorkspaceInvites(invites);setWorkspaceAudit(audit);
+    } catch(e:any) { setError(readableError(e?.message??e)); }
+    finally { setWorkspaceManagerBusy(false); }
+  }
+  async function openWorkspaceManager() {
+    setWorkspaceManagerOpen(true);
+    await loadWorkspaceManager();
+  }
+  async function updateWorkspaceMember(userId:number,change:{role?:string;status?:string}) {
     if(!activeWorkspaceId)return;
     try {
-      const invites=await api<any[]>("/workspaces/"+activeWorkspaceId+"/invites");
-      if(!invites.length){setStatus("There are no pending workspace invitations.");return;}
-      const choices=invites.map(row=>row.id+" — "+row.email+" ("+row.role+")").join("\\n");
-      const selected=window.prompt("Enter the invitation ID to revoke:\\n"+choices);
-      if(!selected?.trim())return;
-      const id=Number(selected);
-      if(!Number.isInteger(id)||!invites.some(row=>row.id===id)){setError("Choose a valid pending invitation ID.");return;}
-      await api("/workspaces/"+activeWorkspaceId+"/invites/"+id,{method:"DELETE"});
-      setStatus("Workspace invitation revoked.");
+      await api("/workspaces/"+activeWorkspaceId+"/members/"+userId,{method:"PATCH",body:JSON.stringify(change)});
+      setStatus("Workspace member updated.");await loadWorkspaceManager();
     } catch(e:any) { setError(readableError(e?.message??e)); }
   }
-  async function manageWorkspaceMembers() {
+  async function revokeWorkspaceInvite(inviteId:number) {
     if(!activeWorkspaceId)return;
     try {
-      const members=await api<any[]>("/workspaces/"+activeWorkspaceId+"/members");
-      if(!members.length){setStatus("No workspace members found.");return;}
-      const choices=members.map(row=>row.user_id+" — "+row.email+" ["+row.role+"/"+row.status+"]").join("\\n");
-      const selected=window.prompt("Enter member user ID to manage:\\n"+choices);
-      if(!selected?.trim())return;
-      const id=Number(selected);const member=members.find(row=>row.user_id===id);
-      if(!Number.isInteger(id)||!member){setError("Choose a valid member user ID.");return;}
-      const action=window.prompt("Choose action: role or suspend. For role, enter admin, member or viewer.", "role");
-      if(action==="suspend"){await api("/workspaces/"+activeWorkspaceId+"/members/"+id,{method:"DELETE"});setStatus("Member suspended.");}
-      else if(action==="role"){
-        const role=window.prompt("New role: admin, member or viewer",member.role);
-        if(!role)return;if(!["admin","member","viewer"].includes(role)){setError("Choose admin, member or viewer.");return;}
-        await api("/workspaces/"+activeWorkspaceId+"/members/"+id,{method:"PATCH",body:JSON.stringify({role})});setStatus("Member role updated.");
-      } else return;
-    } catch(e:any) { setError(readableError(e?.message??e)); }
-  }
-  async function viewWorkspaceAudit() {
-    if(!activeWorkspaceId)return;
-    try {
-      const rows=await api<any[]>("/workspaces/"+activeWorkspaceId+"/audit");
-      if(!rows.length){setStatus("No workspace audit events recorded yet.");return;}
-      setStatus(rows.slice(0,8).map(row=>new Date(row.created_at).toLocaleString()+" · "+row.action+" · user "+(row.subject_user_id??"—")).join(" | "));
+      await api("/workspaces/"+activeWorkspaceId+"/invites/"+inviteId,{method:"DELETE"});
+      setStatus("Invitation revoked.");await loadWorkspaceManager();
     } catch(e:any) { setError(readableError(e?.message??e)); }
   }
   async function createOrganization() {
@@ -889,10 +884,31 @@ export default function App() {
       <div className="sidebar-bottom"><div className="user-mini"><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div><div><b>{user.full_name||user.email}</b><small>{user.plan?.toUpperCase()} PLAN</small></div></div><button className="logout" onClick={logout}><LogOut size={16}/> Sign out</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createWorkspace}>New workspace</button><button className="secondary" onClick={inviteWorkspaceMember}>Invite member</button><button className="secondary" onClick={manageWorkspaceInvites}>Pending invites</button><button className="secondary" onClick={manageWorkspaceMembers}>Manage members</button><button className="secondary" onClick={viewWorkspaceAudit}>Workspace audit</button><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">NOVA WORKSPACE</div><h2>{navLabel(nav.find(n=>n.id===tab)?.label||"Copilot",prefs.language||"en")}</h2></div><div className="top-actions"><select aria-label="Active workspace" value={activeWorkspaceId||""} onChange={e=>{if(e.target.value)switchWorkspace(Number(e.target.value))}}>{workspaces.map((workspace:any)=><option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select><button className="secondary" onClick={createWorkspace}>New workspace</button><button className="secondary" onClick={openWorkspaceManager}><Users size={15}/> Manage workspace</button><button className="secondary" onClick={inviteWorkspaceMember}>Invite member</button><button className="secondary" onClick={createOrganization}>New organization</button><span className="plan-pill">{user.plan?.toUpperCase()} BETA</span><div className="avatar">{user.full_name?.slice(0,1)||"U"}</div></div></header>
       {error&&<div className="alert error">{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
       {status&&<div className="alert success">{status}<button onClick={()=>setStatus("")}><X size={14}/></button></div>}
 
+      {workspaceManagerOpen&&<div className="nova-modal-backdrop" role="presentation" onClick={()=>setWorkspaceManagerOpen(false)}>
+        <section className="nova-modal workspace-manager-modal" role="dialog" aria-modal="true" aria-labelledby="workspace-manager-title" onClick={event=>event.stopPropagation()}>
+          <div className="nova-modal-head"><div><span className="eyebrow">WORKSPACE GOVERNANCE</span><h3 id="workspace-manager-title">{workspaces.find((w:any)=>w.id===activeWorkspaceId)?.name||"Workspace"} · Members & access</h3><p className="muted">Manage active membership, roles, pending invitations and recent audit activity.</p></div><button className="icon-btn" aria-label="Close workspace manager" onClick={()=>setWorkspaceManagerOpen(false)}><X size={18}/></button></div>
+          <div className="workspace-manager-toolbar"><button className="primary" onClick={inviteWorkspaceMember}>Invite member</button><button className="secondary" onClick={loadWorkspaceManager} disabled={workspaceManagerBusy}><RefreshCw size={14}/> Refresh</button></div>
+          <div className="workspace-manager-section"><div className="panel-head"><div><h4>Members</h4><p className="muted">{workspaceMembers.length} workspace memberships</p></div></div>
+            <div className="resource-list">{workspaceMembers.map((member:any)=><div className="resource-row workspace-member-row" key={member.user_id}>
+              <div className="resource-meta"><b>{member.name||member.email}</b><small>{member.email} · #{member.user_id} · {member.status}</small></div>
+              <div className="workspace-member-actions"><select aria-label={"Role for "+member.email} value={member.role} disabled={member.role==="owner"||member.status!=="active"} onChange={e=>updateWorkspaceMember(member.user_id,{role:e.target.value})}><option value="admin">Admin</option><option value="member">Member</option><option value="viewer">Viewer</option><option value="owner">Owner</option></select>
+                {member.role!=="owner"&&<button className="text-btn" onClick={()=>updateWorkspaceMember(member.user_id,{status:member.status==="active"?"suspended":"active"})}>{member.status==="active"?"Suspend":"Reactivate"}</button>}
+              </div>
+            </div>)}{!workspaceMembers.length&&<p className="muted">No members found.</p>}</div>
+          </div>
+          <div className="workspace-manager-section"><div className="panel-head"><div><h4>Pending invitations</h4><p className="muted">{workspaceInvites.length} awaiting acceptance</p></div></div>
+            <div className="resource-list">{workspaceInvites.map((invite:any)=><div className="resource-row" key={invite.id}><div className="resource-meta"><b>{invite.email}</b><small>{invite.role} · Expires {new Date(invite.expires_at).toLocaleDateString()}</small></div><button className="text-btn danger-text" onClick={()=>revokeWorkspaceInvite(invite.id)}>Revoke</button></div>)}{!workspaceInvites.length&&<p className="muted">No pending invitations.</p>}</div>
+          </div>
+          <div className="workspace-manager-section"><div className="panel-head"><div><h4>Recent audit activity</h4><p className="muted">Latest workspace governance events</p></div></div>
+            <div className="resource-list">{workspaceAudit.slice(0,8).map((event:any)=><div className="resource-row" key={event.id}><div className="resource-meta"><b>{String(event.action||"").replace(/\./g," ")}</b><small>{event.resource_type||"workspace"}{event.resource_id?" · #"+event.resource_id:""} · Actor #{event.actor_user_id||"—"}</small></div><small>{new Date(event.created_at).toLocaleString()}</small></div>)}{!workspaceAudit.length&&<p className="muted">No audit events recorded yet.</p>}</div>
+          </div>
+          <div className="nova-modal-actions"><span className="muted">Owner accounts cannot be demoted or suspended here.</span><button className="primary" onClick={()=>setWorkspaceManagerOpen(false)}>Done</button></div>
+        </section>
+      </div>}
       {tab==="copilot"&&showSetup&&<section className="panel setup-panel">
         <div className="setup-copy"><span className="eyebrow">YOUR FIRST 3 STEPS</span><h3>Make NOVA ready for your next interview</h3><p>Add your background and role details so answers can be grounded in your own experience.</p></div>
         <div className="setup-steps">
