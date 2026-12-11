@@ -18,7 +18,7 @@ def _create_tables_if_missing(bind):
             sa.Column("name", sa.String(160), nullable=False),
             sa.Column("slug", sa.String(180), nullable=False, unique=True),
             sa.Column("status", sa.String(20), nullable=False, server_default="active"),
-            sa.Column("created_by_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
+            sa.Column("created_by_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
             sa.Column("created", sa.DateTime(), nullable=False),
         )
     inspector = inspect(bind)
