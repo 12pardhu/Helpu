@@ -37,7 +37,7 @@ def test_checkout_fails_closed_without_stripe_configuration(monkeypatch):
     headers = auth()
     response = asyncio.run(req("POST", "/api/v1/billing/checkout", headers=headers, json={}))
     assert response.status_code == 503
-    assert "not configured" in response.json()["detail"]
+    assert "disabled for the NOVA launch" in response.json()["detail"]
 
 
 def test_verified_stripe_webhook_grants_credits_once(monkeypatch):
