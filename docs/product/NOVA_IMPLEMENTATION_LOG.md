@@ -127,3 +127,15 @@ Revision 0011 has been corrected to inspect existing tables and indexes before c
 - Corrected two test assertions to target the intended member rather than whichever membership row happened to be returned first.
 - Added regression tests for member listing, role changes, suspension, audit history and owner/self-protection.
 - These changes are on the feature branch and require the current CI run to pass. The API/UI do not implement ownership transfer; owner removal remains blocked.
+
+
+## Explicit document sharing (2026-12-11)
+
+- Added `DocumentShare` grants for explicit, read-only document access to an active member of the same workspace.
+- Added migration revision 0015 with document, owner and recipient foreign keys, unique document/recipient grants and lookup indexes.
+- Added APIs to create, list and revoke document shares; recipients can list and read documents explicitly shared with them.
+- Sharing is denied for personal-workspace documents, non-members, inactive memberships, and self-sharing. The recipient must remain an active workspace and organization member at read time.
+- Grants are read-only; owner mutation endpoints remain owner-scoped. Revocation immediately removes recipient access.
+- Share and revoke actions are written to workspace audit history.
+- Added regression coverage for implicit-access denial, recipient-only access, outsider denial, read-only response semantics and revocation.
+- This is an API foundation; a polished sharing UI, document chunk/AI retrieval authorization integration, and PostgreSQL/Neon migration validation remain required before production use.
