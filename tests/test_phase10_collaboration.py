@@ -653,28 +653,22 @@ def test_cross_organization_resources_and_shares_are_isolated():
     assert asyncio.run(req("GET", f"/api/v1/shared/resumes/{resume_id}", headers=outsider)).status_code == 404
     assert asyncio.run(req("GET", f"/api/v1/shared/sessions/{meeting_id}", headers=outsider)).status_code == 404
 
-    # A tenant member cannot invite a user from another organization or grant
-    # that user a direct resource share.
-    invite_attempt = asyncio.run(req(
-        "POST", f"/api/v1/workspaces/{workspace_a}/members",
-        headers=owner, json={"email": outsider_email, "role": "member"},
+    # An administrator from Tenant A cannot administer Tenant B's workspace.
+    foreign_workspace_admin = asyncio.run(req(
+        "POST", f"/api/v1/workspaces/{workspace_b}/members",
+        headers=owner, json={"email": owner_email, "role": "member"},
     ))
-    assert invite_attempt.status_code == 201
-    # Membership is intentionally granted above for the same-tenant case.
-    # Remove it and prove that a user from Tenant B cannot be added implicitly.
+    assert foreign_workspace_admin.status_code == 403
+
+    # A user who belongs only to Tenant B cannot receive a direct share for
+    # Tenant A's resource.
     with SessionDB() as session:
-        outsider_membership = session.query(User).filter_by(email=outsider_email).first()
-        assert outsider_membership is not None
-    # The recipient is now a legitimate Tenant A member; the negative direct
-    # share test uses a different account that remains outside both tenants.
-    stranger, stranger_email = auth()
-    with SessionDB() as session:
-        stranger_user = session.query(User).filter_by(email=stranger_email).first()
-        stranger_id = stranger_user.id
+        outsider_user = session.query(User).filter_by(email=outsider_email).first()
+        outsider_id = outsider_user.id
 
     cross_org_share = asyncio.run(req(
         "POST", f"/api/v1/documents/{document_id}/shares", headers=owner,
-        json={"recipient_user_id": stranger_id, "permission": "viewer"},
+        json={"recipient_user_id": outsider_id, "permission": "viewer"},
     ))
     assert cross_org_share.status_code == 404
 
