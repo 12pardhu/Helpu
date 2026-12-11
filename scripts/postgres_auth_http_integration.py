@@ -54,6 +54,18 @@ def main() -> int:
         assert bad_login.status_code == 401, f"wrong password status={bad_login.status_code}"
         checks.append("wrong-password rejection")
 
+        # Recovery endpoints must not reveal whether an account exists.
+        for path, payload in (
+            ("/api/v1/auth/request-password-reset", {"email": email}),
+            ("/api/v1/auth/request-verification", {"email": email}),
+        ):
+            known = client.post(path, json=payload)
+            unknown_payload = {"email": f"absent-{secrets.token_hex(6)}@example.invalid"}
+            unknown = client.post(path, json=unknown_payload)
+            assert known.status_code == unknown.status_code == 200, f"{path} status mismatch"
+            assert known.json() == unknown.json(), f"{path} leaks account existence"
+        checks.append("password-reset and verification account-enumeration resistance")
+
         login = client.post("/api/v1/auth/login", json={"email": email, "password": password})
         assert login.status_code == 200, f"login status={login.status_code}: {login.text}"
         access_before_reset = login.json()["access_token"]
@@ -109,6 +121,19 @@ def main() -> int:
             ))
             primary.commit()
 
+        expired_reset_secret = secrets.token_urlsafe(36)
+        with api.SessionDB() as primary:
+            primary.add(api.AccountToken(
+                user_id=user_id, purpose="reset",
+                token_hash=api.account_token_hash(expired_reset_secret),
+                expires=datetime.now(timezone.utc) - timedelta(minutes=1), used=0,
+            ))
+            primary.commit()
+        expired_reset = client.post("/api/v1/auth/reset-password", json={
+            "email": email, "token": expired_reset_secret, "new_password": new_password,
+        })
+        assert expired_reset.status_code == 400, f"expired reset token status={expired_reset.status_code}"
+
         mismatch = client.post("/api/v1/auth/reset-password", json={
             "email": "wrong-owner@example.invalid", "token": reset_secret, "new_password": new_password,
         })
@@ -142,6 +167,19 @@ def main() -> int:
                 expires=datetime.now(timezone.utc) + timedelta(minutes=20), used=0,
             ))
             primary.commit()
+
+        expired_verify_secret = secrets.token_urlsafe(36)
+        with api.SessionDB() as primary:
+            primary.add(api.AccountToken(
+                user_id=user_id, purpose="verify",
+                token_hash=api.account_token_hash(expired_verify_secret),
+                expires=datetime.now(timezone.utc) - timedelta(minutes=1), used=0,
+            ))
+            primary.commit()
+        expired_verify = client.get("/api/v1/auth/verify-email", params={
+            "email": email, "token": expired_verify_secret,
+        })
+        assert expired_verify.status_code == 400, f"expired verification token status={expired_verify.status_code}"
 
         verify_mismatch = client.get("/api/v1/auth/verify-email", params={
             "email": "wrong-owner@example.invalid", "token": verify_secret,
